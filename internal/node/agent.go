@@ -271,7 +271,7 @@ func (a *Agent) saveLocked() error {
 func (a *Agent) beacon() discovery.Beacon {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	b := discovery.Beacon{Node: a.id.ID, APIPort: a.opt.ClusterPort}
+	b := discovery.Beacon{Node: a.id.ID, APIPort: a.opt.ClusterPort, AdminPort: a.opt.AdminPort}
 	switch a.st.Role {
 	case RoleSeeking:
 		b.Kind = discovery.KindSeeking
@@ -283,7 +283,7 @@ func (a *Agent) beacon() discovery.Beacon {
 			b.Kind = discovery.KindPrimary
 			b.Adopting = time.Now().Before(a.adoptEnd)
 		}
-		b.Cluster, b.Epoch, b.Version = c.ID, c.Epoch, c.Version
+		b.Cluster, b.Epoch, b.Version, b.Network = c.ID, c.Epoch, c.Version, c.Name
 		b.Name = a.hostnameLocked()
 	}
 	return b

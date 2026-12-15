@@ -1,10 +1,14 @@
 package io.github.jad3675.trellis.ui
 
 import android.app.Application
+import android.content.Context
+import android.net.wifi.WifiManager
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.jad3675.trellis.data.Store
 import io.github.jad3675.trellis.net.ApiException
+import io.github.jad3675.trellis.net.BeaconListener
+import io.github.jad3675.trellis.net.FoundNode
 import io.github.jad3675.trellis.net.DashboardView
 import io.github.jad3675.trellis.net.Info
 import io.github.jad3675.trellis.net.LocalStatus
@@ -47,6 +51,27 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val store = Store(app)
     private var api: TrellisApi? = null
     private var poller: Job? = null
+
+    private val wifi = app.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+    private val multicastLock = wifi.createMulticastLock("trellis-discovery").apply { setReferenceCounted(false) }
+    private val listener = BeaconListener(
+        beforeStart = { runCatching { multicastLock.acquire() } },
+        afterStop = { runCatching { multicastLock.release() } },
+    )
+
+    /** Nodes heard on the local network while discovery runs. */
+    val found: StateFlow<List<FoundNode>> = listener.found
+
+    /** Listen for node beacons; call while a screen that shows them is visible. */
+    fun startDiscovery() {
+        runCatching { listener.start(viewModelScope) }.onFailure { say("Discovery unavailable: ${it.message}") }
+    }
+
+    fun stopDiscovery() = listener.stop()
+
+    override fun onCleared() {
+        listener.stop()
+    }
 
     private val _state = MutableStateFlow(UiState(host = store.host))
     val state: StateFlow<UiState> = _state.asStateFlow()

@@ -5,6 +5,15 @@ the web UI does: nodes, adoption, approval, rename and channel overrides,
 reboot and remove, Wi-Fi networks, network settings, password, plus the
 member page with promote and leave.
 
+## Finding nodes
+
+The connect screen lists every Trellis node heard on the local network
+(primary, members, and nodes not set up yet), from the UDP beacons the
+nodes send every 5 seconds on port 4747. Tap one to connect. The phone must
+be on the same LAN or Wi-Fi; discovery holds a Wi-Fi multicast lock only
+while that screen is open. Beacons are unauthenticated, so they only fill
+in the address: identity is still checked by the certificate pin.
+
 ## Trust
 
 Nodes use self-signed certificates, so the app does what the nodes do with

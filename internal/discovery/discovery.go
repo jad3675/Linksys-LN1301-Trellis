@@ -43,6 +43,9 @@ type Beacon struct {
 	Version  uint64 `json:"version,omitempty"`
 	APIPort  int    `json:"api_port"`
 	Adopting bool   `json:"adopting,omitempty"`
+	// For admin clients (the Android app). Never used for trust.
+	AdminPort int    `json:"admin_port,omitempty"`
+	Network   string `json:"network,omitempty"`
 }
 
 // Heard is a received beacon with where it came from.

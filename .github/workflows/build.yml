@@ -37,7 +37,7 @@ jobs:
       - name: Cache SDK and ImageBuilder downloads
         uses: actions/cache@v4
         with:
-          path: build/*.tar.zst
+          path: ~/.cache/trellis-build/*.tar.zst
           key: openwrt-25.12.6-qualcommax-ipq807x
       - run: scripts/build-image.sh linksys_mx4300
       - uses: actions/upload-artifact@v4

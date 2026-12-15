@@ -1,0 +1,116 @@
+# Trellis
+
+Trellis turns a set of OpenWrt access points into one managed mesh Wi-Fi
+network. It's a single Go daemon plus a few small scripts. Everything else
+(the kernel, drivers, hostapd, netifd, batman-adv) is stock OpenWrt.
+
+- **Primary and members.** One node is the primary. It holds the
+  configuration, serves the admin UI and hands the configuration to every
+  other node. Members follow it. There is no external controller.
+- **Adoption with a button.** Flash a node, power it on, press the WPS button
+  on the primary (or click "Add node"). The new node finds the primary over
+  Ethernet or over the air and joins.
+- **Any member can take over.** Every node keeps the full configuration. If
+  the primary dies, the mesh keeps running on its last configuration and you
+  promote any member from its own status page. If the old primary comes back,
+  it steps down on its own.
+- **Backhaul:** 802.11s mesh links with batman-adv routing over them. Wired
+  backhaul works too, and several nodes can be wired into the same LAN at
+  once (batman-adv bridge loop avoidance).
+- **Roaming:** 802.11r (fast transition), 802.11k and 802.11v on every SSID.
+- **VLANs:** each SSID can go to its own VLAN. VLANs are carried tagged on
+  every Ethernet port and across the mesh.
+- **Staged changes.** Changing the mesh channel or key updates the members
+  first and the primary last. A member that can't reach the primary after a
+  backhaul change falls back to the previous one.
+
+Trellis assumes there's a real router upstream (a MikroTik, pfSense or
+similar) that handles DHCP, DNS and the firewall. Trellis nodes are access
+points: they bridge everything and get their own address by DHCP.
+
+## Status
+
+> **Not yet tested on hardware.** The control plane (adoption, sync,
+> promotion, staged rollout, rollback, admin API) is covered by integration
+> tests that run several nodes in one process. The UCI output is
+> unit-tested against MX4300-shaped configs. The firmware image builds
+> reproducibly from the OpenWrt 25.12.6 SDK and ImageBuilder. What has
+> *not* happened is a boot on a real MX4300. Read
+> [docs/FLASHING.md](docs/FLASHING.md) before flashing. The MX4300's
+> A/B partitions make recovery easy.
+
+Target hardware: Linksys MX4300 (LN1301). Any OpenWrt device with a 5 GHz
+radio should work. Tri-band devices get a dedicated backhaul radio; on
+dual-band devices the mesh shares the 5 GHz radio with clients.
+
+## Quick start
+
+1. Build the image (`scripts/build-image.sh`) or download it from the
+   releases page. You need `openwrt-25.12.6-trellis-qualcommax-ipq807x-linksys_mx4300-squashfs-factory.bin`.
+2. Flash every node. See [docs/FLASHING.md](docs/FLASHING.md).
+3. Plug the first node into your LAN. It gets an address from your router
+   (look for hostname `trellis-xxxxxxxx` in the DHCP leases). Browse to
+   `https://<that address>/`, accept the self-signed certificate and fill in
+   the setup form. That node is now the primary.
+4. Power on the next node, near the primary or on Ethernet. Press the WPS
+   button on the primary (or click **Add node**). The node joins within a
+   few seconds and shows up on the dashboard.
+5. Move the node where you want it. Done.
+
+## Status light (MX4300)
+
+| Light | Meaning |
+|---|---|
+| Blue, slow blink | Not in a network yet: waiting to be adopted |
+| Green, fast blink | Primary with the adoption window open |
+| Blue, solid | Healthy |
+| Red, slow blink | Can't reach the primary, or the last change failed to apply |
+
+## Buttons
+
+- **WPS, short press, on the primary:** opens the adoption window for 2
+  minutes.
+- **Reset:** stock OpenWrt behaviour. A short press reboots. Holding it 5+
+  seconds does a factory reset, which also wipes Trellis state.
+
+## Command line (SSH or serial)
+
+```
+trellis status          # this node: role, version, backhaul, neighbours
+trellis nodes           # all nodes (on the primary)
+trellis adopt [secs]    # open the adoption window; `trellis adopt stop`
+trellis promote         # make this member the primary
+trellis leave           # forget the network, wait to be adopted again
+trellis passwd          # reset the admin password (on the primary)
+trellis render          # show the uci batch this node would apply
+logread -e trellis      # daemon log
+```
+
+SSH: before a node joins a network it behaves like stock OpenWrt (root, no
+password, LAN only). After it joins, password login is turned off. Add your
+public key under **Settings → SSH access** and it goes to every node.
+
+## How it works
+
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the design: roles,
+identities and trust, the sync protocol, staged backhaul changes, the
+rollback rules and the UCI layout.
+
+## Building
+
+```
+go test ./...                     # unit and multi-node integration tests
+scripts/build-image.sh            # SDK + ImageBuilder, output in dist/
+```
+
+The build downloads the OpenWrt 25.12.6 SDK and ImageBuilder (checked
+against the release's sha256sums), builds the `trellis` package with the
+SDK's Go toolchain, then builds factory and sysupgrade images with these
+changes from stock: `trellis`, `kmod-batman-adv`, `batctl-default`, the
+full `wpad-mbedtls` (for 802.11s + SAE) and `iw` are added; `dnsmasq`,
+`odhcpd`, `firewall4`, `nftables` and `ppp` are removed. GitHub Actions runs
+the same script (`.github/workflows/build.yml`).
+
+## License
+
+MIT

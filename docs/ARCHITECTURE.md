@@ -1,0 +1,276 @@
+# Architecture
+
+## Pieces
+
+```
+cmd/trellis           daemon + CLI (one binary)
+internal/config       the cluster document, validation, password hashing
+internal/identity     per-node ECDSA key, self-signed cert, node ID
+internal/discovery    UDP beacons (IPv4 broadcast + IPv6 link-local multicast)
+internal/node         the state machine: roles, sync, adoption, promotion
+internal/render       cluster document + hardware facts -> uci batch (pure)
+internal/platform     uci, apply/rollback, radios, status, LEDs (all I/O)
+internal/api          admin HTTPS API + UI, root-only Unix socket for the CLI
+internal/web          embedded UI (vanilla JS, strict CSP)
+openwrt/trellis       OpenWrt package (Makefile, init script, hooks)
+```
+
+## Roles
+
+Every node runs the same binary in one of three roles. The role is persisted
+in `/etc/trellis/state.json`.
+
+| Role | What it does |
+|---|---|
+| seeking | No network yet. Brings up a Wi-Fi client on 2.4 GHz looking for the `trellis-setup` network, and listens for beacons on Ethernet. Joins the first primary that is accepting new nodes, or asks to be approved. The admin UI offers to create a new network instead. |
+| member | Holds a copy of the cluster document, applies it, long-polls the primary for changes and reports status every 30 s. |
+| primary | Owns the document. Serves it to members, accepts joins, runs the admin UI. |
+
+## Identity and trust
+
+- **Node identity.** At first start each node creates an ECDSA P-256 key and
+  a self-signed certificate. The **node ID** is the first 128 bits of
+  SHA-256 over the public key (SPKI). The same certificate is used for
+  node-to-node TLS and the admin UI. Browsers don't accept Ed25519 server
+  certificates, which is why it's ECDSA.
+- **Node-to-node traffic** (TCP 4748) is TLS 1.3 with client certificates
+  in both directions:
+  - **Client side:** the client pins the server's node ID. There is no CA;
+    the ID is the trust anchor.
+  - **Server side:** the server reads the client's node ID from its
+    certificate and authorises it against the roster.
+- **Beacons** (UDP 4747) are unauthenticated hints of the form "node X
+  claims role R at this address". All they can trigger is a TLS connection
+  pinned to X. A forged beacon at worst wastes a connection attempt.
+- **Adoption** is trust on first use, scoped by intent:
+  - **Primary side:** a seeking node is admitted automatically only while
+    the adoption window is open. Pressing the button or clicking "Add node"
+    is the admin saying "admit what shows up now". Outside the window, join
+    requests queue as pending and need explicit approval in the UI.
+  - **Joining side:** the seeking node pins the primary it first got a
+    document from.
+- **Setup network.** The `trellis-setup` network is WPA3-SAE with a
+  passphrase published in the source. It only exists on the primary while
+  the adoption window is open, and only on the 2.4 GHz radio. It is an
+  isolated interface, never bridged to the LAN. Its only purpose is to give
+  a factory-fresh wireless-only node an IPv6 link-local path to the primary.
+- **Admin password.** PBKDF2-SHA256 with 600,000 iterations. The hash is part
+  of the cluster document, so a promoted member can authenticate the admin.
+  It is never sent to the browser. The document also carries Wi-Fi and mesh
+  keys, so it is stored mode 0600 and only travels over the mutual TLS
+  channel.
+- **Admin UI security:**
+  - HTTPS with the node's own certificate.
+  - Session cookie: `HttpOnly`, `Secure`, `SameSite=Strict`.
+  - Every state-changing request needs an `X-Trellis: 1` header. A custom
+    header forces a CORS preflight, which is never granted.
+  - Strict CSP: no inline script or style attributes. All dynamic text in
+    the UI goes through `textContent`.
+  - Failed logins back off exponentially, up to 32 s.
+- **Local control** is a Unix socket at `/var/run/trellis.sock`, mode 0600
+  (root only). Physical or SSH access is the recovery path, including
+  `trellis passwd`.
+- **SSH.** Once a node joins a network, dropbear password authentication is
+  turned off. Public keys from the document are written to
+  `/etc/dropbear/authorized_keys` on every node.
+
+## The cluster document
+
+`internal/config.Cluster` holds everything:
+
+- **Network-wide settings:** name, country, roaming, radio defaults, the
+  backhaul (mesh ID, SAE key, channel, width), SSIDs, SSH keys.
+- **Admin password hash.**
+- **The roster:** node IDs, names and per-node overrides.
+
+Three counters:
+
+| Counter | Changes on | Used for |
+|---|---|---|
+| `version` | every edit | change propagation |
+| `epoch` | every promotion | primary election |
+| `backhaul_gen` | changes to the backhaul or the country | the staged rollout |
+
+The document is validated on every edit on the primary and on every copy a
+member receives.
+
+## Sync
+
+Members call `GET /v1/config?have=V&epoch=E` on the primary. The primary
+holds the request (long poll, 25 s) until its version is newer than `V`,
+then returns the whole document. Documents are a few kilobytes, so there are
+no diffs to get wrong. Members also `POST /v1/report` every 30 s with health
+data: version applied, failures, mesh neighbours, clients, radios, wired
+ports. The report response can carry a reboot request.
+
+A member accepts a document only if all of these hold:
+
+- it validates
+- it is for the same cluster
+- it names the server it came from as primary
+- it doesn't go back in epoch
+- it is newer than what the member has, or comes from a new primary
+
+If the document doesn't list the member, the member resets to seeking. A
+`410 Gone` from its current primary has the same effect.
+
+## Primary election
+
+There is no automatic election. With two to five home nodes, the failure an
+automatic election would fix (a dead primary) costs nothing: the mesh keeps
+forwarding on its last configuration, and only editing stops. The failure it
+would add (split brain over a flaky link) is worse. So promotion is manual:
+
+1. On any member's status page (or `trellis promote`), with the admin
+   password, the member sets `epoch = max(seen) + 1` and declares itself
+   primary.
+2. Primary beacons carry the epoch. Members follow the roster node with the
+   best claim, meaning the highest epoch, with the lower node ID winning a
+   tie. A non-roster node can never win.
+3. A primary that hears a better claim from a roster node steps down to
+   member and syncs from the winner. A dead primary that comes back
+   therefore demotes itself.
+
+## Applying configuration
+
+`internal/render` is a pure function from the document plus hardware facts
+to a `uci batch` script:
+
+- **Inputs:** radios from `/etc/config/wireless`, capabilities from
+  `/etc/board.json`, usable channels from `iw phy`, ports from
+  `board.json`, and the current UCI sections.
+- **Network.** Trellis owns `/etc/config/network`: everything except
+  `loopback` and `globals` is deleted and rebuilt on every apply.
+- **Wireless.** Trellis owns all `wifi-iface` sections. `wifi-device`
+  sections are kept, because they carry hardware paths, and only their
+  tunables are set.
+- **Order.** Commands are emitted in a deterministic order, so re-applying
+  an unchanged document gives byte-identical files.
+
+`internal/platform.Apply`:
+
+1. Reverts uncommitted UCI changes.
+2. Snapshots the four managed configs.
+3. Runs the batch. `uci batch` exits 0 even when a command fails, so any
+   output on stderr counts as failure, and on failure everything is reverted.
+4. Commits, writes `authorized_keys`, and compares with the snapshot.
+5. Calls `reload_config` only if a file actually changed. procd then reloads
+   only the services whose config changed.
+
+A reconcile loop serialises applies. Triggers coalesce, failures retry every
+30 s, and every 10 minutes it re-applies to undo manual drift.
+
+### Radio plan
+
+- **Backhaul radio.** A per-node override wins. Otherwise Trellis picks the
+  5 GHz radio that can use the backhaul channel and reaches the highest
+  channel: the "5 GHz high" radio on tri-band hardware like the MX4300.
+- **Client radios.** If there is another 5 GHz radio, it serves clients and
+  the backhaul radio is dedicated to the mesh. Otherwise the backhaul radio
+  is shared and its clients use the backhaul channel. 2.4 GHz always serves
+  clients.
+- **Leftover radios.** Any other radio (6 GHz, a fourth radio) is disabled.
+- **Channels.** Channels the hardware can't use fall back to `auto`, with a
+  warning in the UI.
+
+### Network layout
+
+```
+           br-lan (bridge)
+   ┌──────┬──────┬──────┬──────┬───────────┐
+  lan1  lan2  lan3   wan   bat0    tr-<ssid>-<radio> (APs)
+                            │
+                         batman-adv
+                            │
+                         tr-mesh (802.11s, SAE, mesh_fwding=0, MTU 1536)
+```
+
+- **`lan`** is a DHCP client on `br-lan`. The node's own address comes from
+  your router.
+- **batman-adv:**
+  - BATMAN_IV routing.
+  - Bridge loop avoidance on, so several nodes can be wired into the same
+    LAN.
+  - Distributed ARP table on.
+  - 802.11s forwarding off, so batman does the routing.
+- **VLANs.** If any SSID uses a VLAN:
+  - The bridge gets VLAN filtering.
+  - Untagged LAN traffic uses internal VID 1 (`u*` on every port, including
+    `bat0`).
+  - Each SSID VLAN is tagged on every port and on `bat0`.
+  - The SSID's AP is attached to `br-lan.<vid>`.
+- **Roaming.** With roaming on, every secured SSID gets:
+  - 802.11r with a mobility domain derived from the cluster ID and the
+    SSID's stable ID, so renaming an SSID doesn't break it.
+  - FT key holders auto-derived by OpenWrt from the mobility domain and the
+    passphrase.
+  - `ft_over_ds=0`, plus 802.11k and 802.11v.
+
+## Changing the backhaul safely
+
+Changing the mesh channel, width or key (or the country) can cut off nodes
+that only reach the primary over the mesh. Trellis handles this in two ways.
+
+**On the primary (staged rollout).** The new document is published at once,
+but the primary does not apply it itself until either of these happens:
+
+- every member that reported in the last 90 s has fetched it, or
+- 60 s pass.
+
+Members move first. The primary moves last.
+
+**On each member (verify, then fall back).**
+
+1. After applying a document whose `backhaul_gen` changed, the member must
+   finish one exchange with the primary that *started after the apply*
+   within 3 minutes. Requests already in flight over the old link don't
+   count.
+2. If it can't, it switches to the previous backhaul and tries for another
+   3 minutes, and keeps alternating like this, up to 4 attempts.
+3. If it reaches the primary on the *old* backhaul, the new version doesn't
+   work for this node. It stays on the old one and reports the version as
+   failed; the UI shows this on the node card. The next document the
+   primary publishes clears the failure.
+4. If it never reaches the primary, it settles on the newest version.
+
+## Status light
+
+`internal/platform/leds.go` drives `red:status`, `green:status` and
+`blue:status` directly. The meanings are listed in the README.
+
+## Files on a node
+
+| Path | Content |
+|---|---|
+| `/usr/bin/trellis` | daemon and CLI |
+| `/etc/init.d/trellis` | procd service, respawns forever |
+| `/etc/trellis/node.key`, `node.crt` | identity (kept across sysupgrade) |
+| `/etc/trellis/state.json` | role and cluster document, mode 0600 |
+| `/etc/rc.wps/10-trellis` | WPS button hook |
+| `/etc/uci-defaults/90-trellis` | first boot: disable router services, LAN to DHCP |
+| `/lib/upgrade/keep.d/trellis` | keeps `/etc/trellis` across sysupgrade |
+
+## Ports
+
+| Port | Use |
+|---|---|
+| UDP 4747 | beacons |
+| TCP 4748 | node-to-node API (mutual TLS) |
+| TCP 443 | admin UI |
+| TCP 80 | redirect to 443 |
+
+## Known limits
+
+- **802.11s on ath11k.** OpenWrt's 802.11s mesh on ath11k (the MX4300's
+  Wi-Fi) depends on the firmware blob version. If the mesh is unreliable on
+  your units, wire the nodes: wired backhaul needs nothing from the radio
+  driver.
+- **Backhaul channel.** It is fixed and shared by all nodes. Pick a non-DFS
+  channel (149 to 165 in the US). A radar event on a DFS backhaul channel
+  would take the whole mesh down for the channel availability check.
+- **6 GHz radios** are left disabled.
+- **Management VLAN.** The node's own management address is on the untagged
+  LAN. A tagged management VLAN is not supported yet.
+- **Wireless adoption** needs the new node within 2.4 GHz range of the
+  *primary* during adoption, because only the primary hosts the setup
+  network. Wired adoption works anywhere on the LAN.

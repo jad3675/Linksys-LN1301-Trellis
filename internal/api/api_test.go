@@ -1,0 +1,130 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/cookiejar"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/trellis-mesh/trellis/internal/discovery"
+	"github.com/trellis-mesh/trellis/internal/node"
+	"github.com/trellis-mesh/trellis/internal/platform"
+	"github.com/trellis-mesh/trellis/internal/uci"
+)
+
+type nopDisc struct{}
+
+func (nopDisc) Send(discovery.Beacon)                                 {}
+func (nopDisc) Receive(ctx context.Context, _ func(*discovery.Heard)) { <-ctx.Done() }
+
+type sys struct{}
+
+func (sys) ShowConfig(cfg string) (*uci.Config, error) {
+	if cfg == "wireless" {
+		return uci.ParseShow(cfg, "wireless.radio0=wifi-device\nwireless.radio0.band='5g'\nwireless.radio1=wifi-device\nwireless.radio1.band='2g'\n")
+	}
+	return &uci.Config{Name: cfg}, nil
+}
+func (sys) Radios(*uci.Config) ([]platform.Radio, error) {
+	return []platform.Radio{{Name: "radio0", Band: "5g", HTFamily: "HE", MaxWidth: 80}, {Name: "radio1", Index: 1, Band: "2g", HTFamily: "HE", MaxWidth: 20}}, nil
+}
+func (sys) EthernetPorts() ([]string, error) { return []string{"lan"}, nil }
+func (sys) Apply(string, []string) (*platform.ApplyResult, error) {
+	return &platform.ApplyResult{}, nil
+}
+func (sys) Rollback(platform.Snapshot) error                           { return nil }
+func (sys) CollectStatus([]string, []string, string) *platform.Status { return &platform.Status{} }
+func (sys) SetLED(platform.LEDState)                                   {}
+func (sys) Reboot()                                                    {}
+
+func TestAuthFlow(t *testing.T) {
+	a, err := node.New(node.Options{StateDir: t.TempDir(), ClusterAddr: "127.0.0.1:0", Sys: sys{}, Disc: nopDisc{}, Logf: t.Logf})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() { _ = a.Run(ctx) }()
+
+	s := New(a)
+	ts := httptest.NewTLSServer(s.routes(false))
+	defer ts.Close()
+	jar, _ := cookiejar.New(nil)
+	c := ts.Client()
+	c.Jar = jar
+
+	do := func(method, path, body string, csrf bool) (*http.Response, map[string]any) {
+		t.Helper()
+		req, _ := http.NewRequest(method, ts.URL+path, strings.NewReader(body))
+		if csrf {
+			req.Header.Set("X-Trellis", "1")
+		}
+		if body != "" {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		resp, err := c.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		var m map[string]any
+		_ = json.NewDecoder(resp.Body).Decode(&m)
+		return resp, m
+	}
+
+	if r, m := do("GET", "/api/info", "", false); r.StatusCode != 200 || m["role"] != "seeking" {
+		t.Fatalf("info: %d %v", r.StatusCode, m)
+	}
+	setup := `{"password":"correct horse battery","network_name":"Home","node_name":"office","country":"US","ssid":"HomeNet","security":"wpa2-wpa3","key":"hunter2hunter2"}`
+	if r, _ := do("POST", "/api/setup", setup, false); r.StatusCode != 403 {
+		t.Fatalf("setup without CSRF header: %d", r.StatusCode)
+	}
+	if r, m := do("POST", "/api/setup", setup, true); r.StatusCode != 200 {
+		t.Fatalf("setup: %d %v", r.StatusCode, m)
+	}
+	if r, _ := do("POST", "/api/setup", setup, true); r.StatusCode != 409 {
+		t.Fatalf("second setup: %d", r.StatusCode)
+	}
+	// Setup logged us in.
+	if r, m := do("GET", "/api/view", "", false); r.StatusCode != 200 {
+		t.Fatalf("view after setup: %d %v", r.StatusCode, m)
+	} else if cl := m["cluster"].(map[string]any); cl["admin_hash"] != "" {
+		t.Fatal("admin hash exposed")
+	}
+
+	// Fresh client: must log in; wrong password triggers backoff.
+	jar2, _ := cookiejar.New(nil)
+	c.Jar = jar2
+	if r, _ := do("GET", "/api/view", "", false); r.StatusCode != 401 {
+		t.Fatalf("view without session: %d", r.StatusCode)
+	}
+	if r, _ := do("POST", "/api/login", `{"password":"nope"}`, true); r.StatusCode != 403 {
+		t.Fatalf("bad login: %d", r.StatusCode)
+	}
+	if r, _ := do("POST", "/api/login", `{"password":"correct horse battery"}`, true); r.StatusCode != 429 {
+		t.Fatalf("expected backoff, got %d", r.StatusCode)
+	}
+	time.Sleep(2100 * time.Millisecond)
+	if r, _ := do("POST", "/api/login", `{"password":"correct horse battery"}`, true); r.StatusCode != 200 {
+		t.Fatalf("good login: %d", r.StatusCode)
+	}
+	if r, _ := do("PUT", "/api/ssids", `[{"id":"","name":"Guest","security":"open","bands":["2g"],"vlan":30}]`, true); r.StatusCode != 200 {
+		t.Fatalf("ssids: %d", r.StatusCode)
+	}
+	if r, m := do("PUT", "/api/ssids", `[{"id":"","name":"Bad","security":"wpa3","key":"short","bands":["2g"]}]`, true); r.StatusCode != 400 || !strings.Contains(m["error"].(string), "passphrase") {
+		t.Fatalf("invalid ssid accepted: %d %v", r.StatusCode, m)
+	}
+	if r, _ := do("POST", "/api/button", "", true); r.StatusCode != 404 && r.StatusCode != 405 {
+		t.Fatalf("button must be local-only, got %d", r.StatusCode)
+	}
+	if r, _ := do("POST", "/api/logout", "", true); r.StatusCode != 200 {
+		t.Fatal("logout")
+	}
+	if r, _ := do("GET", "/api/view", "", false); r.StatusCode != 401 {
+		t.Fatal("session survived logout")
+	}
+}

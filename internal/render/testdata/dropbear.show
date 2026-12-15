@@ -1,0 +1,4 @@
+dropbear.main=dropbear
+dropbear.main.PasswordAuth='on'
+dropbear.main.RootPasswordAuth='on'
+dropbear.main.Port='22'

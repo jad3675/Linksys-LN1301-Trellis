@@ -1,0 +1,112 @@
+#!/usr/bin/env bash
+# Build the Trellis package with the OpenWrt SDK, then a flashable image with
+# the OpenWrt ImageBuilder.
+#
+#   scripts/build-image.sh [profile ...]
+#
+# Environment:
+#   RELEASE   OpenWrt release (default 25.12.6)
+#   TARGET    target/subtarget (default qualcommax/ipq807x)
+#   WORKDIR   where SDK and ImageBuilder are unpacked (default ./build)
+#   OUTDIR    where images are copied (default ./dist)
+#   JOBS      parallel make jobs (default nproc)
+#
+# Requires: curl, zstd, tar, make, gcc, g++, git, rsync, gawk, perl, python3,
+# and a Go >= 1.24.6 toolchain on PATH (used only to bootstrap the SDK's Go).
+set -euo pipefail
+
+RELEASE=${RELEASE:-25.12.6}
+TARGET=${TARGET:-qualcommax/ipq807x}
+PROFILES=("${@:-linksys_mx4300}")
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+WORKDIR=${WORKDIR:-$ROOT/build}
+OUTDIR=${OUTDIR:-$ROOT/dist}
+JOBS=${JOBS:-$(nproc)}
+
+BASE="https://downloads.openwrt.org/releases/$RELEASE/targets/$TARGET"
+mkdir -p "$WORKDIR" "$OUTDIR"
+cd "$WORKDIR"
+
+log() { printf '\n==> %s\n' "$*"; }
+
+log "Fetching checksums for OpenWrt $RELEASE $TARGET"
+curl -fsSL -o sha256sums "$BASE/sha256sums"
+
+fetch() { # pattern
+	local name
+	name=$(grep -oE "[^ *]*$1[^ ]*\.tar\.zst" sha256sums | head -n1)
+	[ -n "$name" ] || { echo "no $1 in sha256sums" >&2; exit 1; }
+	if [ ! -f "$name" ] || ! grep " \*\?$name\$" sha256sums | sha256sum -c --status; then
+		log "Downloading $name"
+		curl -fL -o "$name" "$BASE/$name"
+	fi
+	grep " \*\?$name\$" sha256sums | sha256sum -c --quiet
+	local dir=${name%.tar.zst}
+	if [ ! -d "$dir" ]; then
+		log "Unpacking $name"
+		tar --zstd -xf "$name"
+	fi
+	echo "$WORKDIR/$dir"
+}
+
+SDK=$(fetch "openwrt-sdk-" | tail -n1)
+IB=$(fetch "openwrt-imagebuilder-" | tail -n1)
+
+log "Preparing SDK feeds (pinned to the release)"
+cd "$SDK"
+grep -E '^src-git (--root=package base|packages|routing) ' feeds.conf.default > feeds.conf
+./scripts/feeds update -a
+./scripts/feeds install golang batman-adv batctl hostapd iw
+ln -sfn "$ROOT/openwrt/trellis" package/trellis
+
+if [ ! -f .config ] || ! grep -q '^CONFIG_PACKAGE_trellis=m' .config; then
+	make defconfig >/dev/null
+	cat >> .config <<-EOF
+	CONFIG_PACKAGE_trellis=m
+	# CONFIG_ALL is not set
+	# CONFIG_ALL_NONSHARED is not set
+	# CONFIG_ALL_KMODS is not set
+	EOF
+fi
+GOROOT_HOST=$(go env GOROOT)
+sed -i '/^CONFIG_GOLANG_EXTERNAL_BOOTSTRAP_ROOT=/d' .config
+echo "CONFIG_GOLANG_EXTERNAL_BOOTSTRAP_ROOT=\"$GOROOT_HOST\"" >> .config
+make defconfig >/dev/null
+
+log "Compiling trellis"
+make package/trellis/clean >/dev/null 2>&1 || true
+make package/trellis/compile -j"$JOBS" V=s > "$WORKDIR/sdk-build.log" 2>&1 || {
+	tail -n 60 "$WORKDIR/sdk-build.log"
+	exit 1
+}
+PKG=$(find bin/packages -name 'trellis-*.apk' -newer "$ROOT/go.mod" | head -n1)
+[ -n "$PKG" ] || PKG=$(find bin/packages -name 'trellis-*.apk' | head -n1)
+[ -n "$PKG" ] || { echo "trellis package not found" >&2; exit 1; }
+log "Built $(basename "$PKG")"
+
+log "Building images"
+cd "$IB"
+mkdir -p packages
+rm -f packages/trellis-*.apk
+cp "$PKG" packages/
+
+# An access point needs none of the router services; Trellis needs the full
+# wpad (802.11s + SAE) instead of the basic one.
+PACKAGES="trellis kmod-batman-adv batctl-default wpad-mbedtls iw \
+	-wpad-basic-mbedtls -dnsmasq -odhcpd-ipv6only -firewall4 -nftables \
+	-kmod-nft-offload -ppp -ppp-mod-pppoe"
+
+for profile in "${PROFILES[@]}"; do
+	make image PROFILE="$profile" PACKAGES="$PACKAGES" EXTRA_IMAGE_NAME=trellis \
+		> "$WORKDIR/ib-$profile.log" 2>&1 || {
+		tail -n 60 "$WORKDIR/ib-$profile.log"
+		exit 1
+	}
+done
+
+log "Collecting artifacts"
+find "bin/targets/$TARGET" -maxdepth 1 -type f -name '*trellis*' \( -name '*.bin' -o -name '*.itb' -o -name '*.manifest' \) \
+	-exec cp {} "$OUTDIR/" \;
+cp "$PKG" "$OUTDIR/"
+(cd "$OUTDIR" && sha256sum -- * > sha256sums)
+ls -l "$OUTDIR"

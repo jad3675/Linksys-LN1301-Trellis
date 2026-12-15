@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Trellis</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header>
+  <div class="brand"><span class="logo" aria-hidden="true"></span><span id="title">Trellis</span></div>
+  <nav id="nav" hidden>
+    <button data-tab="nodes" class="tab">Nodes</button>
+    <button data-tab="wifi" class="tab">Wi-Fi</button>
+    <button data-tab="settings" class="tab">Settings</button>
+    <button data-tab="account" class="tab">Account</button>
+  </nav>
+  <div id="actions"></div>
+</header>
+<main id="main"><p class="muted">Loading…</p></main>
+<div id="toast" role="status" aria-live="polite"></div>
+<script src="/app.js"></script>
+</body>
+</html>

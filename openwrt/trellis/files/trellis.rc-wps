@@ -1,0 +1,7 @@
+#!/bin/sh
+# Short press of the WPS button: on the primary, open the adoption window.
+# Exit 0 stops /etc/rc.button/wps from also starting hostapd WPS; on any
+# other node we exit non-zero and the stock handlers run.
+
+[ "${SEEN:-0}" -ge 3 ] && exit 1
+/usr/bin/trellis button >/dev/null 2>&1

@@ -1,0 +1,172 @@
+package platform
+
+import (
+	"bytes"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+// ManagedConfigs are the UCI packages the renderer writes.
+var ManagedConfigs = []string{"network", "wireless", "system", "dropbear"}
+
+const authorizedKeys = "etc/dropbear/authorized_keys"
+
+// Snapshot holds the committed content of managed files before an apply.
+type Snapshot map[string][]byte // root-relative path -> content (nil = absent)
+
+func (p *Platform) snapshot() (Snapshot, error) {
+	s := Snapshot{}
+	paths := []string{authorizedKeys}
+	for _, c := range ManagedConfigs {
+		paths = append(paths, "etc/config/"+c)
+	}
+	for _, rel := range paths {
+		b, err := p.readFile(rel)
+		switch {
+		case err == nil:
+			s[rel] = b
+		case os.IsNotExist(err):
+			s[rel] = nil
+		default:
+			return nil, err
+		}
+	}
+	return s, nil
+}
+
+func (p *Platform) restore(s Snapshot) error {
+	for rel, content := range s {
+		full := p.path(rel)
+		if content == nil {
+			if err := os.Remove(full); err != nil && !os.IsNotExist(err) {
+				return err
+			}
+			continue
+		}
+		mode := os.FileMode(0o644)
+		if rel == authorizedKeys {
+			mode = 0o600
+		}
+		if err := writeAtomic(full, content, mode); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ApplyResult reports what an apply did.
+type ApplyResult struct {
+	Changed  bool
+	Previous Snapshot // pass to Rollback to undo
+}
+
+// Apply runs the batch script, commits, writes SSH keys and reloads the
+// affected services. If the committed result is byte-identical to what was
+// there, nothing is reloaded. A failing batch leaves the system untouched.
+//
+// keys == nil means "do not manage authorized_keys" (a seeking node keeps
+// whatever access the stock image allows).
+func (p *Platform) Apply(script string, keys []string) (*ApplyResult, error) {
+	for _, c := range ManagedConfigs {
+		// Discard any uncommitted edits someone left in /tmp/.uci.
+		_, _ = p.run("", "uci", "revert", c)
+	}
+	before, err := p.snapshot()
+	if err != nil {
+		return nil, fmt.Errorf("snapshot: %w", err)
+	}
+	// uci batch exits 0 even when individual commands fail, so any stderr
+	// output is treated as failure.
+	if _, stderr, err := p.runErr(script, "uci", "batch"); err != nil || strings.TrimSpace(stderr) != "" {
+		for _, c := range ManagedConfigs {
+			_, _ = p.run("", "uci", "revert", c)
+		}
+		if err == nil {
+			err = fmt.Errorf("uci batch reported: %s", strings.TrimSpace(stderr))
+		}
+		return nil, err
+	}
+	for _, c := range ManagedConfigs {
+		if _, err := p.run("", "uci", "commit", c); err != nil {
+			_ = p.restore(before)
+			return nil, fmt.Errorf("commit %s: %w", c, err)
+		}
+	}
+	if keys != nil {
+		content := strings.Join(keys, "\n")
+		if content != "" {
+			content += "\n"
+		}
+		if err := os.MkdirAll(filepath.Dir(p.path(authorizedKeys)), 0o700); err != nil {
+			_ = p.restore(before)
+			return nil, err
+		}
+		if err := writeAtomic(p.path(authorizedKeys), []byte(content), 0o600); err != nil {
+			_ = p.restore(before)
+			return nil, err
+		}
+	}
+	after, err := p.snapshot()
+	if err != nil {
+		return nil, err
+	}
+	res := &ApplyResult{Previous: before}
+	for k, v := range after {
+		if !bytes.Equal(v, before[k]) {
+			res.Changed = true
+			break
+		}
+	}
+	if res.Changed {
+		if _, err := p.run("", "reload_config"); err != nil {
+			return res, fmt.Errorf("reload_config: %w", err)
+		}
+	}
+	return res, nil
+}
+
+// Rollback restores a snapshot and reloads.
+func (p *Platform) Rollback(s Snapshot) error {
+	if err := p.restore(s); err != nil {
+		return err
+	}
+	_, err := p.run("", "reload_config")
+	return err
+}
+
+func writeAtomic(path string, data []byte, mode os.FileMode) error {
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".trellis-*")
+	if err != nil {
+		return err
+	}
+	name := tmp.Name()
+	defer os.Remove(name)
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Chmod(mode); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(name, path)
+}
+
+// WriteFileAtomic is exported for the state store.
+func WriteFileAtomic(path string, data []byte, mode os.FileMode) error {
+	return writeAtomic(path, data, mode)
+}
+
+// Reboot restarts the device.
+func (p *Platform) Reboot() {
+	_, _ = p.run("", "reboot")
+}

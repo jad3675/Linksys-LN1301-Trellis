@@ -18,7 +18,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/trellis-mesh/trellis/internal/uci"
+	"github.com/jad3675/Linksys-LN1301-Trellis/internal/uci"
 )
 
 // Runner executes external commands. Stderr is returned separately because

@@ -15,9 +15,9 @@ import (
 	"sort"
 	"strconv"
 
-	"github.com/trellis-mesh/trellis/internal/config"
-	"github.com/trellis-mesh/trellis/internal/platform"
-	"github.com/trellis-mesh/trellis/internal/uci"
+	"github.com/jad3675/Linksys-LN1301-Trellis/internal/config"
+	"github.com/jad3675/Linksys-LN1301-Trellis/internal/platform"
+	"github.com/jad3675/Linksys-LN1301-Trellis/internal/uci"
 )
 
 // Fixed names. Interface names must stay under IFNAMSIZ (15 characters).

@@ -7,8 +7,8 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/trellis-mesh/trellis/internal/config"
-	"github.com/trellis-mesh/trellis/internal/platform"
+	"github.com/jad3675/Linksys-LN1301-Trellis/internal/config"
+	"github.com/jad3675/Linksys-LN1301-Trellis/internal/platform"
 )
 
 // Roles.

@@ -8,9 +8,9 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/trellis-mesh/trellis/internal/config"
-	"github.com/trellis-mesh/trellis/internal/discovery"
-	"github.com/trellis-mesh/trellis/internal/render"
+	"github.com/jad3675/Linksys-LN1301-Trellis/internal/config"
+	"github.com/jad3675/Linksys-LN1301-Trellis/internal/discovery"
+	"github.com/jad3675/Linksys-LN1301-Trellis/internal/render"
 )
 
 func (a *Agent) role() string {

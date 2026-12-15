@@ -10,10 +10,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/trellis-mesh/trellis/internal/discovery"
-	"github.com/trellis-mesh/trellis/internal/node"
-	"github.com/trellis-mesh/trellis/internal/platform"
-	"github.com/trellis-mesh/trellis/internal/uci"
+	"github.com/jad3675/Linksys-LN1301-Trellis/internal/discovery"
+	"github.com/jad3675/Linksys-LN1301-Trellis/internal/node"
+	"github.com/jad3675/Linksys-LN1301-Trellis/internal/platform"
+	"github.com/jad3675/Linksys-LN1301-Trellis/internal/uci"
 )
 
 type nopDisc struct{}

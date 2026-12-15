@@ -6,9 +6,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/trellis-mesh/trellis/internal/config"
-	"github.com/trellis-mesh/trellis/internal/platform"
-	"github.com/trellis-mesh/trellis/internal/uci"
+	"github.com/jad3675/Linksys-LN1301-Trellis/internal/config"
+	"github.com/jad3675/Linksys-LN1301-Trellis/internal/platform"
+	"github.com/jad3675/Linksys-LN1301-Trellis/internal/uci"
 )
 
 func load(t *testing.T, name string) *uci.Config {

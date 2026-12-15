@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/trellis-mesh/trellis/internal/config"
+	"github.com/jad3675/Linksys-LN1301-Trellis/internal/config"
 )
 
 // Errors surfaced to the admin API.

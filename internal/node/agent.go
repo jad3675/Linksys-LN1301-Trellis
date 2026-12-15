@@ -20,12 +20,12 @@ import (
 	"sync"
 	"time"
 
-	"github.com/trellis-mesh/trellis/internal/config"
-	"github.com/trellis-mesh/trellis/internal/discovery"
-	"github.com/trellis-mesh/trellis/internal/identity"
-	"github.com/trellis-mesh/trellis/internal/platform"
-	"github.com/trellis-mesh/trellis/internal/render"
-	"github.com/trellis-mesh/trellis/internal/uci"
+	"github.com/jad3675/Linksys-LN1301-Trellis/internal/config"
+	"github.com/jad3675/Linksys-LN1301-Trellis/internal/discovery"
+	"github.com/jad3675/Linksys-LN1301-Trellis/internal/identity"
+	"github.com/jad3675/Linksys-LN1301-Trellis/internal/platform"
+	"github.com/jad3675/Linksys-LN1301-Trellis/internal/render"
+	"github.com/jad3675/Linksys-LN1301-Trellis/internal/uci"
 )
 
 // System is the slice of platform.Platform the agent uses.

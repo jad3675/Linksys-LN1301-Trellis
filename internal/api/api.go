@@ -18,9 +18,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/trellis-mesh/trellis/internal/config"
-	"github.com/trellis-mesh/trellis/internal/node"
-	"github.com/trellis-mesh/trellis/internal/web"
+	"github.com/jad3675/Linksys-LN1301-Trellis/internal/config"
+	"github.com/jad3675/Linksys-LN1301-Trellis/internal/node"
+	"github.com/jad3675/Linksys-LN1301-Trellis/internal/web"
 )
 
 const (

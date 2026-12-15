@@ -54,9 +54,12 @@ IB=$(fetch "openwrt-imagebuilder-" | tail -n1)
 
 log "Preparing SDK feeds (pinned to the release)"
 cd "$SDK"
-grep -E '^src-git (--root=package base|packages|routing) ' feeds.conf.default > feeds.conf
+# Only the packages feed is needed, for the Go toolchain. Runtime
+# dependencies (batman-adv, wpad, iw) come from the release repositories at
+# image build time; see EXTRA_DEPENDS in openwrt/trellis/Makefile.
+grep -E '^src-git packages ' feeds.conf.default > feeds.conf
 ./scripts/feeds update -a
-./scripts/feeds install golang batman-adv batctl hostapd iw
+./scripts/feeds install golang
 ln -sfn "$ROOT/openwrt/trellis" package/trellis
 
 if [ ! -f .config ] || ! grep -q '^CONFIG_PACKAGE_trellis=m' .config; then
@@ -86,6 +89,11 @@ log "Built $(basename "$PKG")"
 
 log "Building images"
 cd "$IB"
+# Upstream fix 5f889eaa ("imagebuilder: fix parsing ABI for apk packages"),
+# not in every release's ImageBuilder: a package with several apk tags on
+# one line (libustream-mbedtls) yields a garbage ABI suffix and the build
+# fails with "openwrt:section (no such package)".
+sed -i "s/| grep openwrt:abiversion | awk -F= '{print \$\$2; exit}')/| tr ' ' '\\\\n' | grep '^openwrt:abiversion=' | cut -d= -f2 | head -n1)/" Makefile
 mkdir -p packages
 rm -f packages/trellis-*.apk
 cp "$PKG" packages/

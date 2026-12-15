@@ -69,7 +69,15 @@ type ApplyResult struct {
 // keys == nil means "do not manage authorized_keys" (a seeking node keeps
 // whatever access the stock image allows).
 func (p *Platform) Apply(script string, keys []string) (*ApplyResult, error) {
+	// Only packages that exist are touched: `uci commit` fails on a missing
+	// one, and the renderer never writes to a package it could not read.
+	var present []string
 	for _, c := range ManagedConfigs {
+		if _, err := os.Stat(p.path("etc/config/" + c)); err == nil {
+			present = append(present, c)
+		}
+	}
+	for _, c := range present {
 		// Discard any uncommitted edits someone left in /tmp/.uci.
 		_, _ = p.run("", "uci", "revert", c)
 	}
@@ -80,7 +88,7 @@ func (p *Platform) Apply(script string, keys []string) (*ApplyResult, error) {
 	// uci batch exits 0 even when individual commands fail, so any stderr
 	// output is treated as failure.
 	if _, stderr, err := p.runErr(script, "uci", "batch"); err != nil || strings.TrimSpace(stderr) != "" {
-		for _, c := range ManagedConfigs {
+		for _, c := range present {
 			_, _ = p.run("", "uci", "revert", c)
 		}
 		if err == nil {
@@ -88,7 +96,7 @@ func (p *Platform) Apply(script string, keys []string) (*ApplyResult, error) {
 		}
 		return nil, err
 	}
-	for _, c := range ManagedConfigs {
+	for _, c := range present {
 		if _, err := p.run("", "uci", "commit", c); err != nil {
 			_ = p.restore(before)
 			return nil, fmt.Errorf("commit %s: %w", c, err)

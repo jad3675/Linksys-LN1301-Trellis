@@ -1,0 +1,382 @@
+// Command trellis is the Trellis mesh daemon and its local control tool.
+package main
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"log"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/trellis-mesh/trellis/internal/api"
+	"github.com/trellis-mesh/trellis/internal/discovery"
+	"github.com/trellis-mesh/trellis/internal/node"
+	"github.com/trellis-mesh/trellis/internal/platform"
+)
+
+// Set by the build.
+var version = "dev"
+
+const defaultSocket = "/var/run/trellis.sock"
+
+func usage() {
+	fmt.Fprintf(os.Stderr, `trellis %s - mesh Wi-Fi controller for OpenWrt
+
+Usage:
+  trellis daemon [flags]        run the node agent (started by procd)
+  trellis status [--json]       show this node's state
+  trellis nodes                 list nodes (primary only)
+  trellis adopt [SECONDS|stop]  open or close the adoption window (primary)
+  trellis button                what the WPS button does
+  trellis setup                 create a new network on this node (interactive)
+  trellis promote               make this member the primary
+  trellis leave                 forget the network and wait to be adopted
+  trellis passwd                set a new admin password (primary, no old password needed)
+  trellis render                print the uci batch this node would apply
+  trellis version
+`, version)
+}
+
+func main() {
+	if len(os.Args) < 2 {
+		usage()
+		os.Exit(2)
+	}
+	cmd, args := os.Args[1], os.Args[2:]
+	var err error
+	switch cmd {
+	case "daemon":
+		err = daemon(args)
+	case "status":
+		err = status(args)
+	case "nodes":
+		err = nodes()
+	case "adopt":
+		err = adopt(args)
+	case "button":
+		err = button()
+	case "setup":
+		err = setup()
+	case "promote":
+		err = simplePost("/api/promote", nil)
+	case "leave":
+		err = simplePost("/api/leave", nil)
+	case "passwd":
+		err = passwd()
+	case "render":
+		err = render()
+	case "version", "--version", "-v":
+		fmt.Println(version)
+	case "help", "-h", "--help":
+		usage()
+	default:
+		usage()
+		os.Exit(2)
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "trellis:", err)
+		os.Exit(1)
+	}
+}
+
+// ---------------------------------------------------------------- daemon
+
+func daemon(args []string) error {
+	fs := flag.NewFlagSet("daemon", flag.ExitOnError)
+	stateDir := fs.String("state", "/etc/trellis", "state directory")
+	adminAddr := fs.String("admin", ":443", "admin UI listen address")
+	httpAddr := fs.String("http", ":80", "HTTP redirect listen address (empty to disable)")
+	clusterPort := fs.Int("cluster-port", 4748, "node-to-node API port")
+	socket := fs.String("socket", defaultSocket, "local control socket")
+	debug := fs.Bool("debug", false, "verbose logging")
+	_ = fs.Parse(args)
+
+	log.SetFlags(0) // procd/logd timestamps for us
+	log.SetPrefix("trellis: ")
+	discovery.Debug = *debug
+
+	disc, err := discovery.Listen()
+	if err != nil {
+		return fmt.Errorf("discovery: %w", err)
+	}
+	_, adminPortStr, _ := net.SplitHostPort(*adminAddr)
+	adminPort, _ := strconv.Atoi(adminPortStr)
+	if adminPort == 0 {
+		adminPort = 443
+	}
+	agent, err := node.New(node.Options{
+		StateDir:    *stateDir,
+		ClusterAddr: fmt.Sprintf(":%d", *clusterPort),
+		ClusterPort: *clusterPort,
+		AdminPort:   adminPort,
+		Sys:         platform.New(),
+		Disc:        disc,
+	})
+	if err != nil {
+		return err
+	}
+	log.Printf("node %s starting (version %s)", agent.ID(), version)
+
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	srv := api.New(agent)
+	go func() {
+		if err := srv.ListenAndServeTLS(*adminAddr, *httpAddr); err != nil {
+			log.Printf("admin server: %v", err)
+		}
+	}()
+	go func() {
+		if err := srv.ServeUnix(*socket); err != nil {
+			log.Printf("control socket: %v", err)
+		}
+	}()
+	err = agent.Run(ctx)
+	_ = os.Remove(*socket)
+	return err
+}
+
+// ---------------------------------------------------------------- client
+
+var socketPath = func() string {
+	if p := os.Getenv("TRELLIS_SOCKET"); p != "" {
+		return p
+	}
+	return defaultSocket
+}()
+
+var local = &http.Client{
+	Timeout: 30 * time.Second,
+	Transport: &http.Transport{
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			var d net.Dialer
+			return d.DialContext(ctx, "unix", socketPath)
+		},
+	},
+}
+
+func call(method, path string, body, out any) error {
+	var rd io.Reader
+	if body != nil {
+		b, err := json.Marshal(body)
+		if err != nil {
+			return err
+		}
+		rd = strings.NewReader(string(b))
+	}
+	req, err := http.NewRequest(method, "http://trellis"+path, rd)
+	if err != nil {
+		return err
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := local.Do(req)
+	if err != nil {
+		return fmt.Errorf("is the daemon running? %w", err)
+	}
+	defer resp.Body.Close()
+	data, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if resp.StatusCode >= 300 {
+		var e struct {
+			Error string `json:"error"`
+		}
+		if json.Unmarshal(data, &e) == nil && e.Error != "" {
+			return errors.New(e.Error)
+		}
+		return fmt.Errorf("%s: %s", resp.Status, strings.TrimSpace(string(data)))
+	}
+	if out == nil {
+		return nil
+	}
+	if s, ok := out.(*string); ok {
+		*s = string(data)
+		return nil
+	}
+	return json.Unmarshal(data, out)
+}
+
+func simplePost(path string, body any) error {
+	var info node.Info
+	if err := call("POST", path, body, &info); err != nil {
+		return err
+	}
+	fmt.Printf("%s is now %s\n", info.Name, info.Role)
+	return nil
+}
+
+func status(args []string) error {
+	fs := flag.NewFlagSet("status", flag.ExitOnError)
+	asJSON := fs.Bool("json", false, "print JSON")
+	_ = fs.Parse(args)
+	var ls node.LocalStatus
+	if err := call("GET", "/api/local", nil, &ls); err != nil {
+		return err
+	}
+	if *asJSON {
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		return enc.Encode(ls)
+	}
+	fmt.Printf("node      %s (%s)\n", ls.Name, ls.Node)
+	fmt.Printf("role      %s\n", ls.Role)
+	if ls.Network != "" {
+		fmt.Printf("network   %s, config version %d\n", ls.Network, ls.Version)
+		fmt.Printf("primary   %s %s\n", ls.PrimaryName, ls.PrimaryURL)
+	}
+	r := ls.Report
+	fmt.Printf("applied   v%d", r.AppliedVersion)
+	if r.FailedVersion != 0 {
+		fmt.Printf(" (v%d failed)", r.FailedVersion)
+	}
+	if r.Verifying {
+		fmt.Print(" (verifying backhaul)")
+	}
+	fmt.Println()
+	if r.BackhaulRadio != "" {
+		fmt.Printf("backhaul  %s shared=%v\n", r.BackhaulRadio, r.SharedRadio)
+	}
+	if r.ApplyError != "" {
+		fmt.Printf("error     %s\n", r.ApplyError)
+	}
+	for _, w := range r.Warnings {
+		fmt.Printf("warning   %s\n", w)
+	}
+	if st := r.Status; st != nil {
+		fmt.Printf("wired     %s\n", strings.Join(st.Wired, " "))
+		for _, n := range st.Neighbors {
+			fmt.Printf("neighbor  %s via %s tq=%d\n", n.MAC, n.Iface, n.TQ)
+		}
+		fmt.Printf("clients   %d\n", len(st.Clients))
+	}
+	if !ls.LastContact.IsZero() {
+		fmt.Printf("contact   %s ago\n", time.Since(ls.LastContact).Round(time.Second))
+	}
+	for _, h := range ls.Heard {
+		fmt.Printf("heard     %s\n", h)
+	}
+	return nil
+}
+
+func nodes() error {
+	var v node.View
+	if err := call("GET", "/api/view", nil, &v); err != nil {
+		return err
+	}
+	fmt.Printf("%-20s %-10s %-8s %-8s %s\n", "NAME", "ID", "ROLE", "STATE", "VERSION")
+	for _, n := range v.Nodes {
+		role, state := "member", "offline"
+		if n.Primary {
+			role = "primary"
+		}
+		if n.Online {
+			state = "online"
+		}
+		ver := "-"
+		if n.Report != nil {
+			ver = "v" + strconv.FormatUint(n.Report.AppliedVersion, 10)
+		}
+		fmt.Printf("%-20s %-10s %-8s %-8s %s\n", n.Name, n.ID[:8], role, state, ver)
+	}
+	for _, p := range v.Pending {
+		fmt.Printf("pending: %s (%s) from %s, approve in the UI\n", p.Name, p.ID[:8], p.Addr)
+	}
+	return nil
+}
+
+func adopt(args []string) error {
+	secs := 300
+	if len(args) > 0 {
+		if args[0] == "stop" || args[0] == "close" {
+			secs = 0
+		} else {
+			n, err := strconv.Atoi(args[0])
+			if err != nil || n < 0 {
+				return fmt.Errorf("bad duration %q", args[0])
+			}
+			secs = n
+		}
+	}
+	if err := call("POST", "/api/adopt", map[string]int{"seconds": secs}, nil); err != nil {
+		return err
+	}
+	if secs == 0 {
+		fmt.Println("adoption window closed")
+	} else {
+		fmt.Printf("adoption window open for %ds\n", secs)
+	}
+	return nil
+}
+
+func button() error {
+	var r map[string]string
+	if err := call("POST", "/api/button", nil, &r); err != nil {
+		return err
+	}
+	fmt.Println(r["result"])
+	return nil
+}
+
+func prompt(r *bufio.Reader, label, def string) string {
+	if def != "" {
+		fmt.Printf("%s [%s]: ", label, def)
+	} else {
+		fmt.Printf("%s: ", label)
+	}
+	s, _ := r.ReadString('\n')
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return def
+	}
+	return s
+}
+
+func setup() error {
+	r := bufio.NewReader(os.Stdin)
+	p := node.SetupParams{
+		NetworkName: prompt(r, "Network name", "Home"),
+		NodeName:    prompt(r, "This node's name", ""),
+		Country:     prompt(r, "Country code", "US"),
+		SSID:        prompt(r, "Wi-Fi name", ""),
+		Security:    prompt(r, "Security (wpa2-wpa3, wpa3, wpa2)", "wpa2-wpa3"),
+	}
+	p.Key = readSecret(r, "Wi-Fi password")
+	p.Password = readSecret(r, "Admin password (10+ characters)")
+	if readSecret(r, "Repeat admin password") != p.Password {
+		return errors.New("passwords do not match")
+	}
+	return simplePost("/api/setup", p)
+}
+
+func passwd() error {
+	r := bufio.NewReader(os.Stdin)
+	pw := readSecret(r, "New admin password (10+ characters)")
+	if readSecret(r, "Repeat") != pw {
+		return errors.New("passwords do not match")
+	}
+	if err := call("POST", "/api/password-reset", map[string]string{"new": pw}, nil); err != nil {
+		return err
+	}
+	fmt.Println("admin password changed on the whole network")
+	return nil
+}
+
+func render() error {
+	var s string
+	if err := call("GET", "/api/render", nil, &s); err != nil {
+		return err
+	}
+	fmt.Print(s)
+	return nil
+}

@@ -1,0 +1,5 @@
+system.cfg01e48a=system
+system.cfg01e48a.hostname='OpenWrt'
+system.cfg01e48a.timezone='UTC'
+system.ntp=timeserver
+system.ntp.enabled='1'

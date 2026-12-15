@@ -1,0 +1,64 @@
+# OpenWrt package for Trellis.
+#
+# Build inside an OpenWrt SDK with the packages feed installed (for
+# golang-package.mk). The source is this repository: link this directory to
+# <sdk>/package/trellis, or set TRELLIS_SRC.
+
+include $(TOPDIR)/rules.mk
+
+PKG_NAME:=trellis
+PKG_VERSION:=0.1.0
+PKG_RELEASE:=1
+
+PKG_LICENSE:=MIT
+PKG_LICENSE_FILES:=LICENSE
+PKG_MAINTAINER:=Trellis contributors
+
+PKG_BUILD_DEPENDS:=golang/host
+PKG_BUILD_PARALLEL:=1
+PKG_BUILD_FLAGS:=no-mips16
+
+GO_PKG:=github.com/trellis-mesh/trellis
+GO_PKG_BUILD_PKG:=$(GO_PKG)/cmd/trellis
+# go:embed assets are not Go source; golang-build.sh only copies these
+# extra files when asked.
+GO_PKG_INSTALL_EXTRA:=internal/web/static/
+GO_PKG_LDFLAGS_X:=main.version=$(PKG_VERSION)-r$(PKG_RELEASE)
+
+# The package directory lives at <repo>/openwrt/trellis.
+TRELLIS_SRC?=$(CURDIR)/../..
+
+include $(INCLUDE_DIR)/package.mk
+include $(TOPDIR)/feeds/packages/lang/golang/golang-package.mk
+
+define Package/trellis
+  SECTION:=net
+  CATEGORY:=Network
+  TITLE:=Trellis mesh Wi-Fi controller
+  URL:=https://github.com/trellis-mesh/trellis
+  DEPENDS:=$(GO_ARCH_DEPENDS) +kmod-batman-adv +batctl-default +wpad-mbedtls +iw
+endef
+
+define Package/trellis/description
+  Turns a set of OpenWrt access points into one managed mesh network:
+  one primary node holds the configuration and serves the admin UI,
+  member nodes are adopted with a button press and follow it.
+  802.11s + batman-adv backhaul, 802.11r/k/v roaming, VLAN-aware SSIDs.
+endef
+
+define Build/Prepare
+	$(INSTALL_DIR) $(PKG_BUILD_DIR)
+	tar -C $(TRELLIS_SRC) --exclude=.git --exclude=./openwrt --exclude=./build --exclude=./dist -cf - . | tar -C $(PKG_BUILD_DIR) -xf -
+endef
+
+define Package/trellis/install
+	$(call GoPackage/Package/Install/Bin,$(1))
+	$(INSTALL_DIR) $(1)/etc/init.d $(1)/etc/uci-defaults $(1)/etc/rc.wps $(1)/lib/upgrade/keep.d
+	$(INSTALL_BIN) ./files/trellis.init $(1)/etc/init.d/trellis
+	$(INSTALL_BIN) ./files/trellis.uci-defaults $(1)/etc/uci-defaults/90-trellis
+	$(INSTALL_BIN) ./files/trellis.rc-wps $(1)/etc/rc.wps/10-trellis
+	$(INSTALL_DATA) ./files/trellis.keep $(1)/lib/upgrade/keep.d/trellis
+endef
+
+$(eval $(call GoBinPackage,trellis))
+$(eval $(call BuildPackage,trellis))

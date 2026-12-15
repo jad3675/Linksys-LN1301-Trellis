@@ -1,0 +1,51 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+
+permissions:
+  contents: write
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24.x'
+      - run: go vet ./...
+      - run: go test -race -count=1 ./...
+      - name: JavaScript syntax
+        run: node --check internal/web/static/app.js
+
+  image:
+    needs: test
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24.x'
+      - name: Host tools for the OpenWrt SDK
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential gawk rsync unzip zstd file wget python3 python3-setuptools swig libncurses-dev
+      - name: Cache SDK and ImageBuilder downloads
+        uses: actions/cache@v4
+        with:
+          path: build/*.tar.zst
+          key: openwrt-25.12.6-qualcommax-ipq807x
+      - run: scripts/build-image.sh linksys_mx4300
+      - uses: actions/upload-artifact@v4
+        with:
+          name: trellis-mx4300
+          path: dist/*
+      - name: Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*

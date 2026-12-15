@@ -1,0 +1,27 @@
+#!/bin/sh
+# First boot: a Trellis node is an access point, not a router. The upstream
+# router (DHCP, DNS, firewall) owns the network. Trellis itself rewrites
+# /etc/config/network and the Wi-Fi interfaces when the daemon starts.
+
+for svc in dnsmasq odhcpd firewall; do
+	[ -x /etc/init.d/$svc ] && /etc/init.d/$svc disable
+done
+
+if uci -q get dhcp.lan >/dev/null; then
+	uci set dhcp.lan.ignore='1'
+	uci set dhcp.lan.dhcpv6='disabled'
+	uci set dhcp.lan.ra='disabled'
+	uci commit dhcp
+fi
+
+# Never come up as 192.168.1.1 on someone else's LAN, even for the minute
+# before the daemon renders the full configuration.
+if [ "$(uci -q get network.lan.proto)" = "static" ]; then
+	uci set network.lan.proto='dhcp'
+	uci -q delete network.lan.ipaddr
+	uci -q delete network.lan.netmask
+	uci -q delete network.lan.ip6assign
+	uci commit network
+fi
+
+exit 0

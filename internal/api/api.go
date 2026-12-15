@@ -1,0 +1,554 @@
+// Package api serves the admin web UI and its JSON API over HTTPS, and the
+// same API without authentication on a root-only Unix socket for the CLI.
+package api
+
+import (
+	"crypto/rand"
+	"crypto/tls"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io"
+	"io/fs"
+	"net"
+	"net/http"
+	"os"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/trellis-mesh/trellis/internal/config"
+	"github.com/trellis-mesh/trellis/internal/node"
+	"github.com/trellis-mesh/trellis/internal/web"
+)
+
+const (
+	sessionCookie = "trellis_session"
+	sessionTTL    = 12 * time.Hour
+	csrfHeader    = "X-Trellis"
+	maxBody       = 256 << 10
+)
+
+// Server is the admin API.
+type Server struct {
+	a *node.Agent
+
+	mu        sync.Mutex
+	sessions  map[string]time.Time
+	failures  int
+	nextLogin time.Time
+	loginMu   sync.Mutex // one password check at a time, so backoff holds
+}
+
+// New returns a Server for agent a.
+func New(a *node.Agent) *Server {
+	return &Server{a: a, sessions: map[string]time.Time{}}
+}
+
+type ctxKey int
+
+const localKey ctxKey = 1
+
+func (s *Server) routes(local bool) http.Handler {
+	mux := http.NewServeMux()
+	static, _ := fs.Sub(web.Static, "static")
+	files := http.FileServer(http.FS(static))
+	mux.Handle("GET /", files)
+
+	mux.HandleFunc("GET /api/info", s.info)
+	mux.HandleFunc("POST /api/setup", s.setup)
+	mux.HandleFunc("POST /api/login", s.login)
+	mux.HandleFunc("POST /api/logout", s.logout)
+
+	mux.HandleFunc("GET /api/view", s.auth(s.view))
+	mux.HandleFunc("GET /api/local", s.auth(s.local))
+	mux.HandleFunc("PUT /api/settings", s.auth(s.settings))
+	mux.HandleFunc("PUT /api/ssids", s.auth(s.ssids))
+	mux.HandleFunc("POST /api/adopt", s.auth(s.adopt))
+	mux.HandleFunc("POST /api/pending/{id}/approve", s.auth(s.approve))
+	mux.HandleFunc("DELETE /api/pending/{id}", s.auth(s.dismiss))
+	mux.HandleFunc("PUT /api/nodes/{id}", s.auth(s.updateNode))
+	mux.HandleFunc("DELETE /api/nodes/{id}", s.auth(s.forget))
+	mux.HandleFunc("POST /api/nodes/{id}/reboot", s.auth(s.reboot))
+	mux.HandleFunc("POST /api/password", s.auth(s.password))
+	mux.HandleFunc("POST /api/promote", s.auth(s.promote))
+	mux.HandleFunc("POST /api/leave", s.auth(s.leave))
+	if local {
+		mux.HandleFunc("POST /api/button", s.button)
+		mux.HandleFunc("POST /api/password-reset", s.passwordReset)
+		mux.HandleFunc("GET /api/render", s.renderPreview)
+	}
+
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("Referrer-Policy", "no-referrer")
+		h.Set("X-Frame-Options", "DENY")
+		h.Set("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+		if strings.HasPrefix(r.URL.Path, "/api/") {
+			h.Set("Cache-Control", "no-store")
+		}
+		if local {
+			r = r.WithContext(contextWithLocal(r.Context()))
+		} else if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			// Custom header forces a CORS preflight that we never grant, so
+			// another site cannot forge state-changing requests.
+			if r.Header.Get(csrfHeader) != "1" {
+				httpError(w, http.StatusForbidden, "missing "+csrfHeader+" header")
+				return
+			}
+		}
+		mux.ServeHTTP(w, r)
+	})
+}
+
+// ListenAndServeTLS runs the admin UI on addr with the node certificate,
+// and a plain-HTTP redirector on redirectAddr if set.
+func (s *Server) ListenAndServeTLS(addr, redirectAddr string) error {
+	srv := &http.Server{
+		Addr:    addr,
+		Handler: s.routes(false),
+		TLSConfig: &tls.Config{
+			Certificates: []tls.Certificate{s.a.Identity().Cert},
+			MinVersion:   tls.VersionTLS12,
+		},
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		WriteTimeout:      60 * time.Second,
+		IdleTimeout:       2 * time.Minute,
+	}
+	if redirectAddr != "" {
+		go func() {
+			_ = http.ListenAndServe(redirectAddr, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				host := r.Host
+				if h, _, err := net.SplitHostPort(host); err == nil {
+					host = h
+				}
+				_, port, _ := net.SplitHostPort(addr)
+				target := "https://" + host
+				if port != "" && port != "443" {
+					target = "https://" + net.JoinHostPort(host, port)
+				}
+				http.Redirect(w, r, target+"/", http.StatusMovedPermanently)
+			}))
+		}()
+	}
+	return srv.ListenAndServeTLS("", "")
+}
+
+// ServeUnix serves the unauthenticated API on a root-only socket.
+func (s *Server) ServeUnix(path string) error {
+	_ = os.Remove(path)
+	ln, err := net.Listen("unix", path)
+	if err != nil {
+		return err
+	}
+	if err := os.Chmod(path, 0o600); err != nil {
+		ln.Close()
+		return err
+	}
+	srv := &http.Server{Handler: s.routes(true), ReadHeaderTimeout: 10 * time.Second}
+	return srv.Serve(ln)
+}
+
+// ---------------------------------------------------------------- helpers
+
+func httpError(w http.ResponseWriter, code int, msg string) {
+	writeJSON(w, code, map[string]string{"error": msg})
+}
+
+func writeJSON(w http.ResponseWriter, code int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func decode(r *http.Request, v any) error {
+	dec := json.NewDecoder(io.LimitReader(r.Body, maxBody))
+	dec.DisallowUnknownFields()
+	return dec.Decode(v)
+}
+
+func errCode(err error) int {
+	switch {
+	case errors.Is(err, node.ErrNotPrimary), errors.Is(err, node.ErrNotSeeking), errors.Is(err, node.ErrNotMember):
+		return http.StatusConflict
+	case errors.Is(err, node.ErrNoSuchNode):
+		return http.StatusNotFound
+	case errors.Is(err, node.ErrBadAuth):
+		return http.StatusForbidden
+	default:
+		return http.StatusBadRequest
+	}
+}
+
+func fail(w http.ResponseWriter, err error) {
+	httpError(w, errCode(err), err.Error())
+}
+
+func newToken() string {
+	b := make([]byte, 32)
+	if _, err := rand.Read(b); err != nil {
+		panic(err)
+	}
+	return hex.EncodeToString(b)
+}
+
+// auth requires a valid session (or the local socket).
+func (s *Server) auth(h http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if isLocal(r.Context()) {
+			h(w, r)
+			return
+		}
+		c, err := r.Cookie(sessionCookie)
+		if err != nil || !s.validSession(c.Value) {
+			httpError(w, http.StatusUnauthorized, "login required")
+			return
+		}
+		h(w, r)
+	}
+}
+
+func (s *Server) validSession(tok string) bool {
+	if len(tok) != 64 {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := time.Now()
+	for t, exp := range s.sessions {
+		if now.After(exp) {
+			delete(s.sessions, t)
+		}
+	}
+	if _, ok := s.sessions[tok]; ok {
+		s.sessions[tok] = now.Add(sessionTTL) // sliding expiry
+		return true
+	}
+	return false
+}
+
+func (s *Server) startSession(w http.ResponseWriter) {
+	tok := newToken()
+	s.mu.Lock()
+	s.sessions[tok] = time.Now().Add(sessionTTL)
+	s.mu.Unlock()
+	http.SetCookie(w, &http.Cookie{
+		Name: sessionCookie, Value: tok, Path: "/",
+		HttpOnly: true, Secure: true, SameSite: http.SameSiteStrictMode,
+		MaxAge: int(sessionTTL.Seconds()),
+	})
+}
+
+// dropSessions logs everyone out (after a password change).
+func (s *Server) dropSessions() {
+	s.mu.Lock()
+	s.sessions = map[string]time.Time{}
+	s.mu.Unlock()
+}
+
+// ---------------------------------------------------------------- handlers
+
+func (s *Server) info(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, s.a.Info())
+}
+
+func (s *Server) setup(w http.ResponseWriter, r *http.Request) {
+	var p node.SetupParams
+	if err := decode(r, &p); err != nil {
+		httpError(w, http.StatusBadRequest, "bad request")
+		return
+	}
+	if err := s.a.CreateCluster(p); err != nil {
+		fail(w, err)
+		return
+	}
+	if !isLocal(r.Context()) {
+		s.startSession(w)
+	}
+	writeJSON(w, http.StatusOK, s.a.Info())
+}
+
+func (s *Server) login(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Password string `json:"password"`
+	}
+	if err := decode(r, &req); err != nil {
+		httpError(w, http.StatusBadRequest, "bad request")
+		return
+	}
+	s.loginMu.Lock()
+	defer s.loginMu.Unlock()
+	s.mu.Lock()
+	if wait := time.Until(s.nextLogin); wait > 0 {
+		s.mu.Unlock()
+		w.Header().Set("Retry-After", itoa(int(wait.Seconds())+1))
+		httpError(w, http.StatusTooManyRequests, "too many attempts; wait a moment")
+		return
+	}
+	s.mu.Unlock()
+
+	ok := s.a.CheckAdmin(req.Password)
+
+	s.mu.Lock()
+	if !ok {
+		s.failures++
+		backoff := time.Second << min(s.failures, 5) // up to 32s
+		s.nextLogin = time.Now().Add(backoff)
+		s.mu.Unlock()
+		httpError(w, http.StatusForbidden, "wrong password")
+		return
+	}
+	s.failures = 0
+	s.mu.Unlock()
+	s.startSession(w)
+	writeJSON(w, http.StatusOK, s.a.Info())
+}
+
+func itoa(n int) string {
+	b, _ := json.Marshal(n)
+	return string(b)
+}
+
+func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
+	if c, err := r.Cookie(sessionCookie); err == nil {
+		s.mu.Lock()
+		delete(s.sessions, c.Value)
+		s.mu.Unlock()
+	}
+	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: "", Path: "/", MaxAge: -1, HttpOnly: true, Secure: true, SameSite: http.SameSiteStrictMode})
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *Server) view(w http.ResponseWriter, r *http.Request) {
+	v, err := s.a.View()
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, v)
+}
+
+func (s *Server) local(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, s.a.Local())
+}
+
+// Settings is the network-wide settings form.
+type Settings struct {
+	Name     string               `json:"name"`
+	Country  string               `json:"country"`
+	Roaming  bool                 `json:"roaming"`
+	Radios   config.RadioDefaults `json:"radios"`
+	Backhaul struct {
+		Channel   int  `json:"channel"`
+		Width     int  `json:"width"`
+		RotateKey bool `json:"rotate_key"`
+	} `json:"backhaul"`
+	SSHKeys []string `json:"ssh_keys"`
+}
+
+func (s *Server) settings(w http.ResponseWriter, r *http.Request) {
+	var in Settings
+	if err := decode(r, &in); err != nil {
+		httpError(w, http.StatusBadRequest, "bad request: "+err.Error())
+		return
+	}
+	doc, err := s.a.Mutate(func(c *config.Cluster) error {
+		c.Name = strings.TrimSpace(in.Name)
+		c.Country = strings.ToUpper(strings.TrimSpace(in.Country))
+		c.Roaming = in.Roaming
+		c.Radios = in.Radios
+		c.Backhaul.Channel = in.Backhaul.Channel
+		c.Backhaul.Width = in.Backhaul.Width
+		if in.Backhaul.RotateKey {
+			c.Backhaul.Key = config.RandomKey(32)
+		}
+		var keys []string
+		for _, k := range in.SSHKeys {
+			if k = strings.TrimSpace(k); k != "" {
+				keys = append(keys, k)
+			}
+		}
+		c.SSHKeys = keys
+		return nil
+	})
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]uint64{"version": doc.Version})
+}
+
+func (s *Server) ssids(w http.ResponseWriter, r *http.Request) {
+	var in []config.SSID
+	if err := decode(r, &in); err != nil {
+		httpError(w, http.StatusBadRequest, "bad request: "+err.Error())
+		return
+	}
+	doc, err := s.a.Mutate(func(c *config.Cluster) error {
+		out := make([]config.SSID, 0, len(in))
+		known := map[string]bool{}
+		for _, x := range c.SSIDs {
+			known[x.ID] = true
+		}
+		for _, x := range in {
+			if x.ID == "" || !known[x.ID] {
+				x.ID = c.NewSSIDID()
+				known[x.ID] = true
+			}
+			x.Name = strings.TrimSpace(x.Name)
+			if x.Security == config.SecOpen {
+				x.Key = ""
+			}
+			out = append(out, x)
+		}
+		c.SSIDs = out
+		return nil
+	})
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]uint64{"version": doc.Version})
+}
+
+func (s *Server) adopt(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Seconds int `json:"seconds"`
+	}
+	if err := decode(r, &req); err != nil || req.Seconds < 0 || req.Seconds > 3600 {
+		httpError(w, http.StatusBadRequest, "seconds must be 0 to 3600")
+		return
+	}
+	end, err := s.a.OpenAdoption(time.Duration(req.Seconds) * time.Second)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"until": end})
+}
+
+func (s *Server) approve(w http.ResponseWriter, r *http.Request) {
+	if err := s.a.Approve(r.PathValue("id")); err != nil {
+		fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *Server) dismiss(w http.ResponseWriter, r *http.Request) {
+	s.a.Dismiss(r.PathValue("id"))
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *Server) updateNode(w http.ResponseWriter, r *http.Request) {
+	var u node.NodeUpdate
+	if err := decode(r, &u); err != nil {
+		httpError(w, http.StatusBadRequest, "bad request")
+		return
+	}
+	if err := s.a.UpdateNode(r.PathValue("id"), u); err != nil {
+		fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *Server) forget(w http.ResponseWriter, r *http.Request) {
+	if err := s.a.Forget(r.PathValue("id")); err != nil {
+		fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *Server) reboot(w http.ResponseWriter, r *http.Request) {
+	if err := s.a.Reboot(r.PathValue("id")); err != nil {
+		fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *Server) password(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Current string `json:"current"`
+		New     string `json:"new"`
+	}
+	if err := decode(r, &req); err != nil {
+		httpError(w, http.StatusBadRequest, "bad request")
+		return
+	}
+	if err := s.a.ChangePassword(req.Current, req.New); err != nil {
+		fail(w, err)
+		return
+	}
+	s.dropSessions()
+	if !isLocal(r.Context()) {
+		s.startSession(w)
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *Server) promote(w http.ResponseWriter, r *http.Request) {
+	if err := s.a.Promote(); err != nil {
+		fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, s.a.Info())
+}
+
+func (s *Server) leave(w http.ResponseWriter, r *http.Request) {
+	if err := s.a.Leave(); err != nil {
+		fail(w, err)
+		return
+	}
+	s.dropSessions()
+	writeJSON(w, http.StatusOK, s.a.Info())
+}
+
+func (s *Server) button(w http.ResponseWriter, r *http.Request) {
+	msg, err := s.a.ButtonPressed()
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"result": msg})
+}
+
+// passwordReset sets a new admin password without the old one. Only on the
+// root-only socket: physical or SSH access is the recovery path.
+func (s *Server) passwordReset(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		New string `json:"new"`
+	}
+	if err := decode(r, &req); err != nil {
+		httpError(w, http.StatusBadRequest, "bad request")
+		return
+	}
+	hash, err := config.HashPassword(req.New)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	if _, err := s.a.Mutate(func(c *config.Cluster) error {
+		c.AdminHash = hash
+		return nil
+	}); err != nil {
+		fail(w, err)
+		return
+	}
+	s.dropSessions()
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *Server) renderPreview(w http.ResponseWriter, r *http.Request) {
+	script, err := s.a.RenderPreview()
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	_, _ = io.WriteString(w, script)
+}

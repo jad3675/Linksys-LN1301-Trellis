@@ -169,7 +169,7 @@ func TestMember(t *testing.T) {
 		`set wireless.tr_ap_aaa111_0.key='it'\''s a secret'`,
 		"set wireless.tr_ap_aaa111_0.encryption='sae-mixed'",
 		"set wireless.tr_ap_aaa111_0.ieee80211r='1'",
-		"set wireless.tr_ap_aaa111_0.mobility_domain='" + in.Cluster.MobilityDomain("aaa111") + "'",
+		"set wireless.tr_ap_aaa111_0.mobility_domain='"+in.Cluster.MobilityDomain("aaa111")+"'",
 		// guest on 2.4 only, VLAN 30, isolated, WPA2
 		"set wireless.tr_ap_bbb222_1.network='trvlan30'",
 		"set wireless.tr_ap_bbb222_1.isolate='1'",
@@ -282,8 +282,20 @@ func TestKeepsPortMACs(t *testing.T) {
 }
 
 func TestDeterministic(t *testing.T) {
-	a, _ := Render(func() *Input { in := input(t); in.Cluster = doc(t); in.SelfID = self; in.Hostname = "office"; return in }())
-	b, _ := Render(func() *Input { in := input(t); in.Cluster = doc(t); in.SelfID = self; in.Hostname = "office"; return in }())
+	a, _ := Render(func() *Input {
+		in := input(t)
+		in.Cluster = doc(t)
+		in.SelfID = self
+		in.Hostname = "office"
+		return in
+	}())
+	b, _ := Render(func() *Input {
+		in := input(t)
+		in.Cluster = doc(t)
+		in.SelfID = self
+		in.Hostname = "office"
+		return in
+	}())
 	// Defaults() makes a new random cluster ID and mesh key each call, so
 	// compare structure only: same number of lines, same commands modulo values.
 	if len(strings.Split(a.Script, "\n")) != len(strings.Split(b.Script, "\n")) {

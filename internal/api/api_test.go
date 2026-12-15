@@ -36,10 +36,10 @@ func (sys) EthernetPorts() ([]string, error) { return []string{"lan"}, nil }
 func (sys) Apply(string, []string) (*platform.ApplyResult, error) {
 	return &platform.ApplyResult{}, nil
 }
-func (sys) Rollback(platform.Snapshot) error                           { return nil }
+func (sys) Rollback(platform.Snapshot) error                          { return nil }
 func (sys) CollectStatus([]string, []string, string) *platform.Status { return &platform.Status{} }
-func (sys) SetLED(platform.LEDState)                                   {}
-func (sys) Reboot()                                                    {}
+func (sys) SetLED(platform.LEDState)                                  {}
+func (sys) Reboot()                                                   {}
 
 func TestAuthFlow(t *testing.T) {
 	a, err := node.New(node.Options{StateDir: t.TempDir(), ClusterAddr: "127.0.0.1:0", Sys: sys{}, Disc: nopDisc{}, Logf: t.Logf})

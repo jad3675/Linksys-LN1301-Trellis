@@ -30,14 +30,25 @@ points: they bridge everything and get their own address by DHCP.
 
 ## Status
 
-> **Not yet tested on hardware.** The control plane (adoption, sync,
-> promotion, staged rollout, rollback, admin API) is covered by integration
-> tests that run several nodes in one process. The UCI output is
-> unit-tested against MX4300-shaped configs. The firmware image builds
-> reproducibly from the OpenWrt 25.12.6 SDK and ImageBuilder. What has
-> *not* happened is a boot on a real MX4300. Read
-> [docs/FLASHING.md](docs/FLASHING.md) before flashing. The MX4300's
-> A/B partitions make recovery easy.
+> **Not yet tested on hardware.** Here is what has been tested:
+>
+> - **In-process integration tests** cover the control plane: adoption,
+>   approval, sync, rename, promotion and step-down, removal, the staged
+>   backhaul rollout and member rollback, and the admin API's auth and
+>   CSRF rules.
+> - **UCI output** was applied with the real OpenWrt 25.12.6 `uci` binary.
+>   It runs without errors, and re-rendering then re-applying gives
+>   byte-identical files.
+> - **The built image's own aarch64 binaries** were run under emulation as
+>   two nodes in separate network namespaces. One node adopted the other
+>   over UDP discovery and mutual TLS, an SSID change propagated, the
+>   member was promoted and the old primary stepped down, and removal sent
+>   the node back to seeking.
+>
+> What has *not* happened is a boot on a real MX4300 with real radios, so
+> the 802.11s link, hostapd behaviour and LEDs are unverified. Read
+> [docs/FLASHING.md](docs/FLASHING.md) before flashing. The MX4300's A/B
+> partitions make recovery easy.
 
 Target hardware: Linksys MX4300 (LN1301). Any OpenWrt device with a 5 GHz
 radio should work. Tri-band devices get a dedicated backhaul radio; on

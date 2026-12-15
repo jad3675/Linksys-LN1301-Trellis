@@ -7,7 +7,8 @@
 # Environment:
 #   RELEASE   OpenWrt release (default 25.12.6)
 #   TARGET    target/subtarget (default qualcommax/ipq807x)
-#   WORKDIR   where SDK and ImageBuilder are unpacked (default ./build)
+#   WORKDIR   where SDK and ImageBuilder are unpacked
+#             (default ~/.cache/trellis-build; must be outside this repo)
 #   OUTDIR    where images are copied (default ./dist)
 #   JOBS      parallel make jobs (default nproc)
 #
@@ -19,9 +20,18 @@ RELEASE=${RELEASE:-25.12.6}
 TARGET=${TARGET:-qualcommax/ipq807x}
 PROFILES=("${@:-linksys_mx4300}")
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-WORKDIR=${WORKDIR:-$ROOT/build}
+WORKDIR=${WORKDIR:-${XDG_CACHE_HOME:-$HOME/.cache}/trellis-build}
 OUTDIR=${OUTDIR:-$ROOT/dist}
 JOBS=${JOBS:-$(nproc)}
+
+# The SDK builds Go's bootstrap compilers from source. Inside this repo they
+# would find our go.mod, demand a newer toolchain and fail, so the build
+# tree must live elsewhere.
+mkdir -p "$WORKDIR"
+WORKDIR=$(cd "$WORKDIR" && pwd)
+case "$WORKDIR/" in
+"$ROOT"/*) echo "WORKDIR ($WORKDIR) must be outside the repository" >&2; exit 1 ;;
+esac
 
 BASE="https://downloads.openwrt.org/releases/$RELEASE/targets/$TARGET"
 mkdir -p "$WORKDIR" "$OUTDIR"

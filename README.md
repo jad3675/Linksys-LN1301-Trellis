@@ -111,7 +111,7 @@ rollback rules and the UCI layout.
 
 ```
 go test ./...                     # unit and multi-node integration tests
-scripts/build-image.sh            # SDK + ImageBuilder, output in dist/
+scripts/build-image.sh            # SDK + ImageBuilder in ~/.cache/trellis-build, output in dist/
 ```
 
 The build downloads the OpenWrt 25.12.6 SDK and ImageBuilder (checked

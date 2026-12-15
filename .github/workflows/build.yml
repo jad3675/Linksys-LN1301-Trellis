@@ -5,6 +5,13 @@ on:
     branches: [main]
     tags: ['v*']
   pull_request:
+  # Actions tab -> build -> "Run workflow": builds and publishes a release.
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release tag to create, e.g. v0.1.0 (leave empty to only build)'
+        required: false
+        default: ''
 
 permissions:
   contents: write
@@ -45,7 +52,19 @@ jobs:
           name: trellis-mx4300
           path: dist/*
       - name: Release
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.version != '')
         uses: softprops/action-gh-release@v2
         with:
+          # Creates the tag on this commit if it does not exist yet.
+          tag_name: ${{ github.event_name == 'workflow_dispatch' && inputs.version || github.ref_name }}
+          target_commitish: ${{ github.sha }}
+          name: Trellis ${{ github.event_name == 'workflow_dispatch' && inputs.version || github.ref_name }}
+          prerelease: true
+          body: |
+            Images for the Linksys MX4300 (LN1301), built on OpenWrt 25.12.6.
+
+            - `*-squashfs-factory.bin`: install from stock Linksys firmware, or write to the other slot.
+            - `*-squashfs-sysupgrade.bin`: upgrade a node already running Trellis.
+
+            Not yet tested on real hardware. Read docs/FLASHING.md first; the A/B slots keep stock as a fallback.
           files: dist/*

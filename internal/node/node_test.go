@@ -176,6 +176,7 @@ func fastTimings() Timings {
 		ButtonAdopt:   time.Minute,
 		PrimaryClaim:  500 * time.Millisecond,
 		ContactBudget: time.Second,
+		SyncRetry:     50 * time.Millisecond,
 	}
 }
 
@@ -192,7 +193,9 @@ func start(t *testing.T, b *bus, dir string) *tnode {
 		Sys:         sys,
 		Disc:        tmp,
 		Timings:     fastTimings(),
-		Logf:        func(f string, args ...any) { t.Logf("%s: "+f, append([]any{dir[len(dir)-3:]}, args...)...) },
+		Logf: func(f string, args ...any) {
+			t.Logf("%s %s: "+f, append([]any{time.Now().Format("05.000"), dir[len(dir)-3:]}, args...)...)
+		},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -375,13 +378,14 @@ func TestStagedBackhaulChange(t *testing.T) {
 		return p.reports[m.ID()] != nil
 	})
 
-	// Cut the member off so it cannot fetch; the primary must hold.
-	b.mu.Lock()
-	b.cut[m.ID()] = true
-	b.mu.Unlock()
-	m.mu.Lock()
-	m.heard = map[string]map[string]*discovery.Heard{} // forget the address too
-	m.mu.Unlock()
+	// Stop the member outright. Cutting beacons is not enough: a long-poll
+	// already in flight would still deliver the new document. It reported
+	// moments ago, so the primary still counts it as online and must hold.
+	p.mu.Lock()
+	p.t.Online = 5 * time.Second
+	p.mu.Unlock()
+	m.cancel()
+	time.Sleep(50 * time.Millisecond)
 
 	doc, err := p.Mutate(func(c *config.Cluster) error {
 		c.Backhaul.Channel = 157
@@ -395,10 +399,31 @@ func TestStagedBackhaulChange(t *testing.T) {
 		t.Fatal("primary moved backhaul before the member fetched")
 	}
 
-	// Reconnect: the member fetches, then the primary follows.
-	b.mu.Lock()
-	delete(b.cut, m.ID())
-	b.mu.Unlock()
+	// The member comes back, fetches, applies; then the primary follows.
+	m = start(t, b, m.dir)
+	defer func() {
+		if t.Failed() {
+			pv, _ := m.RenderPreview()
+			for _, l := range strings.Split(pv, "\n") {
+				if strings.Contains(l, "radio2.channel") {
+					t.Logf("preview now: %s", l)
+				}
+			}
+			m.mu.Lock()
+			t.Logf("verify=%+v failed=%d prev=%v", m.verify, m.failedVer, m.st.Prev != nil)
+			m.mu.Unlock()
+			ls := m.Local()
+			t.Logf("member local: role=%s ver=%d applied=%d contact=%v primary=%s err=%q", ls.Role, m.version(), m.applied(), ls.LastContact, ls.Primary, ls.Report.ApplyError)
+			for i, h := range m.sys.history() {
+				for _, l := range strings.Split(h, "\n") {
+					if strings.Contains(l, "radio2.channel") {
+						t.Logf("member apply %d: %s", i, l)
+					}
+				}
+			}
+		}
+	}()
+	t.Logf("%s waiting for member", time.Now().Format("05.000"))
 	eventually(t, "member on new channel", 3*time.Second, func() bool {
 		return strings.Contains(m.sys.last(), "radio2.channel='157'")
 	})

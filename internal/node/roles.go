@@ -37,7 +37,7 @@ func (a *Agent) roleLoop(ctx context.Context) {
 			sleep(ctx, a.t.Join)
 		case RoleMember:
 			if !a.syncOnce(ctx) {
-				sleep(ctx, 3*time.Second)
+				sleep(ctx, a.t.SyncRetry)
 			}
 		default:
 			a.mu.Lock()

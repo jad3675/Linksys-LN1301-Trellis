@@ -109,7 +109,11 @@ func (a *Agent) tryJoin(ctx context.Context) {
 		code, err := a.call(cctx, c.id, c.addr, "POST", "/v1/join", JoinRequest{Name: name}, &resp)
 		cancel()
 		if err != nil {
+			a.logEvery("join:"+c.id, time.Minute, "join via %s at %s failed: %v", short(c.id), c.addr, err)
 			continue
+		}
+		if code == 202 {
+			a.logEvery("pending:"+c.id, time.Minute, "waiting for approval on %s (no adoption window open)", short(c.id))
 		}
 		if code == 200 && resp.Cluster != nil {
 			if err := a.joinWith(resp.Cluster, c.id); err != nil {
@@ -183,6 +187,7 @@ func (a *Agent) syncOnce(ctx context.Context) bool {
 		a.mu.Unlock()
 		return false
 	case err != nil:
+		a.logEvery("sync", time.Minute, "sync with primary %s at %s failed: %v", short(target), addr, err)
 		return false
 	}
 	a.contactOK(started)
@@ -347,6 +352,7 @@ func (a *Agent) reportOnce(ctx context.Context) {
 		a.handleGone(target, gone.epoch)
 		return
 	case err != nil:
+		a.logEvery("report", time.Minute, "report to primary %s failed: %v", short(target), err)
 		return
 	}
 	a.contactOK(started)

@@ -10,7 +10,9 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/jad3675/Linksys-LN1301-Trellis/internal/config"
@@ -307,6 +309,17 @@ func (a *Agent) client(server string) *http.Client {
 	return c
 }
 
+// requestURL builds https://addr/path. addr may be an IPv6 link-local
+// address with a zone, "[fe80::1%tr-setup]:4748": in URL syntax the zone
+// separator must be escaped as %25, which url.URL does and plain string
+// concatenation does not (the request then fails to parse).
+func requestURL(addr, path string) string {
+	u := url.URL{Scheme: "https", Host: addr}
+	p, q, _ := strings.Cut(path, "?")
+	u.Path, u.RawQuery = p, q
+	return u.String()
+}
+
 // call performs one request against server at addr and decodes into out.
 // It returns the HTTP status.
 func (a *Agent) call(ctx context.Context, server, addr, method, path string, body, out any) (int, error) {
@@ -318,7 +331,7 @@ func (a *Agent) call(ctx context.Context, server, addr, method, path string, bod
 		}
 		rd = bytes.NewReader(b)
 	}
-	req, err := http.NewRequestWithContext(ctx, method, "https://"+addr+path, rd)
+	req, err := http.NewRequestWithContext(ctx, method, requestURL(addr, path), rd)
 	if err != nil {
 		return 0, err
 	}

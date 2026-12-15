@@ -161,6 +161,7 @@ type Agent struct {
 	failedVer  uint64
 
 	clients map[string]*http.Client
+	logged  map[string]time.Time // rate limiting for repeated errors
 }
 
 // New loads state and identity. It does not start anything.
@@ -204,6 +205,7 @@ func New(opt Options) (*Agent, error) {
 		notify:  make(chan struct{}),
 		kick:    make(chan struct{}, 1),
 		clients: map[string]*http.Client{},
+		logged:  map[string]time.Time{},
 	}
 	return a, nil
 }
@@ -448,4 +450,18 @@ func short(id string) string {
 		return id[:8]
 	}
 	return id
+}
+
+// logEvery logs at most once per interval for a given key, so a failure
+// that repeats every few seconds is visible without flooding the log.
+func (a *Agent) logEvery(key string, every time.Duration, format string, args ...any) {
+	a.mu.Lock()
+	last := a.logged[key]
+	if time.Since(last) < every {
+		a.mu.Unlock()
+		return
+	}
+	a.logged[key] = time.Now()
+	a.mu.Unlock()
+	a.logf(format, args...)
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"net/http"
 	"os"
 	"strings"
 	"sync"
@@ -560,3 +561,23 @@ func TestAdminPassword(t *testing.T) {
 }
 
 var _ = fmt.Sprintf
+
+// Regression: a link-local address with a zone (how nodes reach each other
+// over the setup network and br-lan) must survive URL construction. String
+// concatenation produced "invalid URL escape" and joins silently failed.
+func TestRequestURLWithZone(t *testing.T) {
+	for _, tc := range []struct{ addr, path, host, query string }{
+		{"[fe80::8069:1aff:fe1e:6814%tr-setup]:4748", "/v1/join", "[fe80::8069:1aff:fe1e:6814%tr-setup]:4748", ""},
+		{"[fe80::1%br-lan]:4748", "/v1/config?have=3&epoch=1", "[fe80::1%br-lan]:4748", "have=3&epoch=1"},
+		{"192.168.1.58:4748", "/v1/report", "192.168.1.58:4748", ""},
+	} {
+		raw := requestURL(tc.addr, tc.path)
+		req, err := http.NewRequest("GET", raw, nil)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.addr, err)
+		}
+		if req.URL.Host != tc.host || req.URL.RawQuery != tc.query {
+			t.Fatalf("%s: got host %q query %q", tc.addr, req.URL.Host, req.URL.RawQuery)
+		}
+	}
+}

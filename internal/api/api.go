@@ -10,6 +10,7 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"log"
 	"net"
 	"net/http"
 	"os"
@@ -113,6 +114,9 @@ func (s *Server) ListenAndServeTLS(addr, redirectAddr string) error {
 			Certificates: []tls.Certificate{s.a.Identity().Cert},
 			MinVersion:   tls.VersionTLS12,
 		},
+		// Browsers reject the self-signed certificate until the user accepts
+		// it, which the server would otherwise log on every page load.
+		ErrorLog:          log.New(handshakeFilter{}, "", 0),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      60 * time.Second,
@@ -555,4 +559,16 @@ func (s *Server) renderPreview(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	_, _ = io.WriteString(w, script)
+}
+
+// handshakeFilter forwards server errors to the standard logger except TLS
+// handshake failures, which on the admin port are browsers declining the
+// self-signed certificate.
+type handshakeFilter struct{}
+
+func (handshakeFilter) Write(p []byte) (int, error) {
+	if !strings.Contains(string(p), "TLS handshake error") {
+		log.Print(strings.TrimRight(string(p), "\n"))
+	}
+	return len(p), nil
 }

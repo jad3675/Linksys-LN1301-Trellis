@@ -13,9 +13,9 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/trellis-mesh/trellis/internal/config"
-	"github.com/trellis-mesh/trellis/internal/identity"
-	"github.com/trellis-mesh/trellis/internal/platform"
+	"github.com/jad3675/Linksys-LN1301-Trellis/internal/config"
+	"github.com/jad3675/Linksys-LN1301-Trellis/internal/identity"
+	"github.com/jad3675/Linksys-LN1301-Trellis/internal/platform"
 )
 
 // Wire types for the node-to-node API. Every request is mutually

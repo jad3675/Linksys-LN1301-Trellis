@@ -18,7 +18,7 @@ PKG_BUILD_DEPENDS:=golang/host
 PKG_BUILD_PARALLEL:=1
 PKG_BUILD_FLAGS:=no-mips16
 
-GO_PKG:=github.com/trellis-mesh/trellis
+GO_PKG:=github.com/jad3675/Linksys-LN1301-Trellis
 GO_PKG_BUILD_PKG:=$(GO_PKG)/cmd/trellis
 # go:embed assets are not Go source; golang-build.sh only copies these
 # extra files when asked.
@@ -35,7 +35,7 @@ define Package/trellis
   SECTION:=net
   CATEGORY:=Network
   TITLE:=Trellis mesh Wi-Fi controller
-  URL:=https://github.com/trellis-mesh/trellis
+  URL:=https://github.com/jad3675/Linksys-LN1301-Trellis
   DEPENDS:=$(GO_ARCH_DEPENDS)
   # Runtime-only dependencies, resolved from the release package feeds at
   # install or image-build time. As EXTRA_DEPENDS they land in the package

@@ -61,6 +61,7 @@ type Timings struct {
 	ButtonAdopt   time.Duration // adoption window opened by the button
 	PrimaryClaim  time.Duration // how long a primary beacon counts as a live claim
 	ContactBudget time.Duration // member shows trouble after this long without the primary
+	SyncRetry     time.Duration // member backoff after a failed sync attempt
 }
 
 // DefaultTimings are production values.
@@ -79,6 +80,7 @@ func DefaultTimings() Timings {
 		ButtonAdopt:   2 * time.Minute,
 		PrimaryClaim:  30 * time.Second,
 		ContactBudget: 90 * time.Second,
+		SyncRetry:     3 * time.Second,
 	}
 }
 

@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -138,6 +139,9 @@ func (s *Server) ListenAndServeTLS(addr, redirectAddr string) error {
 
 // ServeUnix serves the unauthenticated API on a root-only socket.
 func (s *Server) ServeUnix(path string) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
 	_ = os.Remove(path)
 	ln, err := net.Listen("unix", path)
 	if err != nil {

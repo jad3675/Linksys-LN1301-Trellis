@@ -82,8 +82,8 @@ make package/trellis/compile -j"$JOBS" V=s > "$WORKDIR/sdk-build.log" 2>&1 || {
 	tail -n 60 "$WORKDIR/sdk-build.log"
 	exit 1
 }
-PKG=$(find bin/packages -name 'trellis-*.apk' -newer "$ROOT/go.mod" | head -n1)
-[ -n "$PKG" ] || PKG=$(find bin/packages -name 'trellis-*.apk' | head -n1)
+# Newest trellis package, as an absolute path (we change directory next).
+PKG=$(find "$SDK/bin/packages" -name 'trellis-*.apk' -printf '%T@ %p\n' | sort -n | tail -n1 | cut -d' ' -f2-)
 [ -n "$PKG" ] || { echo "trellis package not found" >&2; exit 1; }
 log "Built $(basename "$PKG")"
 

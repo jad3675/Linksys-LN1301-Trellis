@@ -1,0 +1,139 @@
+package io.github.jad3675.trellis.net
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.KSerializer
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.json.Json
+import okhttp3.Cookie
+import okhttp3.CookieJar
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import java.io.IOException
+import java.util.concurrent.TimeUnit
+import javax.net.ssl.SSLContext
+
+/** An error the daemon reported, with its HTTP status. */
+class ApiException(val status: Int, message: String) : IOException(message)
+
+/** Finds an [UntrustedNodeException] anywhere in a failure's cause chain. */
+fun Throwable.untrustedNode(): UntrustedNodeException? {
+    var t: Throwable? = this
+    while (t != null) {
+        if (t is UntrustedNodeException) return t
+        t = t.cause
+    }
+    return null
+}
+
+val TrellisJson = Json {
+    ignoreUnknownKeys = true
+    // Go encodes nil slices as null; treat that as the field's default.
+    coerceInputValues = true
+    explicitNulls = false
+    encodeDefaults = true
+}
+
+/**
+ * Client for one node's admin API. Authentication is the same session
+ * cookie the web UI uses; every state-changing request carries the
+ * X-Trellis header the daemon requires against cross-site forgery.
+ */
+class TrellisApi(host: String, isTrusted: (String) -> Boolean) {
+    val base: HttpUrl = normalize(host)
+
+    private val cookies = object : CookieJar {
+        private val store = mutableMapOf<String, Cookie>()
+        @Synchronized
+        override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
+            for (c in cookies) {
+                if (c.expiresAt < System.currentTimeMillis()) store.remove(c.name) else store[c.name] = c
+            }
+        }
+        @Synchronized
+        override fun loadForRequest(url: HttpUrl): List<Cookie> =
+            if (url.host == base.host) store.values.toList() else emptyList()
+    }
+
+    private val client: OkHttpClient = run {
+        val tm = NodeTrustManager(isTrusted)
+        val ctx = SSLContext.getInstance("TLS").apply { init(null, arrayOf(tm), null) }
+        OkHttpClient.Builder()
+            .sslSocketFactory(ctx.socketFactory, tm)
+            // The certificate is pinned by key; host names on a home LAN
+            // (bare IPs, DHCP names) never match a self-signed cert anyway.
+            .hostnameVerifier { _, _ -> true }
+            .cookieJar(cookies)
+            .connectTimeout(8, TimeUnit.SECONDS)
+            .readTimeout(20, TimeUnit.SECONDS)
+            .callTimeout(30, TimeUnit.SECONDS)
+            .build()
+    }
+
+    private suspend fun <T> call(method: String, path: String, body: String?, out: KSerializer<T>?): T? =
+        withContext(Dispatchers.IO) {
+            val rb = body?.toRequestBody(JSON)
+                ?: if (method == "GET") null else "".toRequestBody(JSON)
+            val req = Request.Builder()
+                .url(base.newBuilder().encodedPath(path).build())
+                .method(method, rb)
+                .header("X-Trellis", "1")
+                .header("Accept", "application/json")
+                .build()
+            client.newCall(req).execute().use { resp ->
+                val text = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) {
+                    val msg = runCatching { TrellisJson.decodeFromString(ErrorBody.serializer(), text).error }
+                        .getOrNull().takeUnless { it.isNullOrBlank() } ?: "HTTP ${resp.code}"
+                    throw ApiException(resp.code, msg)
+                }
+                if (out == null || text.isBlank()) null else TrellisJson.decodeFromString(out, text)
+            }
+        }
+
+    private suspend fun send(method: String, path: String, body: String? = null) {
+        call<Unit>(method, path, body, null)
+    }
+
+    private fun <B> enc(serializer: KSerializer<B>, v: B) = TrellisJson.encodeToString(serializer, v)
+
+    suspend fun info(): Info = call("GET", "/api/info", null, Info.serializer())!!
+    suspend fun login(password: String) { send("POST", "/api/login", enc(LoginRequest.serializer(), LoginRequest(password))) }
+    suspend fun logout() { runCatching { send("POST", "/api/logout", null) } }
+    suspend fun setup(r: SetupRequest): Info = call("POST", "/api/setup", enc(SetupRequest.serializer(), r), Info.serializer())!!
+    suspend fun view(): DashboardView = call("GET", "/api/view", null, DashboardView.serializer())!!
+    suspend fun local(): LocalStatus = call("GET", "/api/local", null, LocalStatus.serializer())!!
+    suspend fun saveSettings(s: SettingsRequest) { send("PUT", "/api/settings", enc(SettingsRequest.serializer(), s)) }
+    suspend fun saveSsids(list: List<Ssid>) { send("PUT", "/api/ssids", enc(ListSerializer(Ssid.serializer()), list)) }
+    suspend fun adopt(seconds: Int) { send("POST", "/api/adopt", enc(AdoptRequest.serializer(), AdoptRequest(seconds))) }
+    suspend fun approve(id: String) { send("POST", "/api/pending/$id/approve", null) }
+    suspend fun dismiss(id: String) { send("DELETE", "/api/pending/$id", null) }
+    suspend fun updateNode(id: String, u: NodeUpdate) { send("PUT", "/api/nodes/$id", enc(NodeUpdate.serializer(), u)) }
+    suspend fun forget(id: String) { send("DELETE", "/api/nodes/$id", null) }
+    suspend fun reboot(id: String) { send("POST", "/api/nodes/$id/reboot", null) }
+    suspend fun changePassword(current: String, new: String) {
+        send("POST", "/api/password", enc(PasswordChange.serializer(), PasswordChange(current, new)))
+    }
+    suspend fun promote(): Info = call("POST", "/api/promote", null, Info.serializer())!!
+    suspend fun leave(): Info = call("POST", "/api/leave", null, Info.serializer())!!
+
+    companion object {
+        private val JSON = "application/json".toMediaType()
+
+        /** Accepts "10.0.0.5", "node.lan:8443", "https://x/" and similar. */
+        fun normalize(host: String): HttpUrl {
+            var h = host.trim().removeSuffix("/")
+            require(h.isNotEmpty()) { "Enter the node's address" }
+            h = when {
+                h.startsWith("https://") -> h
+                h.startsWith("http://") -> "https://" + h.removePrefix("http://")
+                else -> "https://$h"
+            }
+            return h.toHttpUrl().newBuilder().encodedPath("/").query(null).fragment(null).build()
+        }
+    }
+}

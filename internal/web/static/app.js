@@ -333,7 +333,8 @@ function nodeCard(n) {
       h('dt', {}, 'Radios'), h('dd', { class: 'small' }, ifaces.join(' · ') || '-'),
       h('dt', {}, 'Mesh links'), h('dd', {}, nb.length ? nb : h('span', { class: 'muted' }, 'none')),
       h('dt', {}, 'Last report'), h('dd', {}, n.self ? 'this node' : fmtAgo(n.last_seen)),
-      h('dt', {}, 'Release'), h('dd', { class: 'small' }, st.release || '-')),
+      h('dt', {}, 'Release'), h('dd', { class: 'small' }, st.release || '-'),
+      h('dt', {}, 'Node ID'), h('dd', { class: 'small' }, (n.id.match(/.{1,4}/g) || []).join(' '))),
     rep.apply_error ? h('p', { class: 'error small' }, rep.apply_error) : null,
     (rep.warnings || []).map((w) => h('p', { class: 'notice small' }, w)),
     h('div', { class: 'btns' }, actions));

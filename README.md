@@ -68,6 +68,12 @@ dual-band devices the mesh shares the 5 GHz radio with clients.
    few seconds and shows up on the dashboard.
 5. Move the node where you want it. Done.
 
+## Android app
+
+`android/` holds a native admin app with the same features as the web UI.
+It pins node identities instead of fighting certificate warnings. Release
+builds attach `trellis-admin*.apk`. See [android/README.md](android/README.md).
+
 ## Status light (MX4300)
 
 | Light | Meaning |

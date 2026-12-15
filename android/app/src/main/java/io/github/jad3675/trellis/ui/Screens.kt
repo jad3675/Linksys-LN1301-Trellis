@@ -11,7 +11,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -33,12 +36,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
+import io.github.jad3675.trellis.net.FoundNode
 import io.github.jad3675.trellis.net.Info
 import io.github.jad3675.trellis.net.LocalStatus
 import io.github.jad3675.trellis.net.SetupRequest
 
 @Composable
-fun ConnectScreen(initial: String, busy: Boolean, onConnect: (String) -> Unit) {
+fun ConnectScreen(
+    initial: String,
+    busy: Boolean,
+    onConnect: (String) -> Unit,
+    found: List<FoundNode> = emptyList(),
+) {
     var host by rememberSaveable { mutableStateOf(initial) }
     Column(
         Modifier.fillMaxSize().padding(24.dp).verticalScroll(rememberScrollState()),
@@ -46,14 +55,44 @@ fun ConnectScreen(initial: String, busy: Boolean, onConnect: (String) -> Unit) {
     ) {
         Spacer(Modifier.height(40.dp))
         Text("Trellis", style = MaterialTheme.typography.headlineLarge)
-        Text(
-            "Enter the address of any Trellis node on this network: the primary, a member, " +
-                "or a node that is not set up yet. Your router's DHCP leases list them as trellis-xxxxxxxx.",
-            style = MaterialTheme.typography.bodyMedium,
-        )
+        Text("On this network", style = MaterialTheme.typography.titleMedium)
+        if (found.isEmpty()) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                Text("Listening for Trellis nodes…", style = MaterialTheme.typography.bodyMedium)
+            }
+            Text(
+                "Nodes announce themselves every few seconds. The phone has to be on the same Wi-Fi or LAN.",
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
+        found.forEach { n -> FoundRow(n, enabled = !busy) { onConnect(n.address) } }
+        Spacer(Modifier.height(8.dp))
+        Text("Or enter an address", style = MaterialTheme.typography.titleMedium)
         Field("Node address", host, { host = it }, supporting = "e.g. 192.168.88.20")
         Button(onClick = { onConnect(host) }, enabled = !busy && host.isNotBlank(), modifier = Modifier.fillMaxWidth()) {
             Text(if (busy) "Connecting…" else "Connect")
+        }
+    }
+}
+
+@Composable
+private fun FoundRow(n: FoundNode, enabled: Boolean, onClick: () -> Unit) {
+    Card(onClick = onClick, enabled = enabled, modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(n.name.ifBlank { n.nodeId.take(8) }, style = MaterialTheme.typography.titleMedium)
+                when (n.kind) {
+                    "primary" -> Pill("primary", MaterialTheme.colorScheme.primary)
+                    "member" -> Pill("member", MaterialTheme.colorScheme.onSurfaceVariant)
+                    else -> Pill("not set up", Warn)
+                }
+                if (n.adopting) Pill("adding nodes", Ok)
+            }
+            Text(
+                listOf(n.network, n.address).filter { it.isNotBlank() }.joinToString(" · "),
+                style = MaterialTheme.typography.bodySmall,
+            )
         }
     }
 }

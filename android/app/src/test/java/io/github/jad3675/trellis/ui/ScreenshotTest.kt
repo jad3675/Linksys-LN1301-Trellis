@@ -9,6 +9,7 @@ import androidx.compose.ui.test.onRoot
 import androidx.test.core.app.ApplicationProvider
 import com.github.takahirom.roborazzi.captureRoboImage
 import io.github.jad3675.trellis.net.DashboardView
+import io.github.jad3675.trellis.net.FoundNode
 import io.github.jad3675.trellis.net.Info
 import io.github.jad3675.trellis.net.LocalStatus
 import io.github.jad3675.trellis.net.Pending
@@ -64,11 +65,22 @@ class ScreenshotTest {
     fun trust() {
         rule.setContent {
             TrellisTheme {
-                Surface { ConnectScreen("192.168.88.20", false) {} }
+                Surface { ConnectScreen("192.168.88.20", false, {}) }
                 TrustDialog("f803b6da0499eb2aeb11f6e89a0cf376", "https://192.168.88.20/", {}, {})
             }
         }
         rule.onRoot().captureRoboImage("build/outputs/roborazzi/5-trust.png")
+    }
+
+    @Test
+    fun discovery() {
+        val found = listOf(
+            FoundNode("f803b6da0499eb2aeb11f6e89a0cf376", "office", "primary", "Home", true, "192.168.88.20", 0),
+            FoundNode("4a6e86f51b830b024207446ddbe24cab", "kitchen", "member", "Home", false, "192.168.88.31", 0),
+            FoundNode("0d1ed3d20000000000000000000000aa", "trellis-0d1ed3d2", "seeking", "", false, "192.168.88.44", 0),
+        )
+        rule.setContent { TrellisTheme { Surface { ConnectScreen("", false, {}, found) } } }
+        rule.onRoot().captureRoboImage("build/outputs/roborazzi/0-discovery.png")
     }
 
     @Test

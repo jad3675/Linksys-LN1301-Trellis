@@ -39,7 +39,9 @@ in `/etc/trellis/state.json`.
     the ID is the trust anchor.
   - **Server side:** the server reads the client's node ID from its
     certificate and authorises it against the roster.
-- **Beacons** (UDP 4747) are unauthenticated hints of the form "node X
+- **Beacons** (UDP 4747) carry node ID, role, cluster ID and epoch, plus the
+  admin port and network name for the Android app's discovery list. They
+  are unauthenticated hints of the form "node X
   claims role R at this address". All they can trigger is a TLS connection
   pinned to X. A forged beacon at worst wastes a connection attempt.
 - **Adoption** is trust on first use, scoped by intent:

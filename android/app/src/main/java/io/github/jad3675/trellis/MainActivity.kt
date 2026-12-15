@@ -13,6 +13,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -38,6 +39,12 @@ class MainActivity : ComponentActivity() {
             TrellisTheme {
                 val state by vm.state.collectAsStateWithLifecycle()
                 val snackbar = remember { SnackbarHostState() }
+                val found by vm.found.collectAsStateWithLifecycle()
+                val discovering = state.screen is Screen.Connect || state.screen is Screen.Trust
+                DisposableEffect(discovering) {
+                    if (discovering) vm.startDiscovery() else vm.stopDiscovery()
+                    onDispose { vm.stopDiscovery() }
+                }
                 LaunchedEffect(state.message) {
                     state.message?.let {
                         snackbar.showSnackbar(it)
@@ -50,9 +57,9 @@ class MainActivity : ComponentActivity() {
                         Box(Modifier.padding(pad).fillMaxSize()) {
                             if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
                             when (s) {
-                                Screen.Connect -> ConnectScreen(state.host, state.busy, vm::connect)
+                                Screen.Connect -> ConnectScreen(state.host, state.busy, vm::connect, found)
                                 is Screen.Trust -> {
-                                    ConnectScreen(state.host, state.busy, vm::connect)
+                                    ConnectScreen(state.host, state.busy, vm::connect, found)
                                     TrustDialog(s.nodeId, s.host, onAccept = { vm.acceptIdentity(s.host, s.nodeId) }, onCancel = vm::disconnect)
                                 }
                                 is Screen.Login -> LoginScreen(s.info, state.busy, vm::login, vm::disconnect)

@@ -413,7 +413,8 @@ func (a *Agent) View() (*View, error) {
 	}
 	c := a.st.Cluster.Clone()
 	c.AdminHash = "" // never leaves the node through the UI
-	v := &View{Self: a.id.ID, Cluster: c}
+	// Empty lists, not null, so strict JSON clients need no special case.
+	v := &View{Self: a.id.ID, Cluster: c, Nodes: []NodeView{}, Pending: []Pending{}}
 	if left := time.Until(a.adoptEnd); left > 0 {
 		v.AdoptLeft = int(left.Seconds())
 	}

@@ -36,7 +36,13 @@ define Package/trellis
   CATEGORY:=Network
   TITLE:=Trellis mesh Wi-Fi controller
   URL:=https://github.com/trellis-mesh/trellis
-  DEPENDS:=$(GO_ARCH_DEPENDS) +kmod-batman-adv +batctl-default +wpad-mbedtls +iw
+  DEPENDS:=$(GO_ARCH_DEPENDS)
+  # Runtime-only dependencies, resolved from the release package feeds at
+  # install or image-build time. As EXTRA_DEPENDS they land in the package
+  # metadata without making the SDK rebuild the kernel, mac80211 and
+  # hostapd just to compile a Go binary. The full wpad is required: the
+  # basic one lacks 802.11s and mesh SAE.
+  EXTRA_DEPENDS:=kmod-batman-adv (>=0), batctl-default (>=0), wpad-mbedtls (>=0), iw (>=0)
 endef
 
 define Package/trellis/description

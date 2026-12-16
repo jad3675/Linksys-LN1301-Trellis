@@ -129,5 +129,5 @@ jobs:
             - `*-squashfs-sysupgrade.bin`: upgrade a node already running Trellis.
             - `trellis-admin*.apk`: Android admin app (Android 8 or newer).
 
-            Not yet tested on real hardware. Read docs/FLASHING.md first; the A/B slots keep stock as a fallback.
+            Read docs/FLASHING.md before a first install; the A/B slots keep stock as a fallback.
           files: out/*

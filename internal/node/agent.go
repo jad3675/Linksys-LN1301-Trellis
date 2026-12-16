@@ -44,6 +44,8 @@ type System interface {
 	FirmwareCheck(path string) (*platform.FirmwareInfo, error)
 	Flash(path string) error
 	Diag(ctx context.Context) []platform.DiagFile
+	// ClockSynced reports whether the kernel considers the clock set by NTP.
+	ClockSynced() bool
 }
 
 // Discovery is the beacon transport.
@@ -72,6 +74,7 @@ type Timings struct {
 	Health        time.Duration // primary: node/backhaul health evaluation period
 	Persist       time.Duration // a backhaul condition must last this long to count
 	UpgradeNode   time.Duration // a member must come back upgraded within this
+	SchedulePoll  time.Duration // how often a scheduled rollout checks the clock
 }
 
 // DefaultTimings are production values.
@@ -95,6 +98,7 @@ func DefaultTimings() Timings {
 		Health:        10 * time.Second,
 		Persist:       90 * time.Second,
 		UpgradeNode:   15 * time.Minute,
+		SchedulePoll:  15 * time.Second,
 	}
 }
 
@@ -208,6 +212,9 @@ func New(opt Options) (*Agent, error) {
 	}
 	if opt.Timings == (Timings{}) {
 		opt.Timings = DefaultTimings()
+	}
+	if opt.Timings.SchedulePoll <= 0 { // tests set only the timings they care about
+		opt.Timings.SchedulePoll = DefaultTimings().SchedulePoll
 	}
 	if opt.Logf == nil {
 		opt.Logf = log.Printf

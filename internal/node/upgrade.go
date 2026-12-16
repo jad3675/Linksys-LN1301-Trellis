@@ -31,6 +31,13 @@ import (
 //     A failure or a timeout stops the rollout; nodes already done stay
 //     done and the rest are left alone.
 //  4. The primary goes last, if asked to.
+//
+// A rollout can also be scheduled for later (overnight). The schedule lives
+// in memory next to the image, which is in RAM too: a reboot of the primary
+// drops both. It is checked against the wall clock, not a countdown, so a
+// clock corrected by NTP after scheduling still fires at the intended time;
+// a rollout more than an hour late (the clock jumped, the daemon was
+// stopped) is not started at all, rather than at the wrong time of day.
 
 // Upgrade states.
 const (
@@ -50,13 +57,35 @@ const (
 	EvUpgradeStarted = "upgrade_started"
 	EvNodeUpgraded   = "node_upgraded"
 	EvUpgradeFailed  = "upgrade_failed"
+	// EvUpgradeScheduled and EvUpgradeUnscheduled mark a rollout set for
+	// later and one taken off the schedule (cancelled or missed).
+	EvUpgradeScheduled   = "upgrade_scheduled"
+	EvUpgradeUnscheduled = "upgrade_unscheduled"
 )
+
+const (
+	// maxScheduleAhead bounds how far ahead a rollout can be scheduled.
+	maxScheduleAhead = 7 * 24 * time.Hour
+)
+
+// Variables so tests can shorten them.
+var (
+	// scheduleLead: a start time closer than this means "now".
+	scheduleLead = time.Minute
+	// scheduleGrace is how late a scheduled rollout may still start.
+	scheduleGrace = time.Hour
+)
+
+// minSaneClock: a clock before this has not been set (the board has no
+// RTC and boots with the image's build time until NTP answers).
+var minSaneClock = time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
 
 // Errors.
 var (
-	ErrNoImage        = errors.New("no firmware image uploaded")
-	ErrImageInvalid   = errors.New("this firmware image was refused by sysupgrade")
-	ErrUpgradeRunning = errors.New("an upgrade is in progress")
+	ErrNoImage          = errors.New("no firmware image uploaded")
+	ErrImageInvalid     = errors.New("this firmware image was refused by sysupgrade")
+	ErrUpgradeRunning   = errors.New("an upgrade is in progress")
+	ErrUpgradeScheduled = errors.New("an upgrade is scheduled; cancel it first")
 )
 
 const maxImage = 128 << 20
@@ -101,6 +130,14 @@ type UpgradeStatus struct {
 	Started   time.Time      `json:"started,omitempty"`
 	Nodes     []NodeUpgrade  `json:"nodes"`
 	Self      string         `json:"self"`
+	// ScheduledAt is set while a rollout waits to start; ScheduledSelf says
+	// whether it will include the primary.
+	ScheduledAt   *time.Time `json:"scheduled_at,omitempty"`
+	ScheduledSelf bool       `json:"scheduled_self,omitempty"`
+	// Now and ClockSynced let the UI show the primary's idea of the time
+	// next to a schedule, and warn when NTP has not set it.
+	Now         time.Time `json:"now"`
+	ClockSynced bool      `json:"clock_synced"`
 }
 
 type fwState struct {
@@ -109,6 +146,10 @@ type fwState struct {
 	cancelled bool
 	started   time.Time
 	nodes     []*NodeUpgrade
+
+	schedAt   time.Time
+	schedSelf bool
+	schedStop chan struct{}
 }
 
 func (a *Agent) imagePath() string { return filepath.Join(a.opt.FirmwareDir, "image.bin") }
@@ -125,6 +166,10 @@ func (a *Agent) UploadFirmware(name string, r io.Reader) (*FirmwareImage, error)
 	if a.fw.running {
 		a.mu.Unlock()
 		return nil, ErrUpgradeRunning
+	}
+	if !a.fw.schedAt.IsZero() {
+		a.mu.Unlock()
+		return nil, ErrUpgradeScheduled
 	}
 	a.fw.image = nil
 	a.mu.Unlock()
@@ -146,6 +191,9 @@ func (a *Agent) UploadFirmware(name string, r io.Reader) (*FirmwareImage, error)
 	defer a.mu.Unlock()
 	if a.fw.running {
 		return nil, ErrUpgradeRunning
+	}
+	if !a.fw.schedAt.IsZero() {
+		return nil, ErrUpgradeScheduled
 	}
 	a.fw.image = img
 	a.fw.nodes = nil
@@ -192,6 +240,9 @@ func (a *Agent) DiscardFirmware() error {
 	if a.fw.running {
 		return ErrUpgradeRunning
 	}
+	if !a.fw.schedAt.IsZero() {
+		return ErrUpgradeScheduled
+	}
 	a.fw.image, a.fw.nodes = nil, nil
 	os.Remove(a.imagePath())
 	return nil
@@ -201,20 +252,37 @@ func (a *Agent) DiscardFirmware() error {
 func (a *Agent) UpgradeStatus() UpgradeStatus {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	us := UpgradeStatus{Image: a.fw.image, Running: a.fw.running, Cancelled: a.fw.cancelled, Started: a.fw.started, Nodes: []NodeUpgrade{}, Self: a.id.ID}
+	us := UpgradeStatus{Image: a.fw.image, Running: a.fw.running, Cancelled: a.fw.cancelled, Started: a.fw.started, Nodes: []NodeUpgrade{}, Self: a.id.ID,
+		Now: time.Now().UTC().Round(time.Second), ClockSynced: a.sys.ClockSynced()}
+	if !a.fw.schedAt.IsZero() {
+		at := a.fw.schedAt
+		us.ScheduledAt, us.ScheduledSelf = &at, a.fw.schedSelf
+	}
 	for _, n := range a.fw.nodes {
 		us.Nodes = append(us.Nodes, *n)
 	}
 	return us
 }
 
-// CancelUpgrade stops the rollout after the node being upgraded now.
+// CancelUpgrade stops the rollout after the node being upgraded now, or
+// takes a scheduled rollout off the schedule.
 func (a *Agent) CancelUpgrade() {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.fw.running {
 		a.fw.cancelled = true
 	}
+	if !a.fw.schedAt.IsZero() {
+		a.unscheduleLocked("cancelled")
+	}
+}
+
+func (a *Agent) unscheduleLocked(why string) {
+	a.eventLocked(Event{Kind: EvUpgradeUnscheduled, Node: a.id.ID, Detail: fmt.Sprintf("rollout set for %s %s", a.fw.schedAt.UTC().Format("2006-01-02 15:04 UTC"), why)})
+	if a.fw.schedStop != nil {
+		close(a.fw.schedStop)
+	}
+	a.fw.schedAt, a.fw.schedSelf, a.fw.schedStop = time.Time{}, false, nil
 }
 
 // upgradeOrderLocked sorts members furthest-from-wired first.
@@ -280,8 +348,9 @@ func (a *Agent) upgradeOrderLocked(now time.Time) []string {
 	return ids
 }
 
-// StartUpgrade begins a rollout of the uploaded image.
-func (a *Agent) StartUpgrade(includeSelf bool) error {
+// StartUpgrade begins a rollout of the uploaded image now or, when at is
+// set and more than a minute away, schedules it for then.
+func (a *Agent) StartUpgrade(includeSelf bool, at time.Time) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.st.Role != RolePrimary {
@@ -289,6 +358,9 @@ func (a *Agent) StartUpgrade(includeSelf bool) error {
 	}
 	if a.fw.running {
 		return ErrUpgradeRunning
+	}
+	if !a.fw.schedAt.IsZero() {
+		return ErrUpgradeScheduled
 	}
 	img := a.fw.image
 	if img == nil {
@@ -298,6 +370,76 @@ func (a *Agent) StartUpgrade(includeSelf bool) error {
 		return ErrImageInvalid
 	}
 	now := time.Now()
+	if at.IsZero() || !at.After(now.Add(scheduleLead)) {
+		return a.startLocked(includeSelf, now, "")
+	}
+	if now.Before(minSaneClock) {
+		return errors.New("this node's clock has not been set from the network yet, so it cannot keep a schedule; try again in a few minutes")
+	}
+	if at.After(now.Add(maxScheduleAhead)) {
+		return errors.New("a rollout can be scheduled at most 7 days ahead")
+	}
+	if !includeSelf && len(a.upgradeOrderLocked(now)) == 0 {
+		return errors.New("nothing to upgrade: no other nodes, and this node was not included")
+	}
+	at = at.Round(0).UTC() // wall clock only: compared against time.Now() as a time of day
+	stop := make(chan struct{})
+	a.fw.schedAt, a.fw.schedSelf, a.fw.schedStop = at, includeSelf, stop
+	a.fw.nodes, a.fw.cancelled = nil, false
+	a.eventLocked(Event{Kind: EvUpgradeScheduled, Node: a.id.ID, Detail: fmt.Sprintf("%s (%s %s) at %s", img.Name, img.Info.Dist, img.Info.Version, at.Format("2006-01-02 15:04 UTC"))})
+	ctx := a.runCtx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	go a.waitSchedule(ctx, at, stop)
+	return nil
+}
+
+// waitSchedule starts the rollout once the wall clock reaches at.
+func (a *Agent) waitSchedule(ctx context.Context, at time.Time, stop chan struct{}) {
+	tk := time.NewTicker(a.t.SchedulePoll)
+	defer tk.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-stop:
+			return
+		case <-tk.C:
+		}
+		now := time.Now()
+		if now.Before(at) {
+			continue
+		}
+		a.mu.Lock()
+		if a.fw.schedStop != stop { // cancelled meanwhile
+			a.mu.Unlock()
+			return
+		}
+		self := a.fw.schedSelf
+		if now.After(at.Add(scheduleGrace)) {
+			a.unscheduleLocked(fmt.Sprintf("not started: it was %s late (the clock changed or the service was stopped)", now.Sub(at).Round(time.Minute)))
+			a.mu.Unlock()
+			return
+		}
+		a.fw.schedAt, a.fw.schedSelf, a.fw.schedStop = time.Time{}, false, nil
+		if err := a.startLocked(self, now, "scheduled, "); err != nil {
+			a.eventLocked(Event{Kind: EvUpgradeFailed, Node: a.id.ID, Detail: "scheduled rollout did not start: " + err.Error()})
+		}
+		a.mu.Unlock()
+		return
+	}
+}
+
+// startLocked begins a rollout now; the caller has checked the image.
+func (a *Agent) startLocked(includeSelf bool, now time.Time, note string) error {
+	if a.st.Role != RolePrimary {
+		return ErrNotPrimary
+	}
+	img := a.fw.image
+	if img == nil {
+		return ErrNoImage
+	}
 	a.fw.nodes = nil
 	for _, id := range a.upgradeOrderLocked(now) {
 		a.fw.nodes = append(a.fw.nodes, &NodeUpgrade{Node: id, Name: a.nodeNameLocked(id), State: UpQueued})
@@ -309,7 +451,7 @@ func (a *Agent) StartUpgrade(includeSelf bool) error {
 		return errors.New("nothing to upgrade: no other nodes, and this node was not included")
 	}
 	a.fw.running, a.fw.cancelled, a.fw.started = true, false, now
-	a.eventLocked(Event{Kind: EvUpgradeStarted, Node: a.id.ID, Detail: fmt.Sprintf("%s (%s %s), %d node(s)", img.Name, img.Info.Dist, img.Info.Version, len(a.fw.nodes))})
+	a.eventLocked(Event{Kind: EvUpgradeStarted, Node: a.id.ID, Detail: fmt.Sprintf("%s%s (%s %s), %d node(s)", note, img.Name, img.Info.Dist, img.Info.Version, len(a.fw.nodes))})
 	ctx := a.runCtx
 	if ctx == nil {
 		ctx = context.Background()

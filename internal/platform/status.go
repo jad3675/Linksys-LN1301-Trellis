@@ -8,18 +8,26 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Neighbor is a directly reachable batman-adv peer. The radio figures come
 // from the 802.11s peer entry with the same MAC.
 type Neighbor struct {
-	MAC        string  `json:"mac"`
-	Iface      string  `json:"iface"`
-	LastSeenMs int     `json:"last_seen_ms"`
-	TQ         int     `json:"tq,omitempty"`      // 0..255 link quality, from originators
-	Signal     int     `json:"signal,omitempty"`  // dBm, averaged
-	TxRate     float64 `json:"tx_rate,omitempty"` // Mbit/s PHY rate towards the peer
-	RxRate     float64 `json:"rx_rate,omitempty"` // Mbit/s PHY rate from the peer
+	MAC        string `json:"mac"`
+	Iface      string `json:"iface"`
+	LastSeenMs int    `json:"last_seen_ms"`
+	TQ         int    `json:"tq,omitempty"`     // 0..255 link quality, from originators
+	Signal     int    `json:"signal,omitempty"` // dBm, averaged
+	// TxRate and RxRate are the PHY rates the link last ran at while
+	// carrying data, not the rate of the last frame (see linkrate.go).
+	// Zero until data has crossed the link since the daemon started.
+	TxRate float64 `json:"tx_rate,omitempty"` // Mbit/s towards the peer
+	RxRate float64 `json:"rx_rate,omitempty"` // Mbit/s from the peer
+	// Idle is set when the link is not carrying traffic now; the rates
+	// are then from the last time it did, RateAge seconds ago.
+	Idle    bool  `json:"idle,omitempty"`
+	RateAge int64 `json:"rate_age,omitempty"`
 }
 
 // Client is an associated Wi-Fi station.
@@ -183,13 +191,18 @@ func (p *Platform) CollectStatus(ports, ifnames []string, meshIf string) *Status
 		for _, s := range p.stations(meshIf) {
 			peers[s.MAC] = s
 		}
+		now := time.Now()
 		for i, n := range st.Neighbors {
 			if s, ok := peers[strings.ToLower(n.MAC)]; ok {
+				lr := p.links.observe(s, now)
 				st.Neighbors[i].Signal = s.Signal
-				st.Neighbors[i].TxRate = s.TxRate
-				st.Neighbors[i].RxRate = s.RxRate
+				st.Neighbors[i].TxRate = lr.Tx
+				st.Neighbors[i].RxRate = lr.Rx
+				st.Neighbors[i].Idle = lr.Idle
+				st.Neighbors[i].RateAge = lr.Age
 			}
 		}
+		p.links.forget(now.Add(-24 * time.Hour))
 	}
 	for _, ifn := range ifnames {
 		cs := p.clients(ifn)

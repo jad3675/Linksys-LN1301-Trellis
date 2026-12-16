@@ -45,6 +45,7 @@ func (sys) FirmwareCheck(string) (*platform.FirmwareInfo, error) {
 	return &platform.FirmwareInfo{Valid: true}, nil
 }
 func (sys) Flash(string) error { return nil }
+func (sys) ClockSynced() bool  { return true }
 func (sys) Diag(context.Context) []platform.DiagFile {
 	return []platform.DiagFile{{Name: "logs/logread.txt", Data: []byte("fake log\n")}}
 }

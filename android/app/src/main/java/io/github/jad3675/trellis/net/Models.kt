@@ -108,6 +108,9 @@ data class MeshNeighbor(
     val signal: Int = 0,
     @SerialName("tx_rate") val txRate: Double = 0.0,
     @SerialName("rx_rate") val rxRate: Double = 0.0,
+    /** Not carrying traffic now; the rates are from [rateAge] seconds ago. */
+    val idle: Boolean = false,
+    @SerialName("rate_age") val rateAge: Long = 0,
 )
 
 /** A client of one node: a Wi-Fi station or a device on an edge port. */
@@ -191,6 +194,8 @@ data class NeighborView(
     val signal: Int = 0,
     @SerialName("tx_rate") val txRate: Double = 0.0,
     @SerialName("rx_rate") val rxRate: Double = 0.0,
+    val idle: Boolean = false,
+    @SerialName("rate_age") val rateAge: Long = 0,
     val iface: String = "",
 )
 
@@ -351,6 +356,12 @@ data class UpgradeStatus(
     val cancelled: Boolean = false,
     val nodes: List<NodeUpgrade> = emptyList(),
     val self: String = "",
+    /** RFC 3339, set while a rollout waits to start. */
+    @SerialName("scheduled_at") val scheduledAt: String? = null,
+    @SerialName("scheduled_self") val scheduledSelf: Boolean = false,
+    /** The primary's clock, and whether NTP has confirmed it. */
+    val now: String = "",
+    @SerialName("clock_synced") val clockSynced: Boolean = true,
 )
 
 @Serializable
@@ -407,4 +418,8 @@ data class AdoptRequest(val seconds: Int)
 data class ErrorBody(val error: String = "")
 
 @Serializable
-data class UpgradeStart(@SerialName("include_self") val includeSelf: Boolean)
+data class UpgradeStart(
+    @SerialName("include_self") val includeSelf: Boolean,
+    /** RFC 3339; null starts now. */
+    val at: String? = null,
+)

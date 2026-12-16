@@ -227,7 +227,7 @@ private fun NodeCard(
                     )
                     Text(
                         "  ${nb.name.ifBlank { nb.mac }} · $pct%" + (if (nb.signal != 0) " · ${nb.signal} dBm" else "") +
-                            (if (nb.txRate > 0) " · ${nb.txRate.toInt()} Mb/s" else ""),
+                            linkRateText(nb.txRate, nb.idle, nb.rateAge).let { if (it.isNotBlank()) " · $it" else "" },
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }

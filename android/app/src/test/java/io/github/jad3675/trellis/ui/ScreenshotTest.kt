@@ -87,6 +87,22 @@ class ScreenshotTest {
     @Test fun firmwareDark() = primary(Tab.Firmware, "d13-firmware", view2(),
         UiState(tab = Tab.Firmware, firmware = TrellisJson.decodeFromString(UpgradeStatus.serializer(), res("firmware.json"))), dark = true)
     @Test fun eventsDark() = primary(Tab.Events, "d10-events", view2(), UiState(tab = Tab.Events, events = eventList()), dark = true)
+    // Idle mesh links on the map: faded, labelled idle, with the held rate.
+    private fun idleView(): DashboardView {
+        val v = view2()
+        return v.copy(nodes = v.nodes.mapIndexed { i, n ->
+            n.copy(neighbors = n.neighbors.map { nb -> if (i == 0) nb else nb.copy(idle = true, rateAge = 5400, txRate = if (nb.txRate > 0) nb.txRate else 0.0) })
+        })
+    }
+    @Test fun overviewIdle() = primary(Tab.Overview, "16-overview-idle", idleView(), UiState(tab = Tab.Overview, events = eventList()))
+    @Test fun firmwareScheduled() {
+        val f = TrellisJson.decodeFromString(UpgradeStatus.serializer(), res("firmware.json"))
+        val now = java.time.Instant.now()
+        primary(Tab.Firmware, "17-firmware-scheduled", view2(), UiState(tab = Tab.Firmware, firmware = f.copy(
+            running = false, nodes = emptyList(), scheduledAt = now.plusSeconds(6 * 3600 + 720).toString(), scheduledSelf = true,
+            now = now.toString(), clockSynced = false,
+        )))
+    }
     @Test fun diagnostics() = primary(Tab.Diagnostics, "15-diagnostics", view2(), UiState(tab = Tab.Diagnostics, diag = DIAG_ALL))
     @Test fun diagnosticsDark() = primary(Tab.Diagnostics, "d15-diagnostics", view2(), UiState(tab = Tab.Diagnostics), dark = true)
     @Test fun accountDark() = primary(Tab.Account, "d14-account", view2(), UiState(tab = Tab.Account, theme = ThemeMode.Dark), dark = true)

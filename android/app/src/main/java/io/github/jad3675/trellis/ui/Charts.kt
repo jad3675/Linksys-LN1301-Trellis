@@ -261,8 +261,22 @@ fun MetricsCharts(m: Metrics, macNames: Map<String, String>) {
             { "${it.roundToInt()}%" }, min = 0.0, max = 100.0, clamp = true)
         LineChart("Mesh link signal", m.start, m.step,
             links.mapNotNull { l -> s["link.$l.signal"]?.let { Series(name(l), it) } }, { "${it.roundToInt()} dBm" })
-        LineChart("Mesh link PHY rate", m.start, m.step,
+        LineChart("Mesh link PHY rate (while carrying traffic)", m.start, m.step,
             links.mapNotNull { l -> s["link.$l.rate"]?.let { Series(name(l), it) } }, { "${it.roundToInt()} Mb/s" }, min = 0.0)
     }
     if (!any) Text("No history yet. Samples are taken every 10 seconds.", modifier = Modifier.padding(8.dp))
+}
+
+/**
+ * A mesh link's rate is the one it last ran at while carrying data; idle
+ * links say so, and how long ago that was.
+ */
+fun linkRateText(rate: Double, idle: Boolean, age: Long): String {
+    val r = if (rate > 0) "${rate.roundToInt()} Mb/s" else ""
+    return when {
+        !idle -> r
+        r.isBlank() -> "idle"
+        age > 120 -> "idle · $r, ${fmtDur(age)} ago"
+        else -> "idle · $r"
+    }
 }

@@ -95,6 +95,7 @@ const state = {
   graph: { node: '', range: '1h' }, metrics: {},
   clientKind: 'all', firmware: null, upload: null,
   diag: null, // node ID, 'all' or 'self' while a bundle is being collected
+  fwPlan: null, // { when: 'now'|'later', at: 'YYYY-MM-DDTHH:MM' } on the firmware tab
 };
 
 function setMain(...kids) {
@@ -371,7 +372,7 @@ function nodeCard(n) {
     h('div', { class: 'small' },
       h('span', { class: 'bar', style: `width:${Math.max(4, Math.round((x.tq || 0) / 255 * 60))}px;background:${tqColor(x.tq)}` }), ' ',
       x.name || x.mac, x.tq ? ` · ${Math.round(x.tq / 255 * 100)}%` : '',
-      (x.signal || x.tx_rate) ? h('div', { class: 'muted' }, [x.signal ? `${x.signal} dBm` : '', x.tx_rate ? `${Math.round(x.tx_rate)} Mb/s` : ''].filter(Boolean).join(' · ')) : null));
+      h('div', { class: 'muted' }, [x.signal ? `${x.signal} dBm` : '', linkRateText(x)].filter(Boolean).join(' · '))));
   const ifaces = (st.ifaces || []).filter((i) => i.channel).map((i) => `${i.ifname}: ch ${i.channel}/${i.width}`);
   const clients = liveClients(st.clients);
   const uplink = (st.wired || []).length ? `wired (${st.wired.join(', ')})` : 'mesh only';
@@ -827,7 +828,7 @@ function chartsFor(m, macNames) {
       series: links.filter((l) => S[`link.${l}.tq`]).map((l) => ({ name: lname(l), pts: pct(S[`link.${l}.tq`]) })) }));
     out.push(lineChart({ ...base, title: 'Mesh link signal', fmt: (v) => `${Math.round(v)} dBm`,
       series: links.filter((l) => S[`link.${l}.signal`]).map((l) => ({ name: lname(l), pts: S[`link.${l}.signal`] })) }));
-    out.push(lineChart({ ...base, title: 'Mesh link PHY rate', fmt: (v) => `${Math.round(v)} Mb/s`, min: 0,
+    out.push(lineChart({ ...base, title: 'Mesh link PHY rate (while carrying traffic)', fmt: (v) => `${Math.round(v)} Mb/s`, min: 0,
       series: links.filter((l) => S[`link.${l}.rate`]).map((l) => ({ name: lname(l), pts: S[`link.${l}.rate`] })) }));
   }
   if (!out.length) return h('p', { class: 'muted' }, 'No history yet. Samples are taken every 10 seconds.');
@@ -855,6 +856,15 @@ async function loadMetrics() {
 
 // ------------------------------------------------------------------ overview
 
+// A mesh link's rate is the one it last ran at while carrying data; an idle
+// link says so, and how long ago the rate was measured.
+function linkRateText(x) {
+  const r = x.tx_rate ? `${Math.round(x.tx_rate)} Mb/s` : '';
+  if (!x.idle) return r;
+  if (!r) return 'idle';
+  return x.rate_age > 120 ? `idle · ${r}, ${fmtDur(x.rate_age)} ago` : `idle · ${r}`;
+}
+
 function linkPairs(v) {
   const pairs = {};
   for (const n of v.nodes) {
@@ -870,6 +880,7 @@ function linkPairs(v) {
     tq: Math.min(...p.dirs.map((d) => d.tq || 255)),
     signal: Math.min(...p.dirs.map((d) => d.signal || 0)),
     rate: Math.min(...p.dirs.map((d) => d.tx_rate || Infinity)),
+    idle: p.dirs.every((d) => d.idle),
   }));
 }
 
@@ -915,7 +926,7 @@ function topology(v) {
     const A = pos[p.a], Bp = pos[p.b];
     if (!A || !Bp) continue;
     const width = p.rate === Infinity ? 2 : Math.max(2, Math.min(7, p.rate / 200));
-    g.append(s('line', { x1: A.x, y1: A.y, x2: Bp.x, y2: Bp.y, stroke: tqHex(p.tq), 'stroke-width': width, 'stroke-linecap': 'round' }));
+    g.append(s('line', { x1: A.x, y1: A.y, x2: Bp.x, y2: Bp.y, stroke: tqHex(p.tq), 'stroke-width': width, 'stroke-linecap': 'round', 'stroke-opacity': p.idle ? 0.55 : 1 }));
   }
   // Labels slide along their link to the first spot that covers no node,
   // node name or other label; where nothing fits, only the quality is
@@ -939,7 +950,8 @@ function topology(v) {
     const [U, D] = A.y <= Bp.y ? [A, Bp] : [Bp, A];
     const q = `${Math.round(p.tq / 255 * 100)}%`;
     const full = [q + (p.signal ? ` · ${p.signal} dBm` : '')];
-    if (p.rate !== Infinity) full.push(`${Math.round(p.rate)} Mb/s`);
+    if (p.rate !== Infinity) full.push(`${p.idle ? 'idle · ' : ''}${Math.round(p.rate)} Mb/s`);
+    else if (p.idle) full.push('idle');
     let pick = null;
     for (const lines of [full, [q]]) {
       for (const t of [0.5, 0.38, 0.62, 0.28, 0.72, 0.2, 0.8]) {
@@ -967,7 +979,7 @@ function topology(v) {
     g.append(grp);
   }
   return h('div', { class: 'panel topo' }, h('h3', {}, 'Topology'), g,
-    h('p', { class: 'muted small' }, 'Circles show clients per node (Wi-Fi and wired). Lines are mesh links (colour by quality, thickness by PHY rate); dashed lines are wired uplinks. Click a node for details.'));
+    h('p', { class: 'muted small' }, 'Circles show clients per node (Wi-Fi and wired). Lines are mesh links (colour by quality, thickness by the PHY rate while carrying traffic, faded when idle); dashed lines are wired uplinks. Click a node for details.'));
 }
 
 function tqHex(tq) {
@@ -982,6 +994,7 @@ function eventBadge(kind) {
     backhaul_degraded: ['Backhaul degraded', 'warn'], backhaul_recovered: ['Backhaul recovered', 'ok'],
     node_joined: ['Node joined', 'accent'], node_removed: ['Node removed', ''], primary_changed: ['Primary changed', 'accent'],
     upgrade_started: ['Upgrade started', 'accent'], node_upgraded: ['Node upgraded', 'ok'], upgrade_failed: ['Upgrade failed', 'bad'],
+    upgrade_scheduled: ['Upgrade scheduled', 'accent'], upgrade_unscheduled: ['Schedule cancelled', 'warn'],
   }[kind] || [kind, ''];
   return h('span', { class: 'badge ' + m[1] }, m[0]);
 }
@@ -1326,7 +1339,8 @@ function firmwareTab() {
     up ? [h('p', {}, `Uploading ${up.name}`),
       h('div', { class: 'progress' }, h('span', { id: 'upbar', style: `width:${up.total ? Math.round(up.loaded / up.total * 100) : 0}%` })),
       up.error ? [h('p', { class: 'error' }, up.error), h('button', { onclick: () => { state.upload = null; renderPrimary(); } }, 'OK')] : null]
-      : (f.running ? h('p', { class: 'muted' }, 'An upgrade is running.') : picker));
+      : (f.running ? h('p', { class: 'muted' }, 'An upgrade is running.')
+        : f.scheduled_at ? h('p', { class: 'muted' }, 'An upgrade is scheduled. Cancel it to upload a different image.') : picker));
 
   const img = f.image;
   let imagePanel = null;
@@ -1342,17 +1356,29 @@ function firmwareTab() {
         h('dt', {}, 'Boards'), h('dd', {}, (i.devices || []).join(', ') || '-')),
       i.problem ? h('p', { class: 'error small' }, i.problem) : null,
       img.warning ? h('p', { class: 'notice small' }, img.warning) : null,
-      f.running ? null : [
+      (f.running || f.scheduled_at) ? null : [
         h('label', { class: 'inline' }, self, 'Upgrade this node (the primary) last'),
         h('p', { class: 'muted small' }, 'Members go one at a time, furthest from the wired network first, each keeping its settings. The next starts only when the previous one is back on the new firmware; a failure stops the rollout. Each node is offline for a few minutes, and nodes that reach the network through it lose connection meanwhile.'),
+        whenPicker(f),
         h('div', { class: 'btns' },
           h('button', {
             class: 'primary', disabled: !i.valid,
             onclick: async () => {
-              if (!confirm('Upgrade the network now? Wi-Fi drops on each node while it installs.')) return;
-              try { state.firmware = await api('POST', '/api/firmware/upgrade', { include_self: self.checked }); renderPrimary(); } catch (e) { toast(e.message); }
+              const plan = state.fwPlan || { when: 'now' };
+              const body = { include_self: self.checked };
+              if (plan.when === 'later') {
+                const at = new Date(plan.at);
+                if (isNaN(at) || at <= new Date()) { toast('Pick a time in the future'); return; }
+                if (!confirm(`Upgrade the network at ${fmtWhen(at)}? Wi-Fi drops on each node while it installs.`)) return;
+                body.at = at.toISOString();
+              } else if (!confirm('Upgrade the network now? Wi-Fi drops on each node while it installs.')) return;
+              try {
+                state.firmware = await api('POST', '/api/firmware/upgrade', body);
+                state.fwPlan = null; state.dirty = false;
+                renderPrimary();
+              } catch (e) { toast(e.message); }
             },
-          }, 'Start upgrade'),
+          }, (state.fwPlan && state.fwPlan.when === 'later') ? 'Schedule upgrade' : 'Start upgrade'),
           h('button', { onclick: async () => { await api('DELETE', '/api/firmware'); state.firmware = await api('GET', '/api/firmware'); renderPrimary(); } }, 'Discard image'))]);
   }
 
@@ -1370,7 +1396,59 @@ function firmwareTab() {
         onclick: async () => { state.firmware = await api('POST', '/api/firmware/cancel'); renderPrimary(); },
       }, 'Stop after the current node')) : null);
   }
-  return h('div', {}, h('h2', {}, 'Firmware'), versions, rollout, imagePanel, uploadPanel);
+  let sched = null;
+  if (f.scheduled_at) {
+    const at = new Date(f.scheduled_at);
+    sched = h('div', { class: 'panel' },
+      h('h3', {}, 'Scheduled', h('span', { class: 'badge accent' }, fmtWhen(at))),
+      h('p', {}, `The rollout starts in ${fmtDur(Math.max(0, Math.round((at - new Date(f.now)) / 1000)))}`,
+        f.scheduled_self ? ', with this node (the primary) last.' : '. This node (the primary) is not included.'),
+      clockNote(f),
+      h('p', { class: 'muted small' }, 'The schedule is kept in memory with the image: if the primary reboots before then, nothing happens and you upload again. If the clock is off by more than an hour at that time, the rollout is skipped rather than run at the wrong time of day.'),
+      h('div', { class: 'btns' }, h('button', {
+        onclick: async () => { state.firmware = await api('POST', '/api/firmware/cancel'); renderPrimary(); },
+      }, 'Cancel schedule')));
+  }
+  return h('div', {}, h('h2', {}, 'Firmware'), versions, sched, rollout, imagePanel, uploadPanel);
+}
+
+function fmtWhen(d) {
+  return d.toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+}
+
+// The primary's clock, next to anything scheduled against it.
+function clockNote(f) {
+  const node = new Date(f.now);
+  const skew = Math.abs(node - new Date()) / 1000;
+  const parts = [`This node's clock: ${node.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`];
+  if (skew > 120) parts.push(`, ${fmtDur(Math.round(skew))} off from this device's clock`);
+  if (!f.clock_synced) parts.push('; not yet confirmed by NTP');
+  return h('p', { class: (skew > 120 || !f.clock_synced) ? 'notice small' : 'muted small' }, parts.join(''), '.');
+}
+
+// Next occurrence of hh:mm local time, as a datetime-local value.
+function nextLocal(hh, mm) {
+  const d = new Date();
+  d.setHours(hh, mm, 0, 0);
+  if (d <= new Date()) d.setDate(d.getDate() + 1);
+  const p = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(hh)}:${p(mm)}`;
+}
+
+function whenPicker(f) {
+  if (!state.fwPlan) state.fwPlan = { when: 'now', at: nextLocal(3, 0) };
+  const plan = state.fwPlan;
+  // The choice lives in state, so a refresh redraws it as it was; only
+  // typing in the time field holds refreshes off, so focus is not lost.
+  const radio = (val, label) => h('label', { class: 'inline' },
+    h('input', { type: 'radio', name: 'fwwhen', checked: plan.when === val, onchange: () => { plan.when = val; renderPrimary(); } }), label);
+  return h('div', { class: 'when' },
+    radio('now', 'Now'), radio('later', 'Later'),
+    plan.when === 'later' ? [
+      h('input', { type: 'datetime-local', value: plan.at,
+        oninput: (e) => { plan.at = e.target.value; state.dirty = true; }, onblur: () => { state.dirty = false; } }),
+      h('button', { onclick: () => { plan.at = nextLocal(3, 0); state.dirty = false; renderPrimary(); } }, 'Tonight, 3:00'),
+      clockNote(f)] : null);
 }
 
 boot();

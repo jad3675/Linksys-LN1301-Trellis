@@ -77,6 +77,8 @@ private val eventLabels: Map<String, Pair<String, (StatusColors) -> Color>> = ma
     "primary_changed" to ("Primary changed" to { it.info }),
     "upgrade_started" to ("Upgrade started" to { it.info }), "node_upgraded" to ("Node upgraded" to { it.ok }),
     "upgrade_failed" to ("Upgrade failed" to { it.bad }),
+    "upgrade_scheduled" to ("Upgrade scheduled" to { it.info }),
+    "upgrade_unscheduled" to ("Schedule cancelled" to { it.warn }),
 )
 
 @Composable
@@ -118,7 +120,7 @@ fun OverviewTab(view: DashboardView, events: List<Event>?, vm: AppViewModel) {
         Section("Topology") {
             TopologyMap(view, selected) { selected = it }
             Text(
-                "Numbers are clients per node. Lines are mesh links, coloured by quality and thicker for faster PHY rates; " +
+                "Numbers are clients per node. Lines are mesh links, coloured by quality, thicker for faster PHY rates while carrying traffic and faded when idle; " +
                     "dashed lines are wired uplinks. Tap a node.",
                 style = MaterialTheme.typography.bodySmall,
             )

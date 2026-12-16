@@ -382,7 +382,10 @@ type NeighborView struct {
 	Signal int     `json:"signal,omitempty"`
 	TxRate float64 `json:"tx_rate,omitempty"`
 	RxRate float64 `json:"rx_rate,omitempty"`
-	Iface  string  `json:"iface"`
+	// Idle: not carrying traffic now; the rates are from RateAge seconds ago.
+	Idle    bool   `json:"idle,omitempty"`
+	RateAge int64  `json:"rate_age,omitempty"`
+	Iface   string `json:"iface"`
 }
 
 // NodeView is one node as the admin UI sees it.
@@ -467,6 +470,7 @@ func (a *Agent) View() (*View, error) {
 					nv.Neighbors = append(nv.Neighbors, NeighborView{
 						MAC: nb.MAC, Node: macNode[m], Name: macName[m], TQ: nb.TQ,
 						Signal: nb.Signal, TxRate: nb.TxRate, RxRate: nb.RxRate, Iface: nb.Iface,
+						Idle: nb.Idle, RateAge: nb.RateAge,
 					})
 				}
 			}

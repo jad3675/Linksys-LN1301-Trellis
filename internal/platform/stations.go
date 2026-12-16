@@ -8,10 +8,17 @@ import (
 
 // Station is one entry of `iw dev X station dump`.
 type Station struct {
-	MAC        string
-	Signal     int     // dBm; the average when iw reports one
-	TxRate     float64 // Mbit/s
-	RxRate     float64 // Mbit/s
+	MAC    string
+	Signal int     // dBm; the average when iw reports one
+	TxRate float64 // Mbit/s
+	RxRate float64 // Mbit/s
+	// TxMCS and RxMCS are set when the rate is an HT/VHT/HE/EHT rate. A
+	// plain legacy rate (6, 12, 24 Mbit/s...) with no MCS is what an idle
+	// link reports: the last frame was management or a broadcast, sent at
+	// a basic rate, and says nothing about what the link can carry.
+	TxMCS      bool
+	RxMCS      bool
+	TxPackets  uint64
 	TxBytes    uint64
 	RxBytes    uint64
 	Connected  int64 // seconds
@@ -59,8 +66,12 @@ func ParseStationDump(out string) []Station {
 			}
 		case "tx bitrate":
 			cur.TxRate, _ = strconv.ParseFloat(first, 64)
+			cur.TxMCS = strings.Contains(val, "MCS")
 		case "rx bitrate":
 			cur.RxRate, _ = strconv.ParseFloat(first, 64)
+			cur.RxMCS = strings.Contains(val, "MCS")
+		case "tx packets":
+			cur.TxPackets, _ = strconv.ParseUint(first, 10, 64)
 		case "tx bytes":
 			cur.TxBytes, _ = strconv.ParseUint(first, 10, 64)
 		case "rx bytes":

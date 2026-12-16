@@ -217,6 +217,8 @@ func Build(d *Data) []Var {
 			col(7, tGauge, kbps(nb.TxRate))
 			col(8, tGauge, kbps(nb.RxRate))
 			col(9, tGauge, strconv.Itoa(nb.LastSeenMs))
+			col(10, tInteger, truth(nb.Idle))
+			col(11, tGauge, strconv.FormatInt(nb.RateAge, 10))
 		}
 		// Clients.
 		for _, c := range st.Clients {

@@ -105,3 +105,6 @@ pre.copy { background: var(--bg); border: 1px solid var(--line); border-radius: 
 .progress { height: 8px; border-radius: 4px; background: var(--line); overflow: hidden; margin: .5rem 0; }
 .progress > span { display: block; height: 100%; background: var(--accent); transition: width .2s; }
 .mono.wrap { overflow-wrap: anywhere; }
+.when { display: flex; flex-wrap: wrap; gap: .5rem .9rem; align-items: center; margin: .6rem 0; }
+.when p { flex-basis: 100%; margin: 0; }
+.when input[type=datetime-local] { font: inherit; padding: .3rem .4rem; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--text); }

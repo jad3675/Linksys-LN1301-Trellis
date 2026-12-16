@@ -276,6 +276,17 @@ The primary tracks where each client is. Two nodes can list the same
 client for a moment (one report is stale); the newer association wins,
 judged by connected time, and a change of node is a roam.
 
+### Mesh link rates
+
+`iw station dump` reports the rate of the last frame sent to a peer. On an
+idle mesh link that is a basic-rate legacy frame (6 Mbit/s), so a perfect
+idle link would look like the worst one. The platform keeps, per peer, the
+last HT/VHT/HE rate seen (only data frames use those) and judges activity
+from the peer's unicast packet counter: at least 5 packets/s over a window
+of 2 s or more. Neighbours carry `tx_rate`/`rx_rate` (held), `idle` and
+`rate_age`. The history records a link's rate only while it is active, and
+TRELLIS-MIB has `trellisLinkIdle` and `trellisLinkRateAge`.
+
 ## Events and notifications
 
 The primary evaluates health every 10 seconds and records events:
@@ -311,6 +322,16 @@ deepest in the mesh first:
    reported failure or no new boot within 15 minutes marks it failed and
    stops the rollout; later nodes are left alone.
 4. Last, if asked, the primary flashes itself.
+
+A rollout can be scheduled (`at` in `POST /api/firmware/upgrade`). The
+primary keeps the time in memory, next to the image in `/tmp`, and checks
+the wall clock every 15 s rather than arming a countdown, so a clock that
+NTP corrects after scheduling still fires at the intended time. A rollout
+more than an hour late is dropped with an `upgrade_unscheduled` event. The
+board has no RTC; scheduling is refused while the clock reads earlier than
+the release, and the Firmware page shows the primary's clock and whether
+the kernel reports it synchronised (`adjtimex`, `STA_UNSYNC`). The image
+can't be replaced or discarded while a rollout is scheduled.
 
 Nothing marks an image as Trellis in its metadata, so a plain OpenWrt image
 passes `sysupgrade -T`; the UI warns when the file name doesn't say

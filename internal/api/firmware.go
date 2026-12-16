@@ -25,7 +25,7 @@ func (s *Server) firmwareUpload(w http.ResponseWriter, r *http.Request) {
 	img, err := s.a.UploadFirmware(name, body)
 	if err != nil {
 		code := errCode(err)
-		if err == node.ErrUpgradeRunning {
+		if err == node.ErrUpgradeRunning || err == node.ErrUpgradeScheduled {
 			code = http.StatusConflict
 		}
 		httpError(w, code, err.Error())
@@ -35,7 +35,7 @@ func (s *Server) firmwareUpload(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) firmwareDiscard(w http.ResponseWriter, r *http.Request) {
-	if err := s.a.DiscardFirmware(); err != nil {
+	if err := s.a.DiscardFirmware(); err != nil { // running or scheduled
 		httpError(w, http.StatusConflict, err.Error())
 		return
 	}
@@ -45,14 +45,21 @@ func (s *Server) firmwareDiscard(w http.ResponseWriter, r *http.Request) {
 func (s *Server) firmwareStart(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		IncludeSelf bool `json:"include_self"`
+		// At schedules the rollout (RFC 3339); absent or within a minute
+		// means now.
+		At *time.Time `json:"at,omitempty"`
 	}
 	if err := decode(r, &in); err != nil {
 		httpError(w, http.StatusBadRequest, "bad request: "+err.Error())
 		return
 	}
-	if err := s.a.StartUpgrade(in.IncludeSelf); err != nil {
+	var at time.Time
+	if in.At != nil {
+		at = *in.At
+	}
+	if err := s.a.StartUpgrade(in.IncludeSelf, at); err != nil {
 		code := errCode(err)
-		if err == node.ErrUpgradeRunning {
+		if err == node.ErrUpgradeRunning || err == node.ErrUpgradeScheduled {
 			code = http.StatusConflict
 		}
 		httpError(w, code, err.Error())

@@ -138,7 +138,9 @@ func Derive(prev, cur *platform.Status, dt time.Duration) map[string]float64 {
 		if n.Signal != 0 {
 			v[k+".signal"] = float64(n.Signal)
 		}
-		if n.TxRate > 0 {
+		// Only while the link carries traffic: a held rate drawn as a flat
+		// line through idle hours would look like a measurement.
+		if n.TxRate > 0 && !n.Idle {
 			v[k+".rate"] = n.TxRate
 		}
 	}

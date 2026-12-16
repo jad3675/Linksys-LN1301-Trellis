@@ -24,12 +24,16 @@ IMPORTS
         FROM NET-SNMP-MIB;
 
 trellisMIB MODULE-IDENTITY
-    LAST-UPDATED "202612160100Z"
+    LAST-UPDATED "202612161300Z"
     ORGANIZATION "Trellis"
     CONTACT-INFO "https://github.com/jad3675/Linksys-LN1301-Trellis"
     DESCRIPTION
         "Status of a Trellis mesh node and, on the primary, of the whole
         network."
+    REVISION     "202612161300Z"
+    DESCRIPTION
+        "Link rates are the rates last seen while the link carried data;
+        added trellisLinkIdle and trellisLinkRateAge."
     REVISION     "202612160100Z"
     DESCRIPTION
         "Wired clients: trellisWiredClientCount and client table columns
@@ -286,7 +290,9 @@ TrellisLinkEntry ::= SEQUENCE {
     trellisLinkSignal       Integer32,
     trellisLinkTxRate       Gauge32,
     trellisLinkRxRate       Gauge32,
-    trellisLinkLastSeen     Gauge32
+    trellisLinkLastSeen     Gauge32,
+    trellisLinkIdle         TruthValue,
+    trellisLinkRateAge      Gauge32
 }
 
 trellisLinkPeerMac OBJECT-TYPE
@@ -337,7 +343,11 @@ trellisLinkTxRate OBJECT-TYPE
     UNITS       "kbit/s"
     MAX-ACCESS  read-only
     STATUS      current
-    DESCRIPTION "PHY rate towards the neighbour."
+    DESCRIPTION
+        "PHY rate towards the neighbour the last time the link carried
+        data (an HT/VHT/HE rate). 0 if it has not carried data since the
+        daemon started. An idle link's current frame rate is a basic
+        legacy rate and is not reported here."
     ::= { trellisLinkEntry 7 }
 
 trellisLinkRxRate OBJECT-TYPE
@@ -345,7 +355,9 @@ trellisLinkRxRate OBJECT-TYPE
     UNITS       "kbit/s"
     MAX-ACCESS  read-only
     STATUS      current
-    DESCRIPTION "PHY rate from the neighbour."
+    DESCRIPTION
+        "PHY rate from the neighbour the last time data arrived over the
+        link; 0 if none since the daemon started."
     ::= { trellisLinkEntry 8 }
 
 trellisLinkLastSeen OBJECT-TYPE
@@ -355,6 +367,23 @@ trellisLinkLastSeen OBJECT-TYPE
     STATUS      current
     DESCRIPTION "Time since batman-adv last heard the neighbour."
     ::= { trellisLinkEntry 9 }
+
+trellisLinkIdle OBJECT-TYPE
+    SYNTAX      TruthValue
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION
+        "true when the link is not carrying traffic now (fewer than five
+        unicast packets a second towards the neighbour)."
+    ::= { trellisLinkEntry 10 }
+
+trellisLinkRateAge OBJECT-TYPE
+    SYNTAX      Gauge32
+    UNITS       "seconds"
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION "Time since trellisLinkTxRate was measured."
+    ::= { trellisLinkEntry 11 }
 
 -- Clients
 
@@ -743,7 +772,8 @@ trellisTableGroup OBJECT-GROUP
         trellisRadioWidth, trellisRadioOperStatus, trellisRadioClients,
         trellisLinkPeerAddress, trellisLinkPeerName, trellisLinkPeerId,
         trellisLinkTq, trellisLinkSignal, trellisLinkTxRate,
-        trellisLinkRxRate, trellisLinkLastSeen,
+        trellisLinkRxRate, trellisLinkLastSeen, trellisLinkIdle,
+        trellisLinkRateAge,
         trellisClientAddress, trellisClientIfName, trellisClientSsid,
         trellisClientBand, trellisClientSignal, trellisClientTxRate,
         trellisClientRxRate, trellisClientTxOctets, trellisClientRxOctets,

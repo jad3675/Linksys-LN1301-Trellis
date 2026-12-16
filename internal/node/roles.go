@@ -298,6 +298,11 @@ func (a *Agent) buildReport() Report {
 		FailedVersion:  a.failedVer,
 		Verifying:      a.verify != nil,
 		ApplyError:     a.applyErr,
+		Firmware:       a.opt.Version,
+	}
+	if a.memUp != nil {
+		u := *a.memUp
+		rep.Upgrade = &u
 	}
 	a.mu.Unlock()
 	if out != nil {

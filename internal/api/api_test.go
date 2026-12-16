@@ -40,9 +40,14 @@ func (sys) Rollback(platform.Snapshot) error                          { return n
 func (sys) CollectStatus([]string, []string, string) *platform.Status { return &platform.Status{} }
 func (sys) SetLED(platform.LEDState)                                  {}
 func (sys) Reboot()                                                   {}
+func (sys) FirmwareCheck(string) (*platform.FirmwareInfo, error) {
+	return &platform.FirmwareInfo{Valid: true}, nil
+}
+func (sys) Flash(string) error { return nil }
 
 func TestAuthFlow(t *testing.T) {
-	a, err := node.New(node.Options{StateDir: t.TempDir(), ClusterAddr: "127.0.0.1:0", Sys: sys{}, Disc: nopDisc{}, Logf: t.Logf})
+	dir := t.TempDir()
+	a, err := node.New(node.Options{StateDir: dir, ClusterAddr: "127.0.0.1:0", Sys: sys{}, Disc: nopDisc{}, Logf: t.Logf, FirmwareDir: dir + "/fw"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,6 +123,22 @@ func TestAuthFlow(t *testing.T) {
 	if r, m := do("PUT", "/api/ssids", `[{"id":"","name":"Bad","security":"wpa3","key":"short","bands":["2g"]}]`, true); r.StatusCode != 400 || !strings.Contains(m["error"].(string), "passphrase") {
 		t.Fatalf("invalid ssid accepted: %d %v", r.StatusCode, m)
 	}
+	// Firmware: a 3 MB raw body (well past the JSON limit) is accepted,
+	// checked, and can be started; the upload needs the CSRF header.
+	big := strings.Repeat("x", 3<<20)
+	if r, _ := do("PUT", "/api/firmware?name=trellis-up.bin", big, false); r.StatusCode != 403 {
+		t.Fatalf("firmware upload without CSRF header: %d", r.StatusCode)
+	}
+	if r, m := do("PUT", "/api/firmware?name=trellis-up.bin", big, true); r.StatusCode != 200 || m["size"].(float64) != 3<<20 || len(m["sha256"].(string)) != 64 {
+		t.Fatalf("firmware upload: %d %v", r.StatusCode, m)
+	}
+	if r, m := do("POST", "/api/firmware/upgrade", `{"include_self":false}`, true); r.StatusCode != 400 || !strings.Contains(m["error"].(string), "nothing to upgrade") {
+		t.Fatalf("rollout with no members and no self: %d %v", r.StatusCode, m)
+	}
+	if r, _ := do("DELETE", "/api/firmware", "", true); r.StatusCode != 200 {
+		t.Fatalf("discard: %d", r.StatusCode)
+	}
+
 	if r, _ := do("POST", "/api/button", "", true); r.StatusCode != 404 && r.StatusCode != 405 {
 		t.Fatalf("button must be local-only, got %d", r.StatusCode)
 	}

@@ -46,6 +46,10 @@ type Report struct {
 	BackhaulRadio  string           `json:"backhaul_radio,omitempty"`
 	SharedRadio    bool             `json:"shared_radio,omitempty"`
 	Status         *platform.Status `json:"status,omitempty"`
+	// Firmware is the Trellis version the node runs.
+	Firmware string `json:"firmware,omitempty"`
+	// Upgrade is set while the node is installing firmware.
+	Upgrade *UpgradeProgress `json:"upgrade,omitempty"`
 }
 
 // ReportResponse can carry instructions back.
@@ -67,6 +71,8 @@ func (a *Agent) clusterServer() *http.Server {
 	mux.HandleFunc("GET /v1/config", a.hConfig)
 	mux.HandleFunc("POST /v1/report", a.hReport)
 	mux.HandleFunc("GET /v1/metrics", a.hMetrics)
+	mux.HandleFunc("POST /v1/upgrade", a.hUpgrade)
+	mux.HandleFunc("GET /v1/firmware", a.hFirmware)
 	return &http.Server{
 		Handler: mux,
 		TLSConfig: &tls.Config{

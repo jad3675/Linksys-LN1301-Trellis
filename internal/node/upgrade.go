@@ -1,0 +1,618 @@
+package node
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/jad3675/Linksys-LN1301-Trellis/internal/platform"
+)
+
+// Firmware upgrades are driven by the primary:
+//
+//  1. An admin uploads an image to the primary, which checks it with the
+//     device's own sysupgrade (board, metadata, checksum).
+//  2. Members are upgraded one at a time, the ones furthest from the wired
+//     network first, so no node reboots while another is downloading
+//     through it. Each member is told to fetch the image from the primary
+//     over the cluster API (mutual TLS), verifies its hash, checks it with
+//     sysupgrade and installs it, keeping its configuration.
+//  3. A member counts as upgraded once it reports again from a new boot.
+//     A failure or a timeout stops the rollout; nodes already done stay
+//     done and the rest are left alone.
+//  4. The primary goes last, if asked to.
+
+// Upgrade states.
+const (
+	UpQueued      = "queued"
+	UpDownloading = "downloading"
+	UpChecking    = "checking"
+	UpInstalling  = "installing"
+	UpRebooting   = "rebooting"
+	UpDone        = "done"
+	UpFailed      = "failed"
+	UpSkipped     = "skipped"
+	UpCancelled   = "cancelled"
+)
+
+// Upgrade events.
+const (
+	EvUpgradeStarted = "upgrade_started"
+	EvNodeUpgraded   = "node_upgraded"
+	EvUpgradeFailed  = "upgrade_failed"
+)
+
+// Errors.
+var (
+	ErrNoImage        = errors.New("no firmware image uploaded")
+	ErrImageInvalid   = errors.New("this firmware image was refused by sysupgrade")
+	ErrUpgradeRunning = errors.New("an upgrade is in progress")
+)
+
+const maxImage = 128 << 20
+
+// UpgradeProgress is what a member reports while upgrading.
+type UpgradeProgress struct {
+	State  string `json:"state"`
+	Detail string `json:"detail,omitempty"`
+}
+
+// FirmwareImage is the uploaded image.
+type FirmwareImage struct {
+	Name     string                 `json:"name"`
+	Size     int64                  `json:"size"`
+	SHA256   string                 `json:"sha256"`
+	Uploaded time.Time              `json:"uploaded"`
+	Info     *platform.FirmwareInfo `json:"info"`
+	// Warning is set when nothing suggests this is a Trellis image.
+	Warning string `json:"warning,omitempty"`
+}
+
+// NodeUpgrade is one node's place in a rollout.
+type NodeUpgrade struct {
+	Node     string    `json:"node"`
+	Name     string    `json:"name"`
+	State    string    `json:"state"`
+	Detail   string    `json:"detail,omitempty"`
+	From     string    `json:"from,omitempty"`
+	To       string    `json:"to,omitempty"`
+	Started  time.Time `json:"started,omitempty"`
+	Finished time.Time `json:"finished,omitempty"`
+
+	boot   string
+	uptime int64
+}
+
+// UpgradeStatus is the firmware page.
+type UpgradeStatus struct {
+	Image     *FirmwareImage `json:"image"`
+	Running   bool           `json:"running"`
+	Cancelled bool           `json:"cancelled,omitempty"`
+	Started   time.Time      `json:"started,omitempty"`
+	Nodes     []NodeUpgrade  `json:"nodes"`
+	Self      string         `json:"self"`
+}
+
+type fwState struct {
+	image     *FirmwareImage
+	running   bool
+	cancelled bool
+	started   time.Time
+	nodes     []*NodeUpgrade
+}
+
+func (a *Agent) imagePath() string { return filepath.Join(a.opt.FirmwareDir, "image.bin") }
+
+// ---------------------------------------------------------------- primary
+
+// UploadFirmware stores and checks an image (primary only).
+func (a *Agent) UploadFirmware(name string, r io.Reader) (*FirmwareImage, error) {
+	a.mu.Lock()
+	if a.st.Role != RolePrimary {
+		a.mu.Unlock()
+		return nil, ErrNotPrimary
+	}
+	if a.fw.running {
+		a.mu.Unlock()
+		return nil, ErrUpgradeRunning
+	}
+	a.fw.image = nil
+	a.mu.Unlock()
+
+	sum, size, err := a.receive(r, a.imagePath(), maxImage)
+	if err != nil {
+		return nil, err
+	}
+	info, err := a.sys.FirmwareCheck(a.imagePath())
+	if err != nil {
+		os.Remove(a.imagePath())
+		return nil, err
+	}
+	img := &FirmwareImage{Name: filepath.Base(name), Size: size, SHA256: sum, Uploaded: time.Now(), Info: info}
+	if !strings.Contains(strings.ToLower(img.Name), "trellis") {
+		img.Warning = "The file name does not mention Trellis. A node flashed with plain OpenWrt leaves the network and has to be set up by hand."
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.fw.running {
+		return nil, ErrUpgradeRunning
+	}
+	a.fw.image = img
+	a.fw.nodes = nil
+	a.fw.cancelled = false
+	return img, nil
+}
+
+// receive writes r to path, returning its SHA-256 and size.
+func (a *Agent) receive(r io.Reader, path string, max int64) (string, int64, error) {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return "", 0, err
+	}
+	tmp := path + ".part"
+	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
+	if err != nil {
+		return "", 0, err
+	}
+	h := sha256.New()
+	n, err := io.Copy(io.MultiWriter(f, h), io.LimitReader(r, max+1))
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil && n > max {
+		err = fmt.Errorf("image larger than %d MB", max>>20)
+	}
+	if err == nil && n == 0 {
+		err = errors.New("empty file")
+	}
+	if err != nil {
+		os.Remove(tmp)
+		return "", 0, err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		os.Remove(tmp)
+		return "", 0, err
+	}
+	return hex.EncodeToString(h.Sum(nil)), n, nil
+}
+
+// DiscardFirmware drops the uploaded image.
+func (a *Agent) DiscardFirmware() error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.fw.running {
+		return ErrUpgradeRunning
+	}
+	a.fw.image, a.fw.nodes = nil, nil
+	os.Remove(a.imagePath())
+	return nil
+}
+
+// UpgradeStatus reports the image and rollout.
+func (a *Agent) UpgradeStatus() UpgradeStatus {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	us := UpgradeStatus{Image: a.fw.image, Running: a.fw.running, Cancelled: a.fw.cancelled, Started: a.fw.started, Nodes: []NodeUpgrade{}, Self: a.id.ID}
+	for _, n := range a.fw.nodes {
+		us.Nodes = append(us.Nodes, *n)
+	}
+	return us
+}
+
+// CancelUpgrade stops the rollout after the node being upgraded now.
+func (a *Agent) CancelUpgrade() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.fw.running {
+		a.fw.cancelled = true
+	}
+}
+
+// upgradeOrderLocked sorts members furthest-from-wired first.
+func (a *Agent) upgradeOrderLocked(now time.Time) []string {
+	c := a.st.Cluster
+	status := map[string]*platform.Status{}
+	for id, r := range a.reports {
+		if now.Sub(r.At) < a.t.Online && r.Status != nil {
+			status[id] = r.Status
+		}
+	}
+	macNode := map[string]string{}
+	for id, st := range status {
+		for _, m := range st.MeshMACs {
+			macNode[strings.ToLower(m)] = id
+		}
+	}
+	adj := map[string][]string{}
+	for id, st := range status {
+		for _, nb := range st.Neighbors {
+			if p := macNode[strings.ToLower(nb.MAC)]; p != "" {
+				adj[id] = append(adj[id], p)
+				adj[p] = append(adj[p], id)
+			}
+		}
+	}
+	depth := map[string]int{a.id.ID: 0}
+	queue := []string{a.id.ID}
+	for id, st := range status {
+		if len(st.Wired) > 0 {
+			depth[id] = 0
+			queue = append(queue, id)
+		}
+	}
+	for len(queue) > 0 {
+		id := queue[0]
+		queue = queue[1:]
+		for _, o := range adj[id] {
+			if _, ok := depth[o]; !ok {
+				depth[o] = depth[id] + 1
+				queue = append(queue, o)
+			}
+		}
+	}
+	var ids []string
+	for _, n := range c.Nodes {
+		if n.ID != a.id.ID {
+			ids = append(ids, n.ID)
+		}
+	}
+	d := func(id string) int {
+		if v, ok := depth[id]; ok {
+			return v
+		}
+		return 1 << 20 // unknown: treat as furthest
+	}
+	sort.SliceStable(ids, func(i, j int) bool {
+		if d(ids[i]) != d(ids[j]) {
+			return d(ids[i]) > d(ids[j])
+		}
+		return a.nodeNameLocked(ids[i]) < a.nodeNameLocked(ids[j])
+	})
+	return ids
+}
+
+// StartUpgrade begins a rollout of the uploaded image.
+func (a *Agent) StartUpgrade(includeSelf bool) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.st.Role != RolePrimary {
+		return ErrNotPrimary
+	}
+	if a.fw.running {
+		return ErrUpgradeRunning
+	}
+	img := a.fw.image
+	if img == nil {
+		return ErrNoImage
+	}
+	if img.Info == nil || !img.Info.Valid {
+		return ErrImageInvalid
+	}
+	now := time.Now()
+	a.fw.nodes = nil
+	for _, id := range a.upgradeOrderLocked(now) {
+		a.fw.nodes = append(a.fw.nodes, &NodeUpgrade{Node: id, Name: a.nodeNameLocked(id), State: UpQueued})
+	}
+	if includeSelf {
+		a.fw.nodes = append(a.fw.nodes, &NodeUpgrade{Node: a.id.ID, Name: a.nodeNameLocked(a.id.ID), State: UpQueued, From: a.opt.Version})
+	}
+	if len(a.fw.nodes) == 0 {
+		return errors.New("nothing to upgrade: no other nodes, and this node was not included")
+	}
+	a.fw.running, a.fw.cancelled, a.fw.started = true, false, now
+	a.eventLocked(Event{Kind: EvUpgradeStarted, Node: a.id.ID, Detail: fmt.Sprintf("%s (%s %s), %d node(s)", img.Name, img.Info.Dist, img.Info.Version, len(a.fw.nodes))})
+	ctx := a.runCtx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	go a.rollout(ctx)
+	return nil
+}
+
+func (a *Agent) setNodeLocked(nu *NodeUpgrade, state, detail string) {
+	nu.State, nu.Detail = state, detail
+	switch state {
+	case UpDone, UpFailed, UpSkipped, UpCancelled:
+		nu.Finished = time.Now()
+	}
+}
+
+func (a *Agent) rollout(ctx context.Context) {
+	defer func() {
+		a.mu.Lock()
+		a.fw.running = false
+		a.mu.Unlock()
+	}()
+	a.mu.Lock()
+	nodes := append([]*NodeUpgrade(nil), a.fw.nodes...)
+	img := *a.fw.image
+	a.mu.Unlock()
+
+	stopRest := func(from int, why string) {
+		a.mu.Lock()
+		for _, n := range nodes[from:] {
+			if n.State == UpQueued {
+				a.setNodeLocked(n, UpCancelled, why)
+			}
+		}
+		a.mu.Unlock()
+	}
+	for i, nu := range nodes {
+		a.mu.Lock()
+		cancelled := a.fw.cancelled
+		a.mu.Unlock()
+		if cancelled {
+			stopRest(i, "cancelled")
+			return
+		}
+		if nu.Node == a.id.ID {
+			a.upgradeSelf(nu)
+			return
+		}
+		if !a.upgradeMember(ctx, nu, img) {
+			stopRest(i+1, "stopped after a failure")
+			return
+		}
+	}
+}
+
+// upgradeMember drives one member; false stops the rollout.
+func (a *Agent) upgradeMember(ctx context.Context, nu *NodeUpgrade, img FirmwareImage) bool {
+	a.mu.Lock()
+	r := a.reports[nu.Node]
+	online := r != nil && time.Since(r.At) < a.t.Online
+	addr := a.addrLocked(nu.Node)
+	if !online || addr == "" {
+		a.setNodeLocked(nu, UpSkipped, "offline")
+		a.mu.Unlock()
+		return true // an offline node does not stop the others
+	}
+	nu.From = r.Firmware
+	if r.Status != nil {
+		nu.boot, nu.uptime = r.Status.BootID, r.Status.Uptime
+	}
+	nu.Started = time.Now()
+	a.setNodeLocked(nu, UpDownloading, "")
+	a.mu.Unlock()
+
+	fail := func(detail string) bool {
+		a.mu.Lock()
+		a.setNodeLocked(nu, UpFailed, detail)
+		a.eventLocked(Event{Kind: EvUpgradeFailed, Node: nu.Node, Detail: detail})
+		a.mu.Unlock()
+		return false
+	}
+	cctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	_, err := a.call(cctx, nu.Node, addr, "POST", "/v1/upgrade", UpgradeRequest{SHA256: img.SHA256, Size: img.Size}, nil)
+	cancel()
+	if err != nil {
+		if strings.Contains(err.Error(), "404") {
+			return fail("this node's firmware cannot be upgraded remotely (it predates remote upgrades); upgrade it by hand once")
+		}
+		return fail(err.Error())
+	}
+
+	limit := a.t.UpgradeNode
+	if limit == 0 {
+		limit = 15 * time.Minute
+	}
+	poll := a.t.Report / 4
+	if poll > 2*time.Second || poll == 0 {
+		poll = 2 * time.Second
+	}
+	deadline := time.Now().Add(limit)
+	for time.Now().Before(deadline) {
+		if ctx.Err() != nil {
+			return fail("primary shutting down")
+		}
+		sleep(ctx, poll)
+		a.mu.Lock()
+		r := a.reports[nu.Node]
+		var (
+			done   bool
+			failed string
+		)
+		if r != nil && r.At.After(nu.Started) {
+			rebooted := false
+			if st := r.Status; st != nil {
+				if nu.boot != "" {
+					rebooted = st.BootID != "" && st.BootID != nu.boot
+				} else {
+					rebooted = st.Uptime < nu.uptime || time.Duration(st.Uptime)*time.Second < time.Since(nu.Started)
+				}
+			}
+			switch {
+			case rebooted:
+				done = true
+				nu.To = r.Firmware
+			case r.Upgrade != nil && r.Upgrade.State == UpFailed:
+				failed = r.Upgrade.Detail
+			case r.Upgrade != nil:
+				a.setNodeLocked(nu, r.Upgrade.State, r.Upgrade.Detail)
+			}
+		}
+		if !done && failed == "" && nu.State == UpInstalling && r != nil && time.Since(r.At) > 3*a.t.Report {
+			a.setNodeLocked(nu, UpRebooting, "")
+		}
+		if done {
+			a.setNodeLocked(nu, UpDone, "")
+			a.eventLocked(Event{Kind: EvNodeUpgraded, Node: nu.Node, Detail: versionChange(nu.From, nu.To)})
+		}
+		a.mu.Unlock()
+		if done {
+			return true
+		}
+		if failed != "" {
+			return fail(failed)
+		}
+	}
+	return fail(fmt.Sprintf("no report from a new boot within %s", limit))
+}
+
+func versionChange(from, to string) string {
+	if from == "" {
+		from = "unknown"
+	}
+	if to == "" {
+		to = "unknown"
+	}
+	return from + " -> " + to
+}
+
+func (a *Agent) upgradeSelf(nu *NodeUpgrade) {
+	a.mu.Lock()
+	nu.Started = time.Now()
+	a.setNodeLocked(nu, UpInstalling, "this node reboots now; reload the page in a few minutes")
+	a.mu.Unlock()
+	// Give the admin UI a poll to show the state before the daemon stops.
+	time.Sleep(a.t.Report / 10)
+	if err := a.sys.Flash(a.imagePath()); err != nil {
+		a.mu.Lock()
+		a.setNodeLocked(nu, UpFailed, err.Error())
+		a.eventLocked(Event{Kind: EvUpgradeFailed, Node: a.id.ID, Detail: err.Error()})
+		a.mu.Unlock()
+	}
+}
+
+// hFirmware serves the uploaded image to roster members during a rollout.
+func (a *Agent) hFirmware(w http.ResponseWriter, r *http.Request) {
+	pid := peer(r)
+	a.mu.Lock()
+	ok := a.st.Role == RolePrimary && a.st.Cluster.IsMember(pid) && a.fw.running && a.fw.image != nil
+	var sum string
+	if ok {
+		sum = a.fw.image.SHA256
+	}
+	a.mu.Unlock()
+	if !ok {
+		http.Error(w, "no rollout in progress", http.StatusNotFound)
+		return
+	}
+	f, err := os.Open(a.imagePath())
+	if err != nil {
+		http.Error(w, "image missing", http.StatusNotFound)
+		return
+	}
+	defer f.Close()
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(10 * time.Minute))
+	w.Header().Set("X-Trellis-SHA256", sum)
+	http.ServeContent(w, r, "image.bin", time.Time{}, f)
+}
+
+// ---------------------------------------------------------------- member
+
+// UpgradeRequest tells a member to fetch and install the primary's image.
+type UpgradeRequest struct {
+	SHA256 string `json:"sha256"`
+	Size   int64  `json:"size"`
+}
+
+func (a *Agent) hUpgrade(w http.ResponseWriter, r *http.Request) {
+	pid := peer(r)
+	var req UpgradeRequest
+	if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&req); err != nil || len(req.SHA256) != 64 || req.Size <= 0 || req.Size > maxImage {
+		http.Error(w, "bad request", http.StatusBadRequest)
+		return
+	}
+	a.mu.Lock()
+	if a.st.Role != RoleMember || pid != a.currentPrimaryLocked() {
+		a.mu.Unlock()
+		http.Error(w, "only the primary may ask", http.StatusForbidden)
+		return
+	}
+	if a.memUp != nil && a.memUp.State != UpFailed {
+		a.mu.Unlock()
+		http.Error(w, "already upgrading", http.StatusConflict)
+		return
+	}
+	a.memUp = &UpgradeProgress{State: UpDownloading}
+	ctx := a.runCtx
+	a.mu.Unlock()
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	go a.memberUpgrade(ctx, pid, req)
+	w.WriteHeader(http.StatusAccepted)
+	_, _ = w.Write([]byte("{}"))
+}
+
+func (a *Agent) setProgress(ctx context.Context, state, detail string) {
+	a.mu.Lock()
+	a.memUp = &UpgradeProgress{State: state, Detail: detail}
+	a.mu.Unlock()
+	a.logf("upgrade: %s %s", state, detail)
+	a.reportOnce(ctx) // tell the primary now, not at the next report
+}
+
+func (a *Agent) memberUpgrade(ctx context.Context, primary string, req UpgradeRequest) {
+	path := a.imagePath()
+	fail := func(detail string) {
+		os.Remove(path)
+		a.setProgress(ctx, UpFailed, detail)
+	}
+	// sysupgrade copies the image into RAM again before flashing.
+	if st := a.status(); st != nil && st.MemAvail > 0 && st.MemAvail < uint64(2*req.Size)+(32<<20) {
+		fail(fmt.Sprintf("not enough free memory (%d MB) for a %d MB image", st.MemAvail>>20, req.Size>>20))
+		return
+	}
+	a.setProgress(ctx, UpDownloading, "")
+	a.mu.Lock()
+	addr := a.addrLocked(primary)
+	a.mu.Unlock()
+	if addr == "" {
+		fail("cannot reach the primary")
+		return
+	}
+	dctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
+	sum, size, err := a.download(dctx, primary, addr, "/v1/firmware", path, req.Size)
+	cancel()
+	switch {
+	case err != nil:
+		fail("download: " + err.Error())
+		return
+	case size != req.Size || sum != req.SHA256:
+		fail("downloaded image does not match the primary's (size or SHA-256)")
+		return
+	}
+	a.setProgress(ctx, UpChecking, "")
+	info, err := a.sys.FirmwareCheck(path)
+	if err != nil {
+		fail(err.Error())
+		return
+	}
+	if !info.Valid {
+		fail(info.Problem)
+		return
+	}
+	a.setProgress(ctx, UpInstalling, "")
+	if err := a.sys.Flash(path); err != nil {
+		fail("sysupgrade: " + err.Error())
+	}
+}
+
+// download fetches path from a peer into file.
+func (a *Agent) download(ctx context.Context, server, addr, path, file string, max int64) (string, int64, error) {
+	req, err := http.NewRequestWithContext(ctx, "GET", requestURL(addr, path), nil)
+	if err != nil {
+		return "", 0, err
+	}
+	resp, err := a.client(server).Do(req)
+	if err != nil {
+		return "", 0, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 256))
+		return "", 0, fmt.Errorf("%s: %s", resp.Status, strings.TrimSpace(string(msg)))
+	}
+	return a.receive(resp.Body, file, max)
+}

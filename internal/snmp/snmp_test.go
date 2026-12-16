@@ -24,7 +24,11 @@ func testData() *Data {
 		MeshMACs:  []string{"02:00:00:00:00:01"},
 		Ifaces:    []platform.IfaceRadio{{Ifname: "phy1-ap0", IfIndex: 12, Role: "ap", SSID: "Home\nNet", Band: "5g", Channel: 64, Width: 80, Up: true, Clients: 1}, {Ifname: "tr-mesh", IfIndex: 14, Role: "mesh", Band: "5g", Channel: 149, Width: 80, Up: true}},
 		Neighbors: []platform.Neighbor{{MAC: "02:00:00:00:00:02", TQ: 255, Signal: -69, TxRate: 864.6, RxRate: 720.6, LastSeenMs: 720}},
-		Clients:   []platform.Client{{MAC: "AA:BB:CC:DD:EE:0F", Ifname: "phy1-ap0", SSID: "Home\nNet", Band: "5g", Signal: -55, TxRate: 1200.9, TxBytes: 1 << 40, RxBytes: 77, Connected: 3600, IP: "192.168.1.50", Hostname: "pixel"}},
+		Clients: []platform.Client{
+			{MAC: "AA:BB:CC:DD:EE:0F", Ifname: "phy1-ap0", SSID: "Home\nNet", Band: "5g", Signal: -55, TxRate: 1200.9, TxBytes: 1 << 40, RxBytes: 77, Connected: 3600, IP: "192.168.1.50", Hostname: "pixel"},
+			{MAC: "00:11:22:33:44:55", Ifname: "lan1", Wired: true, VLAN: 30, Speed: 1000, Connected: 600, IP: "192.168.30.9", Hostname: "printer"},
+			{MAC: "00:11:22:33:44:66", Ifname: "lan1", Wired: true, Idle: true},
+		},
 	}
 	return &Data{
 		Firmware: "0.2.0-r1",
@@ -34,7 +38,7 @@ func testData() *Data {
 			MeshPeers: []node.MeshPeer{{MAC: "02:00:00:00:00:02", Node: "bbbb", Name: "garage"}},
 		},
 		Nodes: []node.NodeView{
-			{Node: config.Node{ID: "aaaa", Name: "office"}, Primary: true, Self: true, Online: true, Report: &node.Report{AppliedVersion: 7, Status: st}},
+			{Node: config.Node{ID: "aaaa", Name: "office"}, Primary: true, Self: true, Online: true, Report: &node.Report{AppliedVersion: 7, Status: st, Firmware: "0.3.0-r1"}},
 			{Node: config.Node{ID: "bbbb", Name: "garage"}, Online: false, LastSeen: now.Add(-95 * time.Second)},
 		},
 		now: func() time.Time { return now },
@@ -96,8 +100,8 @@ func TestServe(t *testing.T) {
 		"get", Root.String() + ".1.1.2.0",
 		"get", Root.String() + ".1.1.99.0",
 		"getnext", Root.String(),
-		"getnext", Root.String() + ".1.1.13.0", // last scalar -> first radio column
-		"getnext", Root.String() + ".1.5.1.9.2", // last object
+		"getnext", Root.String() + ".1.1.14.0", // last scalar -> first radio column
+		"getnext", Root.String() + ".1.5.1.10.2", // last object
 		"set", Root.String() + ".1.1.2.0", "string x",
 		"get", "garbage",
 		"",

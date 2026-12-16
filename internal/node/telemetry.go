@@ -151,11 +151,15 @@ func (a *Agent) collectStatus() *platform.Status {
 			st.Clients[i].SSID, st.Clients[i].Band = ap.SSID, ap.Band
 		}
 	}
+	a.mu.Lock()
 	if len(st.MeshMACs) > 0 {
-		a.mu.Lock()
 		a.meshMAC = strings.ToLower(st.MeshMACs[0])
-		a.mu.Unlock()
 	}
+	a.bridgeMAC = st.BridgeMAC
+	if !seeking {
+		st.Clients = append(st.Clients, a.updateWiredLocked(st, time.Now())...)
+	}
+	a.mu.Unlock()
 	return st
 }
 
@@ -399,12 +403,22 @@ func (a *Agent) healthOnce(now time.Time) {
 
 // ---------------------------------------------------------------- clients
 
+// assocTime is when a client's current attachment began. An idle wired
+// entry (the device went quiet) loses to any live sighting elsewhere.
+func assocTime(at time.Time, c platform.Client) time.Time {
+	t := at.Add(-time.Duration(c.Connected) * time.Second)
+	if c.Idle {
+		t = t.Add(-72 * time.Hour)
+	}
+	return t
+}
+
 // observeClientsLocked updates where each client is. A client listed by two
 // nodes (one report is stale) belongs to the newer association.
 func (a *Agent) observeClientsLocked(node string, at time.Time, cs []platform.Client) {
 	for _, c := range cs {
 		mac := strings.ToLower(c.MAC)
-		assoc := at.Add(-time.Duration(c.Connected) * time.Second)
+		assoc := assocTime(at, c)
 		tr := a.tel.clients[mac]
 		switch {
 		case tr == nil:
@@ -496,7 +510,7 @@ func (a *Agent) Clients() (*ClientList, error) {
 	for _, s := range srcs {
 		for _, c := range s.cs {
 			mac := strings.ToLower(c.MAC)
-			assoc := s.at.Add(-time.Duration(c.Connected) * time.Second)
+			assoc := assocTime(s.at, c)
 			if old, ok := assocOf[mac]; ok && !assoc.After(old) {
 				continue
 			}

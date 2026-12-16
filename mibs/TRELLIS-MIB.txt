@@ -24,12 +24,16 @@ IMPORTS
         FROM NET-SNMP-MIB;
 
 trellisMIB MODULE-IDENTITY
-    LAST-UPDATED "202612160000Z"
+    LAST-UPDATED "202612160100Z"
     ORGANIZATION "Trellis"
     CONTACT-INFO "https://github.com/jad3675/Linksys-LN1301-Trellis"
     DESCRIPTION
         "Status of a Trellis mesh node and, on the primary, of the whole
         network."
+    REVISION     "202612160100Z"
+    DESCRIPTION
+        "Wired clients: trellisWiredClientCount and client table columns
+        14 to 17. Firmware in trellisClusterNodeTable."
     REVISION     "202612160000Z"
     DESCRIPTION  "Initial version."
     ::= { netSnmpPlaypen 4747 }
@@ -143,6 +147,17 @@ trellisPrimaryContactAge OBJECT-TYPE
         "On a member: seconds since the last successful exchange with the
         primary. 0 on the primary."
     ::= { trellisNode 13 }
+
+trellisWiredClientCount OBJECT-TYPE
+    SYNTAX      Gauge32
+    UNITS       "devices"
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION
+        "Devices on this node's edge Ethernet ports (ports that lead to
+        neither the gateway nor another Trellis node) seen in the last
+        five minutes."
+    ::= { trellisNode 14 }
 
 -- Radios
 
@@ -347,7 +362,9 @@ trellisClientTable OBJECT-TYPE
     SYNTAX      SEQUENCE OF TrellisClientEntry
     MAX-ACCESS  not-accessible
     STATUS      current
-    DESCRIPTION "Wi-Fi clients associated with this node."
+    DESCRIPTION
+        "Clients of this node: associated Wi-Fi stations and devices on
+        its edge Ethernet ports."
     ::= { trellisObjects 4 }
 
 trellisClientEntry OBJECT-TYPE
@@ -371,7 +388,11 @@ TrellisClientEntry ::= SEQUENCE {
     trellisClientRxOctets       Counter64,
     trellisClientConnectedTime  Gauge32,
     trellisClientIpAddress      DisplayString,
-    trellisClientHostname       DisplayString
+    trellisClientHostname       DisplayString,
+    trellisClientConnection     INTEGER,
+    trellisClientVlan           Integer32,
+    trellisClientIdle           TruthValue,
+    trellisClientPortSpeed      Gauge32
 }
 
 trellisClientMac OBJECT-TYPE
@@ -392,7 +413,7 @@ trellisClientIfName OBJECT-TYPE
     SYNTAX      DisplayString (SIZE (0..16))
     MAX-ACCESS  read-only
     STATUS      current
-    DESCRIPTION "Access point interface."
+    DESCRIPTION "Access point interface, or the Ethernet port for wired clients."
     ::= { trellisClientEntry 3 }
 
 trellisClientSsid OBJECT-TYPE
@@ -475,6 +496,39 @@ trellisClientHostname OBJECT-TYPE
     DESCRIPTION "Host name the station sent in DHCP (option 12), if any."
     ::= { trellisClientEntry 13 }
 
+trellisClientConnection OBJECT-TYPE
+    SYNTAX      INTEGER { wireless(1), wired(2) }
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION
+        "How the client is attached. Wired clients have no signal, rates
+        or octet counts (the bridge does not count per address)."
+    ::= { trellisClientEntry 14 }
+
+trellisClientVlan OBJECT-TYPE
+    SYNTAX      Integer32 (0..4094)
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION "VLAN the wired client was learned on, 0 if untagged or unknown."
+    ::= { trellisClientEntry 15 }
+
+trellisClientIdle OBJECT-TYPE
+    SYNTAX      TruthValue
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION
+        "true if a wired client has not been seen for five minutes. It is
+        kept for a day and then dropped. Always false for Wi-Fi clients."
+    ::= { trellisClientEntry 16 }
+
+trellisClientPortSpeed OBJECT-TYPE
+    SYNTAX      Gauge32
+    UNITS       "Mbit/s"
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION "Link speed of a wired client's port, 0 for Wi-Fi."
+    ::= { trellisClientEntry 17 }
+
 -- Cluster
 
 trellisClusterNodeTable OBJECT-TYPE
@@ -501,7 +555,8 @@ TrellisClusterNodeEntry ::= SEQUENCE {
     trellisClusterNodeClients        Gauge32,
     trellisClusterNodeConfigVersion  Unsigned32,
     trellisClusterNodeAddress        DisplayString,
-    trellisClusterNodeLastSeen       Gauge32
+    trellisClusterNodeLastSeen       Gauge32,
+    trellisClusterNodeFirmware       DisplayString
 }
 
 trellisClusterNodeIndex OBJECT-TYPE
@@ -567,6 +622,13 @@ trellisClusterNodeLastSeen OBJECT-TYPE
     STATUS      current
     DESCRIPTION "Seconds since the node last reported; 0 for the primary."
     ::= { trellisClusterNodeEntry 9 }
+
+trellisClusterNodeFirmware OBJECT-TYPE
+    SYNTAX      DisplayString (SIZE (0..64))
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION "Trellis version the node last reported, empty if unknown."
+    ::= { trellisClusterNodeEntry 10 }
 
 -- Notifications
 
@@ -667,7 +729,8 @@ trellisNodeGroup OBJECT-GROUP
         trellisNodeId, trellisNodeName, trellisNodeRole, trellisNodeFirmware,
         trellisNetworkName, trellisConfigVersion, trellisConfigState,
         trellisPrimaryName, trellisClientCount, trellisMeshNeighborCount,
-        trellisCpuLoad, trellisWiredUplink, trellisPrimaryContactAge
+        trellisCpuLoad, trellisWiredUplink, trellisPrimaryContactAge,
+        trellisWiredClientCount
     }
     STATUS      current
     DESCRIPTION "Node scalars."
@@ -685,11 +748,12 @@ trellisTableGroup OBJECT-GROUP
         trellisClientBand, trellisClientSignal, trellisClientTxRate,
         trellisClientRxRate, trellisClientTxOctets, trellisClientRxOctets,
         trellisClientConnectedTime, trellisClientIpAddress,
-        trellisClientHostname,
+        trellisClientHostname, trellisClientConnection,
+        trellisClientVlan, trellisClientIdle, trellisClientPortSpeed,
         trellisClusterNodeId, trellisClusterNodeName, trellisClusterNodeRole,
         trellisClusterNodeOnline, trellisClusterNodeClients,
         trellisClusterNodeConfigVersion, trellisClusterNodeAddress,
-        trellisClusterNodeLastSeen
+        trellisClusterNodeLastSeen, trellisClusterNodeFirmware
     }
     STATUS      current
     DESCRIPTION "Tables."

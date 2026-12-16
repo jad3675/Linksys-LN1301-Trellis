@@ -16,6 +16,8 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"os"
+	"path/filepath"
 	"sort"
 	"sync"
 	"time"
@@ -39,6 +41,8 @@ type System interface {
 	CollectStatus(ports, ifnames []string, meshIf string) *platform.Status
 	SetLED(platform.LEDState)
 	Reboot()
+	FirmwareCheck(path string) (*platform.FirmwareInfo, error)
+	Flash(path string) error
 }
 
 // Discovery is the beacon transport.
@@ -66,6 +70,7 @@ type Timings struct {
 	Sample        time.Duration // telemetry sampling period; 0 disables history
 	Health        time.Duration // primary: node/backhaul health evaluation period
 	Persist       time.Duration // a backhaul condition must last this long to count
+	UpgradeNode   time.Duration // a member must come back upgraded within this
 }
 
 // DefaultTimings are production values.
@@ -88,6 +93,7 @@ func DefaultTimings() Timings {
 		Sample:        10 * time.Second,
 		Health:        10 * time.Second,
 		Persist:       90 * time.Second,
+		UpgradeNode:   15 * time.Minute,
 	}
 }
 
@@ -101,6 +107,10 @@ type Options struct {
 	Disc        Discovery
 	Timings     Timings
 	Logf        func(format string, a ...any)
+	// Version is this build's version, reported to the primary.
+	Version string
+	// FirmwareDir holds uploaded and downloaded images (RAM on a node).
+	FirmwareDir string
 	// Notify receives cluster events on the primary (for SNMP traps). It is
 	// called from its own goroutine with the SNMP settings current at the
 	// time of the event.
@@ -174,9 +184,16 @@ type Agent struct {
 	clients map[string]*http.Client
 	logged  map[string]time.Time // rate limiting for repeated errors
 
-	sampler *telemetry.Sampler
-	tel     telemetryState // primary-side tracking, guarded by mu
-	meshMAC string         // this node's mesh interface MAC, for beacons
+	sampler   *telemetry.Sampler
+	tel       telemetryState // primary-side tracking, guarded by mu
+	meshMAC   string         // this node's mesh interface MAC, for beacons
+	bridgeMAC string         // br-lan MAC, for beacons
+	wired     map[string]*wiredTrack
+	edgePorts []string
+
+	runCtx context.Context
+	fw     fwState          // primary: uploaded image and rollout
+	memUp  *UpgradeProgress // member: upgrade in progress
 }
 
 // New loads state and identity. It does not start anything.
@@ -189,6 +206,9 @@ func New(opt Options) (*Agent, error) {
 	}
 	if opt.Logf == nil {
 		opt.Logf = log.Printf
+	}
+	if opt.FirmwareDir == "" {
+		opt.FirmwareDir = filepath.Join(os.TempDir(), "trellis-fw")
 	}
 	id, err := identity.LoadOrCreate(opt.StateDir)
 	if err != nil {
@@ -223,6 +243,7 @@ func New(opt Options) (*Agent, error) {
 		logged:  map[string]time.Time{},
 	}
 	a.tel.reset()
+	a.wired = map[string]*wiredTrack{}
 	if a.t.Sample > 0 {
 		a.sampler = telemetry.NewSampler(a.collectStatus, a.t.Sample)
 	}
@@ -237,6 +258,9 @@ func (a *Agent) Identity() *identity.Identity { return a.id }
 
 // Run starts every loop and blocks until ctx ends.
 func (a *Agent) Run(ctx context.Context) error {
+	a.mu.Lock()
+	a.runCtx = ctx
+	a.mu.Unlock()
 	ln, err := net.Listen("tcp", a.opt.ClusterAddr)
 	if err != nil {
 		return fmt.Errorf("cluster listener: %w", err)
@@ -311,6 +335,7 @@ func (a *Agent) beacon() discovery.Beacon {
 		b.Cluster, b.Epoch, b.Version, b.Network = c.ID, c.Epoch, c.Version, c.Name
 		b.Name = a.hostnameLocked()
 		b.MeshMAC = a.meshMAC
+		b.BridgeMAC = a.bridgeMAC
 	}
 	return b
 }

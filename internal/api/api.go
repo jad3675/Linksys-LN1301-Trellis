@@ -83,6 +83,11 @@ func (s *Server) routes(local bool) http.Handler {
 	mux.HandleFunc("PUT /api/snmp", s.auth(s.snmpSettings))
 	mux.HandleFunc("POST /api/snmp/test", s.auth(s.snmpTest))
 	mux.HandleFunc("GET /TRELLIS-MIB.txt", s.mib)
+	mux.HandleFunc("GET /api/firmware", s.auth(s.firmwareStatus))
+	mux.HandleFunc("PUT /api/firmware", s.auth(s.firmwareUpload))
+	mux.HandleFunc("DELETE /api/firmware", s.auth(s.firmwareDiscard))
+	mux.HandleFunc("POST /api/firmware/upgrade", s.auth(s.firmwareStart))
+	mux.HandleFunc("POST /api/firmware/cancel", s.auth(s.firmwareCancel))
 	if local {
 		mux.HandleFunc("GET /api/snmp-data", s.snmpData)
 		mux.HandleFunc("POST /api/button", s.button)

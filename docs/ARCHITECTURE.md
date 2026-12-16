@@ -258,6 +258,20 @@ only believed about itself (ARP sender hardware address and DHCP `chaddr`
 must equal the frame's source). Nothing is sent and the upstream router is
 not queried.
 
+Wired clients come from the bridge's forwarding table (a netlink dump of
+`br-lan`'s FDB). Every node's bridge also learns half the LAN, so the
+work is attribution: a port where the default gateway's MAC is learned is
+the uplink, a port where another Trellis node's MAC is learned (nodes
+announce their bridge and mesh MACs in beacons) leads to backhaul, and
+every other port with carrier is an **edge port**. Only addresses on edge
+ports are this node's wired clients, and the ARP/DHCP learner also runs on
+those ports. Without a known gateway nothing new is attributed, rather
+than risk listing the whole LAN. Devices on a segment shared with another
+node (a switch both nodes plug into) belong to neither. Bridge entries age
+out after five minutes of silence; the node keeps a device for a day and
+marks it idle. The bridge does not count bytes per address, so wired
+clients have no per-device traffic.
+
 The primary tracks where each client is. Two nodes can list the same
 client for a moment (one report is stale); the newer association wins,
 judged by connected time, and a change of node is a roam.
@@ -278,6 +292,29 @@ whole network, stored in the cluster document, so a receiver needs one
 `createUser` line whichever node is primary. Engine time is derived from
 wall-clock time so a newly promoted primary never looks like it went back
 in time to the receiver.
+
+## Firmware upgrades
+
+The primary stores an uploaded image in RAM (`/tmp/trellis-fw`) and runs
+`fwtool` and `sysupgrade -T` on it: board, metadata and checksum are
+judged by the device's own tooling. A rollout then goes member by member,
+deepest in the mesh first:
+
+1. The primary sends `POST /v1/upgrade` with the image's SHA-256 and size.
+   A member only accepts this from its current primary.
+2. The member checks free memory, downloads the image with `GET
+   /v1/firmware` (mutual TLS; served only to roster members while a
+   rollout runs), verifies size and hash, runs `sysupgrade -T` itself and
+   then `sysupgrade` (configuration kept). Each step is reported to the
+   primary at once.
+3. The member is done when it reports with a new kernel boot ID. A
+   reported failure or no new boot within 15 minutes marks it failed and
+   stops the rollout; later nodes are left alone.
+4. Last, if asked, the primary flashes itself.
+
+Nothing marks an image as Trellis in its metadata, so a plain OpenWrt image
+passes `sysupgrade -T`; the UI warns when the file name doesn't say
+Trellis, because a node flashed with stock firmware leaves the network.
 
 ## SNMP
 

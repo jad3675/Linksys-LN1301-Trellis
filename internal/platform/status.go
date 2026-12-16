@@ -39,6 +39,12 @@ type Client struct {
 	Inactive  int     `json:"inactive"`  // ms since last frame
 	IP        string  `json:"ip,omitempty"`
 	Hostname  string  `json:"hostname,omitempty"`
+
+	// Wired clients (Ifname is then the Ethernet port).
+	Wired bool `json:"wired,omitempty"`
+	VLAN  int  `json:"vlan,omitempty"`
+	Speed int  `json:"speed,omitempty"` // port link speed, Mbit/s
+	Idle  bool `json:"idle,omitempty"`  // not seen by the bridge for 5 min
 }
 
 // IfaceRadio is the live channel state of one interface.
@@ -69,6 +75,8 @@ type Counter struct {
 // Status is a point-in-time health report.
 type Status struct {
 	Hostname  string       `json:"hostname"`
+	BootID    string       `json:"boot_id,omitempty"` // kernel boot id: changes on every reboot
+	BridgeMAC string       `json:"bridge_mac,omitempty"`
 	Release   string       `json:"release"`
 	Uptime    int64        `json:"uptime"`
 	Load      [3]float64   `json:"load"`
@@ -80,6 +88,11 @@ type Status struct {
 	Neighbors []Neighbor   `json:"neighbors,omitempty"`
 	Clients   []Client     `json:"clients,omitempty"`
 	Ifaces    []IfaceRadio `json:"ifaces,omitempty"`
+
+	// Wired-client inputs, used locally by the agent.
+	FDB        []FDBEntry     `json:"-"`
+	GatewayMAC string         `json:"-"`
+	PortSpeed  map[string]int `json:"port_speed,omitempty"` // Mbit/s, ports with carrier
 
 	// Raw counters, used locally to derive rates.
 	CPUBusy  uint64             `json:"-"`
@@ -126,6 +139,12 @@ func (p *Platform) CollectStatus(ports, ifnames []string, meshIf string) *Status
 			}
 		}
 	}
+	if b, err := p.readFile("proc/sys/kernel/random/boot_id"); err == nil {
+		st.BootID = strings.TrimSpace(string(b))
+	}
+	if b, err := p.readFile("sys/class/net/br-lan/address"); err == nil {
+		st.BridgeMAC = strings.ToLower(strings.TrimSpace(string(b)))
+	}
 	if b, err := p.readFile("proc/stat"); err == nil {
 		st.CPUBusy, st.CPUTotal = parseCPU(string(b))
 	}
@@ -138,10 +157,20 @@ func (p *Platform) CollectStatus(ports, ifnames []string, meshIf string) *Status
 			}
 		}
 	}
+	st.PortSpeed = map[string]int{}
 	for _, port := range ports {
 		if b, err := p.readFile("sys/class/net/" + port + "/carrier"); err == nil && strings.TrimSpace(string(b)) == "1" {
 			st.Wired = append(st.Wired, port)
+			if b, err := p.readFile("sys/class/net/" + port + "/speed"); err == nil {
+				if v, err := strconv.Atoi(strings.TrimSpace(string(b))); err == nil && v > 0 {
+					st.PortSpeed[port] = v
+				}
+			}
 		}
+	}
+	if len(st.Wired) > 0 && p.Root == "/" {
+		st.FDB, _ = BridgeFDB("br-lan")
+		st.GatewayMAC = p.gatewayMAC("br-lan")
 	}
 	if meshIf != "" {
 		for _, dev := range []string{meshIf, "bat0"} {

@@ -46,16 +46,18 @@ raises an informational problem you close by hand.
 | Node | not part of a network; configuration failed or stuck verifying; lost contact with the primary; too few mesh neighbours; high CPU; firmware or primary changed (info) |
 | Radios | interface down |
 | Mesh links | quality below `{$TRELLIS.MESH.TQ.MIN}` (0-255, default 150), signal below `{$TRELLIS.MESH.SIGNAL.MIN}`, link lost |
-| Cluster (primary) | node offline, node behind on configuration |
+| Cluster (primary) | node offline, node behind on configuration, node on different firmware than the primary (info) |
 | Traps | node down/up, backhaul degraded/recovered, primary changed, test |
 
 "Node X is offline" (polled on the primary) and "Node X is down (trap)"
 report the same thing. Keep both if traps are your fast path and polling
 your safety net, or disable one of the prototypes.
 
-**Client discovery is off by default.** Clients come and go and roam
-between nodes, so per-client items pile up fast. Enable the rule on the
-hosts where you want per-client signal and traffic history.
+**Client discovery is off by default**, for Wi-Fi and wired clients
+alike. Clients come and go and roam between nodes, so per-client items
+pile up fast. Enable the rules on the hosts where you want per-client
+history. The node-level "Wi-Fi clients" and "Wired clients" counts are
+always collected.
 
 ## Macros
 

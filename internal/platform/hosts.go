@@ -169,3 +169,11 @@ func cleanHostname(s string) string {
 	}
 	return b.String()
 }
+
+// LookupHost returns what was learned about mac, if host learning runs.
+func (p *Platform) LookupHost(mac string) (Host, bool) {
+	if p.hosts == nil {
+		return Host{}, false
+	}
+	return p.hosts.Lookup(mac)
+}

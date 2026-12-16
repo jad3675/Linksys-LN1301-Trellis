@@ -48,6 +48,8 @@ type Beacon struct {
 	Network   string `json:"network,omitempty"`
 	// MeshMAC lets members name their mesh neighbours. Informational only.
 	MeshMAC string `json:"mesh_mac,omitempty"`
+	// BridgeMAC lets other nodes tell Trellis nodes from wired clients.
+	BridgeMAC string `json:"bridge_mac,omitempty"`
 }
 
 // Heard is a received beacon with where it came from.

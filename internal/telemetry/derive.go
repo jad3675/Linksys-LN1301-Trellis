@@ -23,7 +23,8 @@ func delta(prev, cur uint64, dt float64) float64 {
 // Series names:
 //
 //	cpu, mem, load            percent used, percent used, 1-min load
-//	clients, clients.<band>   associated stations
+//	clients, clients.<band>   associated Wi-Fi stations
+//	clients.wired             wired clients seen in the last 5 minutes
 //	ap.<band>.rx/.tx          client traffic per band (rx = from clients)
 //	mesh.rx/.tx               backhaul radio traffic
 //	wired.rx/.tx              all wired ports with carrier
@@ -65,7 +66,17 @@ func Derive(prev, cur *platform.Status, dt time.Duration) map[string]float64 {
 		}
 	}
 
-	v["clients"] = float64(len(cur.Clients))
+	wifi, wiredN := 0, 0
+	for _, c := range cur.Clients {
+		switch {
+		case !c.Wired:
+			wifi++
+		case !c.Idle:
+			wiredN++
+		}
+	}
+	v["clients"] = float64(wifi)
+	v["clients.wired"] = float64(wiredN)
 	bandOf := map[string]string{}
 	for _, ir := range cur.Ifaces {
 		if ir.Role == "ap" && ir.Band != "" {

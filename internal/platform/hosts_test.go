@@ -3,6 +3,7 @@ package platform
 import (
 	"encoding/binary"
 	"net"
+	"os"
 	"testing"
 )
 
@@ -115,5 +116,26 @@ func TestParseCPU(t *testing.T) {
 	busy, total := parseCPU("cpu  100 0 50 800 50 0 0 0 0 0\ncpu0 1 2 3 4\n")
 	if busy != 150 || total != 1000 {
 		t.Fatalf("%d %d", busy, total)
+	}
+}
+
+func TestGatewayMAC(t *testing.T) {
+	dir := t.TempDir()
+	os.MkdirAll(dir+"/proc/net", 0o755)
+	os.WriteFile(dir+"/proc/net/route", []byte("Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\t\tMTU\tWindow\tIRTT\n"+
+		"br-lan\t00000000\t0101A8C0\t0003\t0\t0\t0\t00000000\t0\t0\t0\n"+
+		"br-lan\t0001A8C0\t00000000\t0001\t0\t0\t0\t00FFFFFF\t0\t0\t0\n"), 0o644)
+	os.WriteFile(dir+"/proc/net/arp", []byte("IP address       HW type     Flags       HW address            Mask     Device\n"+
+		"192.168.1.45     0x1         0x2         aa:aa:aa:aa:aa:aa     *        br-lan\n"+
+		"192.168.1.1      0x1         0x2         4C:5E:0C:00:00:01     *        br-lan\n"), 0o644)
+	p := &Platform{Root: dir}
+	if got := p.gatewayMAC("br-lan"); got != "4c:5e:0c:00:00:01" {
+		t.Fatalf("gateway %q", got)
+	}
+	// Incomplete ARP entry: unknown, not a wrong answer.
+	os.WriteFile(dir+"/proc/net/arp", []byte("IP address       HW type     Flags       HW address            Mask     Device\n"+
+		"192.168.1.1      0x1         0x0         00:00:00:00:00:00     *        br-lan\n"), 0o644)
+	if got := p.gatewayMAC("br-lan"); got != "" {
+		t.Fatalf("incomplete entry gave %q", got)
 	}
 }

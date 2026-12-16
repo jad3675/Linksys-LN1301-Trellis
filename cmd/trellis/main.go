@@ -12,8 +12,10 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -46,8 +48,11 @@ Usage:
   trellis leave                 forget the network and wait to be adopted
   trellis passwd                set a new admin password (primary, no old password needed)
   trellis render                print the uci batch this node would apply
-  trellis clients               list Wi-Fi clients across the network (primary only)
+  trellis clients               list clients, Wi-Fi and wired, across the network (primary only)
   trellis events                show recent network events (primary only)
+  trellis upgrade FILE [--no-self]  upgrade every node to FILE, this node last (primary only)
+  trellis upgrade status        show the rollout
+  trellis upgrade cancel        stop after the node being upgraded now
   trellis snmp-pass             net-snmp pass_persist helper (run by snmpd)
   trellis version
 `, version)
@@ -87,6 +92,8 @@ func main() {
 		err = events()
 	case "snmp-pass":
 		err = snmpPass()
+	case "upgrade":
+		err = upgrade(args)
 	case "version", "--version", "-v":
 		fmt.Println(version)
 	case "help", "-h", "--help":
@@ -134,6 +141,7 @@ func daemon(args []string) error {
 		AdminPort:   adminPort,
 		Sys:         plat,
 		Disc:        disc,
+		Version:     version,
 		Notify: func(ev node.Event, cfg config.SNMP) {
 			for _, err := range snmp.Send(ev, cfg) {
 				log.Printf("snmp: %v", err)
@@ -148,7 +156,7 @@ func daemon(args []string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	plat.StartHostLearning(ctx, agent.APIfnames, log.Printf)
+	plat.StartHostLearning(ctx, agent.SniffIfnames, log.Printf)
 	srv := api.New(agent)
 	srv.Firmware = version
 	go func() {
@@ -465,4 +473,87 @@ func snmpPass() error {
 		return snmp.Build(&d), nil
 	}
 	return snmp.Serve(os.Stdin, os.Stdout, src, 5*time.Second)
+}
+
+func upgrade(args []string) error {
+	show := func() error {
+		var st node.UpgradeStatus
+		if err := call("GET", "/api/firmware", nil, &st); err != nil {
+			return err
+		}
+		if st.Image != nil {
+			fmt.Printf("image: %s, %d bytes, sha256 %s\n", st.Image.Name, st.Image.Size, st.Image.SHA256)
+			if i := st.Image.Info; i != nil {
+				fmt.Printf("       %s %s %s, valid for this board: %v %s\n", i.Dist, i.Version, i.Revision, i.Valid, i.Problem)
+			}
+		}
+		state := "idle"
+		if st.Running {
+			state = "running"
+		}
+		fmt.Println("rollout:", state)
+		for _, n := range st.Nodes {
+			fmt.Printf("  %-20s %-12s %s %s\n", n.Name, n.State, versionArrow(n.From, n.To), n.Detail)
+		}
+		return nil
+	}
+	if len(args) == 0 || args[0] == "status" {
+		return show()
+	}
+	if args[0] == "cancel" {
+		if err := call("POST", "/api/firmware/cancel", nil, nil); err != nil {
+			return err
+		}
+		return show()
+	}
+	file, self := args[0], true
+	for _, a := range args[1:] {
+		if a == "--no-self" {
+			self = false
+		}
+	}
+	f, err := os.Open(file)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	req, err := http.NewRequest("PUT", "http://trellis/api/firmware?name="+url.QueryEscape(filepath.Base(file)), f)
+	if err != nil {
+		return err
+	}
+	cli := &http.Client{Timeout: 10 * time.Minute, Transport: local.Transport}
+	resp, err := cli.Do(req)
+	if err != nil {
+		return err
+	}
+	var img node.FirmwareImage
+	data, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("upload: %s", strings.TrimSpace(string(data)))
+	}
+	if err := json.Unmarshal(data, &img); err != nil {
+		return err
+	}
+	if img.Info == nil || !img.Info.Valid {
+		reason := "refused"
+		if img.Info != nil {
+			reason = img.Info.Problem
+		}
+		return fmt.Errorf("image check failed: %s", reason)
+	}
+	if img.Warning != "" {
+		fmt.Println("warning:", img.Warning)
+	}
+	if err := call("POST", "/api/firmware/upgrade", map[string]bool{"include_self": self}, nil); err != nil {
+		return err
+	}
+	return show()
+}
+
+func versionArrow(from, to string) string {
+	if to == "" {
+		return from
+	}
+	return from + " -> " + to
 }

@@ -11,6 +11,16 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import java.time.format.DateTimeFormatter
+import java.time.ZonedDateTime
+import java.time.ZoneId
+import java.time.OffsetDateTime
+import java.time.Instant
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.material3.rememberTimePickerState
+import androidx.compose.material3.TimePicker
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.LinearProgressIndicator
@@ -174,6 +184,25 @@ fun FirmwareTab(view: DashboardView, state: UiState, vm: AppViewModel) {
             }
             Text("Nodes on 0.2.0 or older show \"unknown\" and must be upgraded once by hand.", style = MaterialTheme.typography.bodySmall)
         }
+        val sched = f?.scheduledAt?.let(::parseInstant)
+        if (f != null && sched != null) {
+            Section("Scheduled") {
+                Text(fmtWhen(sched), style = MaterialTheme.typography.titleMedium)
+                val left = java.time.Duration.between(parseInstant(f.now) ?: java.time.Instant.now(), sched).seconds.coerceAtLeast(0)
+                Text(
+                    "Starts in ${fmtDur(left)}" + if (f.scheduledSelf) ", with this node (the primary) last." else ". This node (the primary) is not included.",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                ClockNote(f)
+                Text(
+                    "The schedule is kept in memory with the image: if the primary reboots before then, nothing happens. " +
+                        "If the clock is off by more than an hour at that time, the rollout is skipped rather than run at the wrong time of day.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                OutlinedButton(onClick = { vm.cancelUpgrade() }) { Text("Cancel schedule") }
+            }
+        }
         if (f != null && f.nodes.isNotEmpty()) {
             Section(if (f.running) "Rollout (running)" else "Last rollout") {
                 f.nodes.forEach { n ->
@@ -204,7 +233,7 @@ fun FirmwareTab(view: DashboardView, state: UiState, vm: AppViewModel) {
                 Text("SHA-256 ${img.sha256}", fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.labelSmall)
                 if (i?.problem?.isNotBlank() == true) Text(i.problem, color = Bad, style = MaterialTheme.typography.bodySmall)
                 if (img.warning.isNotBlank()) Text(img.warning, color = Warn, style = MaterialTheme.typography.bodySmall)
-                if (f.running != true) {
+                if (f.running != true && sched == null) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(onClick = { confirm = true }, enabled = i?.valid == true) { Text("Start upgrade") }
                         OutlinedButton(onClick = { vm.discardFirmware() }) { Text("Discard") }
@@ -230,30 +259,88 @@ fun FirmwareTab(view: DashboardView, state: UiState, vm: AppViewModel) {
                     }
                 }
                 f?.running == true -> Text("An upgrade is running.")
+                sched != null -> Text("An upgrade is scheduled. Cancel it to upload a different image.")
                 else -> OutlinedButton(onClick = { pick.launch(arrayOf("application/octet-stream", "*/*")) }) { Text("Choose file") }
             }
         }
     }
-    if (confirm) {
-        var self by remember { mutableStateOf(true) }
-        AlertDialog(
-            onDismissRequest = { confirm = false },
-            title = { Text("Upgrade the network?") },
-            text = {
-                Column {
-                    Text(
-                        "Members go one at a time, furthest from the wired network first, keeping their settings. Each is offline " +
-                            "for a few minutes; a failure stops the rollout.",
-                    )
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(self, { self = it })
-                        Text("Upgrade this node (the primary) last")
-                    }
-                }
-            },
-            confirmButton = { TextButton(onClick = { confirm = false; vm.startUpgrade(self) }) { Text("Start") } },
-            dismissButton = { TextButton(onClick = { confirm = false }) { Text("Cancel") } },
-        )
+    if (confirm && f != null) {
+        StartDialog(f, onDismiss = { confirm = false }) { self, at -> confirm = false; vm.startUpgrade(self, at) }
     }
 }
 
+
+fun parseInstant(s: String): Instant? = runCatching { OffsetDateTime.parse(s).toInstant() }.getOrNull()
+
+fun fmtWhen(i: Instant): String =
+    i.atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("EEE, MMM d, HH:mm"))
+
+/** The next time the wall clock here reads [hour]:[minute]. */
+fun nextAt(hour: Int, minute: Int, now: ZonedDateTime = ZonedDateTime.now()): Instant {
+    var t = now.withHour(hour).withMinute(minute).withSecond(0).withNano(0)
+    if (!t.isAfter(now)) t = t.plusDays(1)
+    return t.toInstant()
+}
+
+/** The primary's clock next to anything scheduled against it. */
+@Composable
+private fun ClockNote(f: UpgradeStatus) {
+    val node = parseInstant(f.now) ?: return
+    val skew = kotlin.math.abs(java.time.Duration.between(node, Instant.now()).seconds)
+    val text = buildString {
+        append("This node's clock: ").append(node.atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("HH:mm")))
+        if (skew > 120) append(", ${fmtDur(skew)} off from this phone")
+        if (!f.clockSynced) append("; not yet confirmed by NTP")
+        append('.')
+    }
+    Text(text, style = MaterialTheme.typography.bodySmall, color = if (skew > 120 || !f.clockSynced) Warn else MaterialTheme.colorScheme.onSurfaceVariant)
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun StartDialog(f: UpgradeStatus, onDismiss: () -> Unit, onStart: (Boolean, Instant?) -> Unit) {
+    var self by remember { mutableStateOf(true) }
+    var later by remember { mutableStateOf(false) }
+    var hour by remember { mutableStateOf(3) }
+    var minute by remember { mutableStateOf(0) }
+    var picking by remember { mutableStateOf(false) }
+    val at = nextAt(hour, minute)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Upgrade the network?") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    "Members go one at a time, furthest from the wired network first, keeping their settings. Each is offline " +
+                        "for a few minutes; a failure stops the rollout.",
+                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(self, { self = it })
+                    Text("Upgrade this node (the primary) last")
+                }
+                Row(Modifier.selectableGroup(), verticalAlignment = Alignment.CenterVertically) {
+                    RadioButton(!later, { later = false })
+                    Text("Now", Modifier.padding(end = 16.dp))
+                    RadioButton(later, { later = true })
+                    Text("Later")
+                }
+                if (later) {
+                    OutlinedButton(onClick = { picking = true }) { Text(fmtWhen(at)) }
+                    ClockNote(f)
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { onStart(self, if (later) at else null) }) { Text(if (later) "Schedule" else "Start") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+    if (picking) {
+        val tp = rememberTimePickerState(initialHour = hour, initialMinute = minute)
+        AlertDialog(
+            onDismissRequest = { picking = false },
+            title = { Text("Start at") },
+            text = { TimePicker(tp) },
+            confirmButton = { TextButton(onClick = { hour = tp.hour; minute = tp.minute; picking = false }) { Text("OK") } },
+            dismissButton = { TextButton(onClick = { picking = false }) { Text("Cancel") } },
+        )
+    }
+}

@@ -146,8 +146,9 @@ class TrellisApi(host: String, isTrusted: (String) -> Boolean) {
 
     suspend fun firmware(): UpgradeStatus = call("GET", "/api/firmware", null, UpgradeStatus.serializer())!!
     suspend fun discardFirmware() { send("DELETE", "/api/firmware", null) }
-    suspend fun startUpgrade(includeSelf: Boolean): UpgradeStatus =
-        call("POST", "/api/firmware/upgrade", enc(UpgradeStart.serializer(), UpgradeStart(includeSelf)), UpgradeStatus.serializer())!!
+    /** Starts the rollout now, or at [at] (RFC 3339) when given. */
+    suspend fun startUpgrade(includeSelf: Boolean, at: String? = null): UpgradeStatus =
+        call("POST", "/api/firmware/upgrade", enc(UpgradeStart.serializer(), UpgradeStart(includeSelf, at)), UpgradeStatus.serializer())!!
     suspend fun cancelUpgrade(): UpgradeStatus = call("POST", "/api/firmware/cancel", null, UpgradeStatus.serializer())!!
 
     /**

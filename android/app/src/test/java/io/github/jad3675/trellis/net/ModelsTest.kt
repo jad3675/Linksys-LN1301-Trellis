@@ -84,6 +84,24 @@ class ModelsTest {
     }
 
     @Test
+    fun scheduleAndIdleLinks() {
+        val st = TrellisJson.decodeFromString(UpgradeStatus.serializer(),
+            """{"image":null,"running":false,"nodes":[],"self":"a","scheduled_at":"2026-12-17T08:00:00Z","scheduled_self":true,"now":"2026-12-16T13:07:26Z","clock_synced":false}""")
+        assertEquals("2026-12-17T08:00:00Z", st.scheduledAt)
+        assertTrue(st.scheduledSelf)
+        assertFalse(st.clockSynced)
+        val nb = TrellisJson.decodeFromString(NeighborView.serializer(), """{"mac":"02:aa","tx_rate":1200.9,"idle":true,"rate_age":300,"iface":"m"}""")
+        assertTrue(nb.idle)
+        assertEquals(300L, nb.rateAge)
+        // "at" is left out entirely when starting now: the daemon rejects nothing,
+        // but an explicit null must not be mistaken for a time.
+        val now = TrellisJson.parseToJsonElement(TrellisJson.encodeToString(UpgradeStart.serializer(), UpgradeStart(true))).jsonObject
+        assertEquals(setOf("include_self"), now.keys)
+        val later = TrellisJson.parseToJsonElement(TrellisJson.encodeToString(UpgradeStart.serializer(), UpgradeStart(false, "2026-12-17T08:00:00Z"))).jsonObject
+        assertEquals("\"2026-12-17T08:00:00Z\"", later["at"].toString())
+    }
+
+    @Test
     fun nodeUpdateOmitsUntouchedFields() {
         val json = TrellisJson.encodeToString(NodeUpdate.serializer(), NodeUpdate(name = "kitchen"))
         val obj = TrellisJson.parseToJsonElement(json).jsonObject

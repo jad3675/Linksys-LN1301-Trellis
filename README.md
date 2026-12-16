@@ -153,6 +153,17 @@ primary goes last if you ask it to. Settings are kept everywhere.
 Nodes running 0.2.0 or older can't take remote upgrades: upgrade those
 once by hand (`scp -O` the image, `sysupgrade -v` it).
 
+**Scheduling (0.5.0 on).** Choose **Later** instead of **Now** to run the
+rollout at a set time, such as 3:00 overnight, up to 7 days ahead. From a
+shell: `trellis upgrade FILE --in 7h` or `--at 2026-12-17T03:00:00-05:00`.
+The Firmware page shows the schedule, a countdown and the primary's own
+clock (with a warning if NTP hasn't confirmed it); **Cancel schedule**
+drops it. The schedule is kept in RAM alongside the image, so if the primary
+reboots first, nothing happens. If the clock is more than an hour past the
+set time when the primary checks it (the clock jumped, or the service was
+stopped), the rollout is skipped and logged rather than run at the wrong
+time of day.
+
 ## Troubleshooting
 
 **Download logs** is on every node card, on **Events** (all nodes at once)

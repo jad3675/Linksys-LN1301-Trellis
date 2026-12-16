@@ -86,6 +86,8 @@ func (f *fakeSys) FirmwareCheck(path string) (*platform.FirmwareInfo, error) {
 	return fi, nil
 }
 
+func (f *fakeSys) ClockSynced() bool { return true }
+
 func (f *fakeSys) Diag(context.Context) []platform.DiagFile {
 	return []platform.DiagFile{{Name: "logs/logread.txt", Data: []byte("fake log\n")}}
 }

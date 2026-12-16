@@ -24,7 +24,8 @@ import kotlin.math.hypot
 import kotlin.math.roundToInt
 
 /** One mesh link, judged by its worse direction. */
-data class LinkPair(val a: String, val b: String, val tq: Int, val signal: Int, val rate: Double?)
+/** [rate] is the rate while carrying traffic; [idle] when no direction carries any now. */
+data class LinkPair(val a: String, val b: String, val tq: Int, val signal: Int, val rate: Double?, val idle: Boolean = false)
 
 fun linkPairs(v: DashboardView): List<LinkPair> {
     val dirs = mutableMapOf<Pair<String, String>, MutableList<io.github.jad3675.trellis.net.NeighborView>>()
@@ -35,7 +36,7 @@ fun linkPairs(v: DashboardView): List<LinkPair> {
     }
     return dirs.map { (k, d) ->
         LinkPair(k.first, k.second, d.minOf { if (it.tq > 0) it.tq else 255 }, d.minOf { it.signal },
-            d.filter { it.txRate > 0 }.minOfOrNull { it.txRate })
+            d.filter { it.txRate > 0 }.minOfOrNull { it.txRate }, d.all { it.idle })
     }
 }
 
@@ -119,7 +120,7 @@ fun TopologyMap(v: DashboardView, selected: String?, onSelect: (String?) -> Unit
             val a = pos[p.a] ?: continue
             val b = pos[p.b] ?: continue
             val width = ((p.rate ?: 400.0) / 200).toFloat().coerceIn(2f, 7f).dp.toPx()
-            drawLine(tqColor(p.tq, status), Offset(a.x, a.y), Offset(b.x, b.y), width)
+            drawLine(tqColor(p.tq, status).copy(alpha = if (p.idle) 0.55f else 1f), Offset(a.x, a.y), Offset(b.x, b.y), width)
         }
         // Labels after all lines so none is drawn over. Each slides along
         // its link until it clears the nodes and the labels already placed;
@@ -140,7 +141,7 @@ fun TopologyMap(v: DashboardView, selected: String?, onSelect: (String?) -> Unit
             val style = TextStyle(fontSize = 9.sp, color = muted)
             val full = listOfNotNull(
                 "${p.tq * 100 / 255}%" + if (p.signal != 0) " · ${p.signal} dBm" else "",
-                p.rate?.let { "${it.roundToInt()} Mb/s" },
+                p.rate?.let { (if (p.idle) "idle · " else "") + "${it.roundToInt()} Mb/s" } ?: if (p.idle) "idle" else null,
             ).map { measurer.measure(it, style) }
             val compact = listOf(measurer.measure("${p.tq * 100 / 255}%", style))
             fun rectAt(lines: List<androidx.compose.ui.text.TextLayoutResult>, t: Float): androidx.compose.ui.geometry.Rect {

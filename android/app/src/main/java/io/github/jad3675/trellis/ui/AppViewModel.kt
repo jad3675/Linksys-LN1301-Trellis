@@ -459,11 +459,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun startUpgrade(includeSelf: Boolean) = work {
+    /** Starts the rollout now, or schedules it for [at]. */
+    fun startUpgrade(includeSelf: Boolean, at: java.time.Instant? = null) = work {
         val a = api ?: return@work
-        val f = a.startUpgrade(includeSelf)
+        val f = a.startUpgrade(includeSelf, at?.toString())
         _state.update { it.copy(firmware = f) }
-        say("Upgrade started")
+        say(if (at == null) "Upgrade started" else "Upgrade scheduled")
     }
 
     fun cancelUpgrade() = work {

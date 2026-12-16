@@ -51,9 +51,11 @@ Usage:
   trellis render                print the uci batch this node would apply
   trellis clients               list clients, Wi-Fi and wired, across the network (primary only)
   trellis events                show recent network events (primary only)
-  trellis upgrade FILE [--no-self]  upgrade every node to FILE, this node last (primary only)
-  trellis upgrade status        show the rollout
-  trellis upgrade cancel        stop after the node being upgraded now
+  trellis upgrade FILE [--no-self] [--at TIME | --in DURATION]
+                                upgrade every node to FILE, this node last (primary only);
+                                --at 2026-12-17T03:00:00-05:00 or --in 7h schedules it
+  trellis upgrade status        show the rollout, or the schedule and this node's clock
+  trellis upgrade cancel        stop after the node being upgraded now, or drop the schedule
   trellis diag [all|NODE] [-o FILE]  save a diagnostic bundle (.tar.gz) for this node,
                                 one node (name or ID) or every node; secrets are redacted
   trellis snmp-pass             net-snmp pass_persist helper (run by snmpd)
@@ -573,7 +575,20 @@ func upgrade(args []string) error {
 		if st.Running {
 			state = "running"
 		}
+		if st.ScheduledAt != nil {
+			who := "members only"
+			if st.ScheduledSelf {
+				who = "members, then this node"
+			}
+			state = fmt.Sprintf("scheduled for %s (%s, in %s)", st.ScheduledAt.Local().Format("Mon Jan 2 15:04 MST"), who,
+				time.Until(*st.ScheduledAt).Round(time.Minute))
+		}
 		fmt.Println("rollout:", state)
+		sync := ""
+		if !st.ClockSynced {
+			sync = " (not confirmed by NTP)"
+		}
+		fmt.Printf("clock:   %s%s\n", st.Now.Local().Format("Mon Jan 2 15:04:05 MST"), sync)
 		for _, n := range st.Nodes {
 			fmt.Printf("  %-20s %-12s %s %s\n", n.Name, n.State, versionArrow(n.From, n.To), n.Detail)
 		}
@@ -589,9 +604,29 @@ func upgrade(args []string) error {
 		return show()
 	}
 	file, self := args[0], true
-	for _, a := range args[1:] {
-		if a == "--no-self" {
+	var at time.Time
+	for i := 1; i < len(args); i++ {
+		switch a := args[i]; {
+		case a == "--no-self":
 			self = false
+		case (a == "--at" || a == "--in") && i+1 < len(args):
+			v := args[i+1]
+			i++
+			if a == "--in" {
+				d, err := time.ParseDuration(v)
+				if err != nil || d <= 0 {
+					return fmt.Errorf("--in wants a duration such as 7h or 90m, not %q", v)
+				}
+				at = time.Now().Add(d)
+			} else {
+				t, err := time.Parse(time.RFC3339, v)
+				if err != nil {
+					return fmt.Errorf("--at wants a time with its offset, such as 2026-12-17T03:00:00-05:00, not %q", v)
+				}
+				at = t
+			}
+		default:
+			return fmt.Errorf("unknown argument %q", a)
 		}
 	}
 	f, err := os.Open(file)
@@ -627,7 +662,11 @@ func upgrade(args []string) error {
 	if img.Warning != "" {
 		fmt.Println("warning:", img.Warning)
 	}
-	if err := call("POST", "/api/firmware/upgrade", map[string]bool{"include_self": self}, nil); err != nil {
+	req2 := map[string]any{"include_self": self}
+	if !at.IsZero() {
+		req2["at"] = at.Format(time.RFC3339)
+	}
+	if err := call("POST", "/api/firmware/upgrade", req2, nil); err != nil {
 		return err
 	}
 	return show()

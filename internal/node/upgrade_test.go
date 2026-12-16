@@ -12,6 +12,7 @@ import (
 func upgradeTimings() Timings {
 	tm := fastTimings()
 	tm.UpgradeNode = 5 * time.Second
+	tm.SchedulePoll = 20 * time.Millisecond
 	return tm
 }
 
@@ -52,7 +53,7 @@ func TestFirmwareRollout(t *testing.T) {
 	b, p, m := twoNodes(t)
 	image := bytes.Repeat([]byte("trellis-firmware "), 100000) // 1.7 MB
 
-	if err := p.StartUpgrade(true); err != ErrNoImage {
+	if err := p.StartUpgrade(true, time.Time{}); err != ErrNoImage {
 		t.Fatalf("start without image: %v", err)
 	}
 	img, err := p.UploadFirmware("trellis-0.3.0-sysupgrade.bin", bytes.NewReader(image))
@@ -76,10 +77,10 @@ func TestFirmwareRollout(t *testing.T) {
 	p.sys.onFlash = func(path string) { primaryFlashed <- path }
 	p.sys.mu.Unlock()
 
-	if err := p.StartUpgrade(true); err != nil {
+	if err := p.StartUpgrade(true, time.Time{}); err != nil {
 		t.Fatal(err)
 	}
-	if err := p.StartUpgrade(true); err != ErrUpgradeRunning {
+	if err := p.StartUpgrade(true, time.Time{}); err != ErrUpgradeRunning {
 		t.Fatalf("second start: %v", err)
 	}
 	if err := p.DiscardFirmware(); err != ErrUpgradeRunning {
@@ -140,7 +141,7 @@ func TestFirmwareRolloutStopsOnFailure(t *testing.T) {
 	p.sys.mu.Lock()
 	p.sys.onFlash = func(path string) { primaryFlashed <- path }
 	p.sys.mu.Unlock()
-	if err := p.StartUpgrade(true); err != nil {
+	if err := p.StartUpgrade(true, time.Time{}); err != nil {
 		t.Fatal(err)
 	}
 	eventually(t, "member failed", 5*time.Second, func() bool {
@@ -165,7 +166,7 @@ func TestFirmwareRolloutStopsOnFailure(t *testing.T) {
 	if err != nil || img.Info.Valid || img.Info.Problem == "" {
 		t.Fatalf("refused image: %+v %v", img, err)
 	}
-	if err := p.StartUpgrade(true); err != ErrImageInvalid {
+	if err := p.StartUpgrade(true, time.Time{}); err != ErrImageInvalid {
 		t.Fatalf("start with refused image: %v", err)
 	}
 	// Members accept upgrade orders only from their primary.

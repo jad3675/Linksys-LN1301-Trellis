@@ -23,7 +23,7 @@ func testData() *Data {
 		Wired:     []string{"wan"},
 		MeshMACs:  []string{"02:00:00:00:00:01"},
 		Ifaces:    []platform.IfaceRadio{{Ifname: "phy1-ap0", IfIndex: 12, Role: "ap", SSID: "Home\nNet", Band: "5g", Channel: 64, Width: 80, Up: true, Clients: 1}, {Ifname: "tr-mesh", IfIndex: 14, Role: "mesh", Band: "5g", Channel: 149, Width: 80, Up: true}},
-		Neighbors: []platform.Neighbor{{MAC: "02:00:00:00:00:02", TQ: 255, Signal: -69, TxRate: 864.6, RxRate: 720.6, LastSeenMs: 720}},
+		Neighbors: []platform.Neighbor{{MAC: "02:00:00:00:00:02", TQ: 255, Signal: -69, TxRate: 864.6, RxRate: 720.6, LastSeenMs: 720, Idle: true, RateAge: 3600}},
 		Clients: []platform.Client{
 			{MAC: "AA:BB:CC:DD:EE:0F", Ifname: "phy1-ap0", SSID: "Home\nNet", Band: "5g", Signal: -55, TxRate: 1200.9, TxBytes: 1 << 40, RxBytes: 77, Connected: 3600, IP: "192.168.1.50", Hostname: "pixel"},
 			{MAC: "00:11:22:33:44:55", Ifname: "lan1", Wired: true, VLAN: 30, Speed: 1000, Connected: 600, IP: "192.168.30.9", Hostname: "printer"},
@@ -77,6 +77,8 @@ func TestBuild(t *testing.T) {
 		r + ".1.3.1.3.2.0.0.0.0.2":             {"string", "garage"},
 		r + ".1.3.1.7.2.0.0.0.0.2":             {"gauge", "864600"},
 		r + ".1.3.1.6.2.0.0.0.0.2":             {"integer", "-69"},
+		r + ".1.3.1.10.2.0.0.0.0.2":            {"integer", "1"},
+		r + ".1.3.1.11.2.0.0.0.0.2":            {"gauge", "3600"},
 		r + ".1.4.1.9.170.187.204.221.238.15":  {"counter64", "1099511627776"},
 		r + ".1.4.1.12.170.187.204.221.238.15": {"string", "192.168.1.50"},
 		r + ".1.4.1.2.170.187.204.221.238.15":  {"octet", "aa bb cc dd ee 0f"},

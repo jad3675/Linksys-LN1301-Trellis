@@ -20,9 +20,11 @@ import (
 	"time"
 
 	"github.com/jad3675/Linksys-LN1301-Trellis/internal/api"
+	"github.com/jad3675/Linksys-LN1301-Trellis/internal/config"
 	"github.com/jad3675/Linksys-LN1301-Trellis/internal/discovery"
 	"github.com/jad3675/Linksys-LN1301-Trellis/internal/node"
 	"github.com/jad3675/Linksys-LN1301-Trellis/internal/platform"
+	"github.com/jad3675/Linksys-LN1301-Trellis/internal/snmp"
 )
 
 // Set by the build.
@@ -44,6 +46,9 @@ Usage:
   trellis leave                 forget the network and wait to be adopted
   trellis passwd                set a new admin password (primary, no old password needed)
   trellis render                print the uci batch this node would apply
+  trellis clients               list Wi-Fi clients across the network (primary only)
+  trellis events                show recent network events (primary only)
+  trellis snmp-pass             net-snmp pass_persist helper (run by snmpd)
   trellis version
 `, version)
 }
@@ -76,6 +81,12 @@ func main() {
 		err = passwd()
 	case "render":
 		err = render()
+	case "clients":
+		err = clients()
+	case "events":
+		err = events()
+	case "snmp-pass":
+		err = snmpPass()
 	case "version", "--version", "-v":
 		fmt.Println(version)
 	case "help", "-h", "--help":
@@ -115,13 +126,19 @@ func daemon(args []string) error {
 	if adminPort == 0 {
 		adminPort = 443
 	}
+	plat := platform.New()
 	agent, err := node.New(node.Options{
 		StateDir:    *stateDir,
 		ClusterAddr: fmt.Sprintf(":%d", *clusterPort),
 		ClusterPort: *clusterPort,
 		AdminPort:   adminPort,
-		Sys:         platform.New(),
+		Sys:         plat,
 		Disc:        disc,
+		Notify: func(ev node.Event, cfg config.SNMP) {
+			for _, err := range snmp.Send(ev, cfg) {
+				log.Printf("snmp: %v", err)
+			}
+		},
 	})
 	if err != nil {
 		return err
@@ -131,7 +148,9 @@ func daemon(args []string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
+	plat.StartHostLearning(ctx, agent.APIfnames, log.Printf)
 	srv := api.New(agent)
+	srv.Firmware = version
 	go func() {
 		if err := srv.ListenAndServeTLS(*adminAddr, *httpAddr); err != nil {
 			log.Printf("admin server: %v", err)
@@ -379,4 +398,71 @@ func render() error {
 	}
 	fmt.Print(s)
 	return nil
+}
+
+func clients() error {
+	var cl node.ClientList
+	if err := call("GET", "/api/clients", nil, &cl); err != nil {
+		return err
+	}
+	fmt.Printf("%-17s  %-15s  %-20s  %-12s  %-4s  %5s  %8s  %s\n", "MAC", "IP", "HOSTNAME", "NODE", "BAND", "dBm", "Mbit/s", "SSID")
+	for _, c := range cl.Clients {
+		fmt.Printf("%-17s  %-15s  %-20s  %-12s  %-4s  %5d  %8.0f  %s\n", c.MAC, dash(c.IP), dash(c.Hostname), c.NodeName, c.Band, c.Signal, c.TxRate, c.SSID)
+	}
+	if len(cl.Roams) > 0 {
+		fmt.Println("\nrecent roams:")
+		for i, r := range cl.Roams {
+			if i == 10 {
+				break
+			}
+			fmt.Printf("  %s  %s  %s -> %s\n", r.At.Local().Format("Jan 02 15:04:05"), r.MAC, r.FromName, r.ToName)
+		}
+	}
+	return nil
+}
+
+func events() error {
+	var out struct {
+		Events []node.Event `json:"events"`
+	}
+	if err := call("GET", "/api/events", nil, &out); err != nil {
+		return err
+	}
+	for _, e := range out.Events {
+		who := e.NodeName
+		if e.PeerName != "" {
+			who += " <-> " + e.PeerName
+		}
+		fmt.Printf("%s  %-19s %s  %s\n", e.At.Local().Format("Jan 02 15:04:05"), e.Kind, who, e.Detail)
+	}
+	return nil
+}
+
+func dash(s string) string {
+	if s == "" {
+		return "-"
+	}
+	return s
+}
+
+// snmpPass serves TRELLIS-MIB to snmpd over the pass_persist protocol.
+// snmpd waits on this process, so each fetch from the daemon is bounded.
+func snmpPass() error {
+	cli := &http.Client{Timeout: 3 * time.Second, Transport: local.Transport}
+	src := func() ([]snmp.Var, error) {
+		resp, err := cli.Get("http://trellis/api/snmp-data")
+		if err != nil {
+			return nil, err
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			return nil, fmt.Errorf("snmp-data: %s", resp.Status)
+		}
+		var d snmp.Data
+		if err := json.NewDecoder(io.LimitReader(resp.Body, 8<<20)).Decode(&d); err != nil {
+			return nil, err
+		}
+		return snmp.Build(&d), nil
+	}
+	return snmp.Serve(os.Stdin, os.Stdout, src, 5*time.Second)
 }

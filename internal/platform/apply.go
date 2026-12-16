@@ -9,7 +9,7 @@ import (
 )
 
 // ManagedConfigs are the UCI packages the renderer writes.
-var ManagedConfigs = []string{"network", "wireless", "system", "dropbear"}
+var ManagedConfigs = []string{"network", "wireless", "system", "dropbear", "snmpd"}
 
 const authorizedKeys = "etc/dropbear/authorized_keys"
 

@@ -1,0 +1,717 @@
+TRELLIS-MIB DEFINITIONS ::= BEGIN
+
+--
+-- Trellis mesh Wi-Fi (https://github.com/jad3675/Linksys-LN1301-Trellis)
+--
+-- The module lives in the net-snmp "playpen" (netSnmpPlaypen.4747), a
+-- subtree net-snmp sets aside for local, unregistered MIBs. If you need a
+-- globally unique home, request a Private Enterprise Number from IANA
+-- (free) and move trellisMIB under it.
+--
+-- Every node answers for itself: scalars, radios, mesh links and clients.
+-- The primary also fills trellisClusterNodeTable and sends notifications.
+--
+
+IMPORTS
+    MODULE-IDENTITY, OBJECT-TYPE, NOTIFICATION-TYPE,
+    Integer32, Unsigned32, Gauge32, Counter64
+        FROM SNMPv2-SMI
+    DisplayString, MacAddress, TruthValue
+        FROM SNMPv2-TC
+    MODULE-COMPLIANCE, OBJECT-GROUP, NOTIFICATION-GROUP
+        FROM SNMPv2-CONF
+    netSnmpPlaypen
+        FROM NET-SNMP-MIB;
+
+trellisMIB MODULE-IDENTITY
+    LAST-UPDATED "202612160000Z"
+    ORGANIZATION "Trellis"
+    CONTACT-INFO "https://github.com/jad3675/Linksys-LN1301-Trellis"
+    DESCRIPTION
+        "Status of a Trellis mesh node and, on the primary, of the whole
+        network."
+    REVISION     "202612160000Z"
+    DESCRIPTION  "Initial version."
+    ::= { netSnmpPlaypen 4747 }
+
+trellisNotifications OBJECT IDENTIFIER ::= { trellisMIB 0 }
+trellisObjects       OBJECT IDENTIFIER ::= { trellisMIB 1 }
+trellisConformance   OBJECT IDENTIFIER ::= { trellisMIB 2 }
+trellisProducts      OBJECT IDENTIFIER ::= { trellisMIB 3 }
+
+trellisMeshNode      OBJECT IDENTIFIER ::= { trellisProducts 1 }
+
+-- Node
+
+trellisNode OBJECT IDENTIFIER ::= { trellisObjects 1 }
+
+trellisNodeId OBJECT-TYPE
+    SYNTAX      DisplayString (SIZE (0..64))
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION "Node identity: hex hash of its TLS public key."
+    ::= { trellisNode 1 }
+
+trellisNodeName OBJECT-TYPE
+    SYNTAX      DisplayString (SIZE (0..64))
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION "Node name (also its hostname)."
+    ::= { trellisNode 2 }
+
+trellisNodeRole OBJECT-TYPE
+    SYNTAX      INTEGER { seeking(1), member(2), primary(3) }
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION "Role in the network. seeking: not adopted yet."
+    ::= { trellisNode 3 }
+
+trellisNodeFirmware OBJECT-TYPE
+    SYNTAX      DisplayString (SIZE (0..64))
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION "Trellis version."
+    ::= { trellisNode 4 }
+
+trellisNetworkName OBJECT-TYPE
+    SYNTAX      DisplayString (SIZE (0..64))
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION "Name of the network this node belongs to."
+    ::= { trellisNode 5 }
+
+trellisConfigVersion OBJECT-TYPE
+    SYNTAX      Unsigned32
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION "Version of the network configuration this node runs."
+    ::= { trellisNode 6 }
+
+trellisConfigState OBJECT-TYPE
+    SYNTAX      INTEGER { ok(1), verifying(2), failed(3) }
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION
+        "ok: the configuration applied. verifying: a backhaul change is
+        being checked. failed: the last configuration could not be applied
+        or was rolled back."
+    ::= { trellisNode 7 }
+
+trellisPrimaryName OBJECT-TYPE
+    SYNTAX      DisplayString (SIZE (0..64))
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION "Name of the primary node."
+    ::= { trellisNode 8 }
+
+trellisClientCount OBJECT-TYPE
+    SYNTAX      Gauge32
+    UNITS       "stations"
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION "Wi-Fi clients associated with this node."
+    ::= { trellisNode 9 }
+
+trellisMeshNeighborCount OBJECT-TYPE
+    SYNTAX      Gauge32
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION "Nodes reachable directly over the mesh backhaul."
+    ::= { trellisNode 10 }
+
+trellisCpuLoad OBJECT-TYPE
+    SYNTAX      Gauge32 (0..100)
+    UNITS       "percent"
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION "CPU busy over the last sample period (about 10 s)."
+    ::= { trellisNode 11 }
+
+trellisWiredUplink OBJECT-TYPE
+    SYNTAX      TruthValue
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION "true if any Ethernet port has carrier."
+    ::= { trellisNode 12 }
+
+trellisPrimaryContactAge OBJECT-TYPE
+    SYNTAX      Gauge32
+    UNITS       "seconds"
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION
+        "On a member: seconds since the last successful exchange with the
+        primary. 0 on the primary."
+    ::= { trellisNode 13 }
+
+-- Radios
+
+trellisRadioTable OBJECT-TYPE
+    SYNTAX      SEQUENCE OF TrellisRadioEntry
+    MAX-ACCESS  not-accessible
+    STATUS      current
+    DESCRIPTION "Wireless interfaces: client access points and the mesh."
+    ::= { trellisObjects 2 }
+
+trellisRadioEntry OBJECT-TYPE
+    SYNTAX      TrellisRadioEntry
+    MAX-ACCESS  not-accessible
+    STATUS      current
+    DESCRIPTION "One wireless interface."
+    INDEX       { trellisRadioIndex }
+    ::= { trellisRadioTable 1 }
+
+TrellisRadioEntry ::= SEQUENCE {
+    trellisRadioIndex       Integer32,
+    trellisRadioIfName      DisplayString,
+    trellisRadioIfIndex     Integer32,
+    trellisRadioRole        INTEGER,
+    trellisRadioBand        DisplayString,
+    trellisRadioSsid        DisplayString,
+    trellisRadioChannel     Integer32,
+    trellisRadioWidth       Integer32,
+    trellisRadioOperStatus  INTEGER,
+    trellisRadioClients     Gauge32
+}
+
+trellisRadioIndex OBJECT-TYPE
+    SYNTAX      Integer32 (1..64)
+    MAX-ACCESS  not-accessible
+    STATUS      current
+    DESCRIPTION "Position in this node's interface list."
+    ::= { trellisRadioEntry 1 }
+
+trellisRadioIfName OBJECT-TYPE
+    SYNTAX      DisplayString (SIZE (0..16))
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION "Interface name, e.g. phy1-ap0 or tr-mesh."
+    ::= { trellisRadioEntry 2 }
+
+trellisRadioIfIndex OBJECT-TYPE
+    SYNTAX      Integer32 (0..2147483647)
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION "ifIndex of the interface in IF-MIB, 0 if not present."
+    ::= { trellisRadioEntry 3 }
+
+trellisRadioRole OBJECT-TYPE
+    SYNTAX      INTEGER { ap(1), mesh(2) }
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION "Client access point or mesh backhaul."
+    ::= { trellisRadioEntry 4 }
+
+trellisRadioBand OBJECT-TYPE
+    SYNTAX      DisplayString (SIZE (0..8))
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION "2g or 5g."
+    ::= { trellisRadioEntry 5 }
+
+trellisRadioSsid OBJECT-TYPE
+    SYNTAX      DisplayString (SIZE (0..32))
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION "SSID for an access point; empty for the mesh."
+    ::= { trellisRadioEntry 6 }
+
+trellisRadioChannel OBJECT-TYPE
+    SYNTAX      Integer32 (0..255)
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION "Operating channel, 0 if unknown."
+    ::= { trellisRadioEntry 7 }
+
+trellisRadioWidth OBJECT-TYPE
+    SYNTAX      Integer32 (0..320)
+    UNITS       "MHz"
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION "Channel width, 0 if unknown."
+    ::= { trellisRadioEntry 8 }
+
+trellisRadioOperStatus OBJECT-TYPE
+    SYNTAX      INTEGER { up(1), down(2) }
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION "Operational state of the interface."
+    ::= { trellisRadioEntry 9 }
+
+trellisRadioClients OBJECT-TYPE
+    SYNTAX      Gauge32
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION "Associated stations."
+    ::= { trellisRadioEntry 10 }
+
+-- Mesh links
+
+trellisLinkTable OBJECT-TYPE
+    SYNTAX      SEQUENCE OF TrellisLinkEntry
+    MAX-ACCESS  not-accessible
+    STATUS      current
+    DESCRIPTION "Mesh neighbours of this node."
+    ::= { trellisObjects 3 }
+
+trellisLinkEntry OBJECT-TYPE
+    SYNTAX      TrellisLinkEntry
+    MAX-ACCESS  not-accessible
+    STATUS      current
+    DESCRIPTION "One direct mesh neighbour."
+    INDEX       { trellisLinkPeerMac }
+    ::= { trellisLinkTable 1 }
+
+TrellisLinkEntry ::= SEQUENCE {
+    trellisLinkPeerMac      MacAddress,
+    trellisLinkPeerAddress  MacAddress,
+    trellisLinkPeerName     DisplayString,
+    trellisLinkPeerId       DisplayString,
+    trellisLinkTq           Gauge32,
+    trellisLinkSignal       Integer32,
+    trellisLinkTxRate       Gauge32,
+    trellisLinkRxRate       Gauge32,
+    trellisLinkLastSeen     Gauge32
+}
+
+trellisLinkPeerMac OBJECT-TYPE
+    SYNTAX      MacAddress
+    MAX-ACCESS  not-accessible
+    STATUS      current
+    DESCRIPTION "Mesh interface MAC of the neighbour."
+    ::= { trellisLinkEntry 1 }
+
+trellisLinkPeerAddress OBJECT-TYPE
+    SYNTAX      MacAddress
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION "Same as the index, readable for discovery."
+    ::= { trellisLinkEntry 2 }
+
+trellisLinkPeerName OBJECT-TYPE
+    SYNTAX      DisplayString (SIZE (0..64))
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION "Neighbour's node name, empty if not known yet."
+    ::= { trellisLinkEntry 3 }
+
+trellisLinkPeerId OBJECT-TYPE
+    SYNTAX      DisplayString (SIZE (0..64))
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION "Neighbour's node identity, empty if not known yet."
+    ::= { trellisLinkEntry 4 }
+
+trellisLinkTq OBJECT-TYPE
+    SYNTAX      Gauge32 (0..255)
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION "batman-adv transmit quality towards the neighbour."
+    ::= { trellisLinkEntry 5 }
+
+trellisLinkSignal OBJECT-TYPE
+    SYNTAX      Integer32 (-128..0)
+    UNITS       "dBm"
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION "Averaged signal from the neighbour, 0 if unknown."
+    ::= { trellisLinkEntry 6 }
+
+trellisLinkTxRate OBJECT-TYPE
+    SYNTAX      Gauge32
+    UNITS       "kbit/s"
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION "PHY rate towards the neighbour."
+    ::= { trellisLinkEntry 7 }
+
+trellisLinkRxRate OBJECT-TYPE
+    SYNTAX      Gauge32
+    UNITS       "kbit/s"
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION "PHY rate from the neighbour."
+    ::= { trellisLinkEntry 8 }
+
+trellisLinkLastSeen OBJECT-TYPE
+    SYNTAX      Gauge32
+    UNITS       "milliseconds"
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION "Time since batman-adv last heard the neighbour."
+    ::= { trellisLinkEntry 9 }
+
+-- Clients
+
+trellisClientTable OBJECT-TYPE
+    SYNTAX      SEQUENCE OF TrellisClientEntry
+    MAX-ACCESS  not-accessible
+    STATUS      current
+    DESCRIPTION "Wi-Fi clients associated with this node."
+    ::= { trellisObjects 4 }
+
+trellisClientEntry OBJECT-TYPE
+    SYNTAX      TrellisClientEntry
+    MAX-ACCESS  not-accessible
+    STATUS      current
+    DESCRIPTION "One associated station."
+    INDEX       { trellisClientMac }
+    ::= { trellisClientTable 1 }
+
+TrellisClientEntry ::= SEQUENCE {
+    trellisClientMac            MacAddress,
+    trellisClientAddress        MacAddress,
+    trellisClientIfName         DisplayString,
+    trellisClientSsid           DisplayString,
+    trellisClientBand           DisplayString,
+    trellisClientSignal         Integer32,
+    trellisClientTxRate         Gauge32,
+    trellisClientRxRate         Gauge32,
+    trellisClientTxOctets       Counter64,
+    trellisClientRxOctets       Counter64,
+    trellisClientConnectedTime  Gauge32,
+    trellisClientIpAddress      DisplayString,
+    trellisClientHostname       DisplayString
+}
+
+trellisClientMac OBJECT-TYPE
+    SYNTAX      MacAddress
+    MAX-ACCESS  not-accessible
+    STATUS      current
+    DESCRIPTION "Station MAC."
+    ::= { trellisClientEntry 1 }
+
+trellisClientAddress OBJECT-TYPE
+    SYNTAX      MacAddress
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION "Same as the index, readable for discovery."
+    ::= { trellisClientEntry 2 }
+
+trellisClientIfName OBJECT-TYPE
+    SYNTAX      DisplayString (SIZE (0..16))
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION "Access point interface."
+    ::= { trellisClientEntry 3 }
+
+trellisClientSsid OBJECT-TYPE
+    SYNTAX      DisplayString (SIZE (0..32))
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION "SSID the station joined."
+    ::= { trellisClientEntry 4 }
+
+trellisClientBand OBJECT-TYPE
+    SYNTAX      DisplayString (SIZE (0..8))
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION "2g or 5g."
+    ::= { trellisClientEntry 5 }
+
+trellisClientSignal OBJECT-TYPE
+    SYNTAX      Integer32 (-128..0)
+    UNITS       "dBm"
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION "Averaged signal from the station."
+    ::= { trellisClientEntry 6 }
+
+trellisClientTxRate OBJECT-TYPE
+    SYNTAX      Gauge32
+    UNITS       "kbit/s"
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION "PHY rate towards the station."
+    ::= { trellisClientEntry 7 }
+
+trellisClientRxRate OBJECT-TYPE
+    SYNTAX      Gauge32
+    UNITS       "kbit/s"
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION "PHY rate from the station."
+    ::= { trellisClientEntry 8 }
+
+trellisClientTxOctets OBJECT-TYPE
+    SYNTAX      Counter64
+    UNITS       "octets"
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION
+        "Octets sent to the station during this association. Restarts
+        from zero when the station reconnects or roams back."
+    ::= { trellisClientEntry 9 }
+
+trellisClientRxOctets OBJECT-TYPE
+    SYNTAX      Counter64
+    UNITS       "octets"
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION "Octets received from the station during this association."
+    ::= { trellisClientEntry 10 }
+
+trellisClientConnectedTime OBJECT-TYPE
+    SYNTAX      Gauge32
+    UNITS       "seconds"
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION "Time since the station associated with this node."
+    ::= { trellisClientEntry 11 }
+
+trellisClientIpAddress OBJECT-TYPE
+    SYNTAX      DisplayString (SIZE (0..15))
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION
+        "IPv4 address learned from the station's own ARP and DHCP traffic,
+        empty until seen."
+    ::= { trellisClientEntry 12 }
+
+trellisClientHostname OBJECT-TYPE
+    SYNTAX      DisplayString (SIZE (0..63))
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION "Host name the station sent in DHCP (option 12), if any."
+    ::= { trellisClientEntry 13 }
+
+-- Cluster
+
+trellisClusterNodeTable OBJECT-TYPE
+    SYNTAX      SEQUENCE OF TrellisClusterNodeEntry
+    MAX-ACCESS  not-accessible
+    STATUS      current
+    DESCRIPTION "Every node in the network. Populated on the primary only."
+    ::= { trellisObjects 5 }
+
+trellisClusterNodeEntry OBJECT-TYPE
+    SYNTAX      TrellisClusterNodeEntry
+    MAX-ACCESS  not-accessible
+    STATUS      current
+    DESCRIPTION "One node of the network."
+    INDEX       { trellisClusterNodeIndex }
+    ::= { trellisClusterNodeTable 1 }
+
+TrellisClusterNodeEntry ::= SEQUENCE {
+    trellisClusterNodeIndex          Integer32,
+    trellisClusterNodeId             DisplayString,
+    trellisClusterNodeName           DisplayString,
+    trellisClusterNodeRole           INTEGER,
+    trellisClusterNodeOnline         TruthValue,
+    trellisClusterNodeClients        Gauge32,
+    trellisClusterNodeConfigVersion  Unsigned32,
+    trellisClusterNodeAddress        DisplayString,
+    trellisClusterNodeLastSeen       Gauge32
+}
+
+trellisClusterNodeIndex OBJECT-TYPE
+    SYNTAX      Integer32 (1..64)
+    MAX-ACCESS  not-accessible
+    STATUS      current
+    DESCRIPTION "Position in the roster."
+    ::= { trellisClusterNodeEntry 1 }
+
+trellisClusterNodeId OBJECT-TYPE
+    SYNTAX      DisplayString (SIZE (0..64))
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION "Node identity."
+    ::= { trellisClusterNodeEntry 2 }
+
+trellisClusterNodeName OBJECT-TYPE
+    SYNTAX      DisplayString (SIZE (0..64))
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION "Node name."
+    ::= { trellisClusterNodeEntry 3 }
+
+trellisClusterNodeRole OBJECT-TYPE
+    SYNTAX      INTEGER { member(2), primary(3) }
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION "Role."
+    ::= { trellisClusterNodeEntry 4 }
+
+trellisClusterNodeOnline OBJECT-TYPE
+    SYNTAX      TruthValue
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION "true if the node reported recently."
+    ::= { trellisClusterNodeEntry 5 }
+
+trellisClusterNodeClients OBJECT-TYPE
+    SYNTAX      Gauge32
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION "Clients the node last reported."
+    ::= { trellisClusterNodeEntry 6 }
+
+trellisClusterNodeConfigVersion OBJECT-TYPE
+    SYNTAX      Unsigned32
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION "Configuration version the node last reported applying."
+    ::= { trellisClusterNodeEntry 7 }
+
+trellisClusterNodeAddress OBJECT-TYPE
+    SYNTAX      DisplayString (SIZE (0..15))
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION "The node's LAN IPv4 address, empty if unknown."
+    ::= { trellisClusterNodeEntry 8 }
+
+trellisClusterNodeLastSeen OBJECT-TYPE
+    SYNTAX      Gauge32
+    UNITS       "seconds"
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION "Seconds since the node last reported; 0 for the primary."
+    ::= { trellisClusterNodeEntry 9 }
+
+-- Notifications
+
+trellisNotifyObjects OBJECT IDENTIFIER ::= { trellisObjects 6 }
+
+trellisNotifyNodeName OBJECT-TYPE
+    SYNTAX      DisplayString (SIZE (0..64))
+    MAX-ACCESS  accessible-for-notify
+    STATUS      current
+    DESCRIPTION "Name of the node the notification is about."
+    ::= { trellisNotifyObjects 1 }
+
+trellisNotifyNodeId OBJECT-TYPE
+    SYNTAX      DisplayString (SIZE (0..64))
+    MAX-ACCESS  accessible-for-notify
+    STATUS      current
+    DESCRIPTION "Identity of the node the notification is about."
+    ::= { trellisNotifyObjects 2 }
+
+trellisNotifyPeerName OBJECT-TYPE
+    SYNTAX      DisplayString (SIZE (0..64))
+    MAX-ACCESS  accessible-for-notify
+    STATUS      current
+    DESCRIPTION "For backhaul notifications, the other end of the link."
+    ::= { trellisNotifyObjects 3 }
+
+trellisNotifyDetail OBJECT-TYPE
+    SYNTAX      DisplayString (SIZE (0..255))
+    MAX-ACCESS  accessible-for-notify
+    STATUS      current
+    DESCRIPTION "Human-readable detail."
+    ::= { trellisNotifyObjects 4 }
+
+trellisNodeDown NOTIFICATION-TYPE
+    OBJECTS     { trellisNotifyNodeName, trellisNotifyNodeId, trellisNotifyPeerName, trellisNotifyDetail }
+    STATUS      current
+    DESCRIPTION "A node stopped reporting to the primary."
+    ::= { trellisNotifications 1 }
+
+trellisNodeUp NOTIFICATION-TYPE
+    OBJECTS     { trellisNotifyNodeName, trellisNotifyNodeId, trellisNotifyPeerName, trellisNotifyDetail }
+    STATUS      current
+    DESCRIPTION "A node that was down reports again."
+    ::= { trellisNotifications 2 }
+
+trellisBackhaulDegraded NOTIFICATION-TYPE
+    OBJECTS     { trellisNotifyNodeName, trellisNotifyNodeId, trellisNotifyPeerName, trellisNotifyDetail }
+    STATUS      current
+    DESCRIPTION
+        "A mesh link has stayed below the configured TQ or signal threshold
+        for the persistence period (90 s)."
+    ::= { trellisNotifications 3 }
+
+trellisBackhaulRecovered NOTIFICATION-TYPE
+    OBJECTS     { trellisNotifyNodeName, trellisNotifyNodeId, trellisNotifyPeerName, trellisNotifyDetail }
+    STATUS      current
+    DESCRIPTION "A degraded mesh link is healthy again."
+    ::= { trellisNotifications 4 }
+
+trellisNodeJoined NOTIFICATION-TYPE
+    OBJECTS     { trellisNotifyNodeName, trellisNotifyNodeId, trellisNotifyPeerName, trellisNotifyDetail }
+    STATUS      current
+    DESCRIPTION "A node was adopted into the network."
+    ::= { trellisNotifications 5 }
+
+trellisNodeRemoved NOTIFICATION-TYPE
+    OBJECTS     { trellisNotifyNodeName, trellisNotifyNodeId, trellisNotifyPeerName, trellisNotifyDetail }
+    STATUS      current
+    DESCRIPTION "A node was removed from the network."
+    ::= { trellisNotifications 6 }
+
+trellisPrimaryChanged NOTIFICATION-TYPE
+    OBJECTS     { trellisNotifyNodeName, trellisNotifyNodeId, trellisNotifyPeerName, trellisNotifyDetail }
+    STATUS      current
+    DESCRIPTION "This node was promoted to primary."
+    ::= { trellisNotifications 7 }
+
+trellisTest NOTIFICATION-TYPE
+    OBJECTS     { trellisNotifyNodeName, trellisNotifyNodeId, trellisNotifyPeerName, trellisNotifyDetail }
+    STATUS      current
+    DESCRIPTION "Sent from the admin UI to check a trap receiver."
+    ::= { trellisNotifications 8 }
+
+-- Conformance
+
+trellisCompliances OBJECT IDENTIFIER ::= { trellisConformance 1 }
+trellisGroups      OBJECT IDENTIFIER ::= { trellisConformance 2 }
+
+trellisCompliance MODULE-COMPLIANCE
+    STATUS      current
+    DESCRIPTION "A Trellis node."
+    MODULE      -- this module
+        MANDATORY-GROUPS { trellisNodeGroup, trellisTableGroup, trellisNotifyGroup, trellisNotificationGroup }
+    ::= { trellisCompliances 1 }
+
+trellisNodeGroup OBJECT-GROUP
+    OBJECTS {
+        trellisNodeId, trellisNodeName, trellisNodeRole, trellisNodeFirmware,
+        trellisNetworkName, trellisConfigVersion, trellisConfigState,
+        trellisPrimaryName, trellisClientCount, trellisMeshNeighborCount,
+        trellisCpuLoad, trellisWiredUplink, trellisPrimaryContactAge
+    }
+    STATUS      current
+    DESCRIPTION "Node scalars."
+    ::= { trellisGroups 1 }
+
+trellisTableGroup OBJECT-GROUP
+    OBJECTS {
+        trellisRadioIfName, trellisRadioIfIndex, trellisRadioRole,
+        trellisRadioBand, trellisRadioSsid, trellisRadioChannel,
+        trellisRadioWidth, trellisRadioOperStatus, trellisRadioClients,
+        trellisLinkPeerAddress, trellisLinkPeerName, trellisLinkPeerId,
+        trellisLinkTq, trellisLinkSignal, trellisLinkTxRate,
+        trellisLinkRxRate, trellisLinkLastSeen,
+        trellisClientAddress, trellisClientIfName, trellisClientSsid,
+        trellisClientBand, trellisClientSignal, trellisClientTxRate,
+        trellisClientRxRate, trellisClientTxOctets, trellisClientRxOctets,
+        trellisClientConnectedTime, trellisClientIpAddress,
+        trellisClientHostname,
+        trellisClusterNodeId, trellisClusterNodeName, trellisClusterNodeRole,
+        trellisClusterNodeOnline, trellisClusterNodeClients,
+        trellisClusterNodeConfigVersion, trellisClusterNodeAddress,
+        trellisClusterNodeLastSeen
+    }
+    STATUS      current
+    DESCRIPTION "Tables."
+    ::= { trellisGroups 2 }
+
+trellisNotifyGroup OBJECT-GROUP
+    OBJECTS {
+        trellisNotifyNodeName, trellisNotifyNodeId, trellisNotifyPeerName,
+        trellisNotifyDetail
+    }
+    STATUS      current
+    DESCRIPTION "Notification varbinds."
+    ::= { trellisGroups 3 }
+
+trellisNotificationGroup NOTIFICATION-GROUP
+    NOTIFICATIONS {
+        trellisNodeDown, trellisNodeUp, trellisBackhaulDegraded,
+        trellisBackhaulRecovered, trellisNodeJoined, trellisNodeRemoved,
+        trellisPrimaryChanged, trellisTest
+    }
+    STATUS      current
+    DESCRIPTION "Notifications sent by the primary."
+    ::= { trellisGroups 4 }
+
+END

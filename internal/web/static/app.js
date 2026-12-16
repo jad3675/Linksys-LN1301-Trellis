@@ -48,7 +48,12 @@ async function api(method, path, body) {
   return data;
 }
 
-const state = { info: null, view: null, tab: 'nodes', timer: null, dirty: false };
+const state = {
+  info: null, view: null, tab: 'overview', timer: null, dirty: false, tick: 0,
+  clients: null, events: null, selNode: null,
+  clientSort: { key: 'node', dir: 1 }, clientFilter: '',
+  graph: { node: '', range: '1h' }, metrics: {},
+};
 
 function setMain(...kids) {
   $('#main').replaceChildren(...kids.flat().filter((k) => k !== null && k !== undefined && k !== false));
@@ -173,6 +178,16 @@ function showSetup() {
 
 // ------------------------------------------------------------------ member
 
+const memberHistory = h('div', {});
+async function loadMemberHistory(peers) {
+  const names = {};
+  for (const p of peers || []) names[p.mac] = p.name;
+  try {
+    const m = await api('GET', '/api/metrics?range=1h');
+    memberHistory.replaceChildren(chartsFor(m, names));
+  } catch (e) { memberHistory.replaceChildren(h('p', { class: 'muted' }, e.message)); }
+}
+
 async function showMember() {
   $('#nav').hidden = true;
   let local;
@@ -220,8 +235,10 @@ async function showMember() {
       (rep.warnings || []).map((w) => h('p', { class: 'notice small' }, w)),
       h('div', { class: 'btns' }, promote, leave)),
     h('div', { class: 'panel' }, h('h3', {}, 'Heard on the network'),
-      h('pre', { class: 'small' }, (i.heard || []).join('\n') || 'nothing yet')));
-  state.timer = setTimeout(boot, 10000);
+      h('pre', { class: 'small' }, (i.heard || []).join('\n') || 'nothing yet')),
+    h('h2', {}, 'History'), memberHistory);
+  loadMemberHistory(i.mesh_peers);
+  state.timer = setTimeout(boot, 30000);
 }
 
 // ------------------------------------------------------------------ primary
@@ -237,19 +254,26 @@ async function showPrimary() {
   $('#nav').hidden = false;
   for (const b of document.querySelectorAll('#nav .tab')) {
     b.classList.toggle('active', b.dataset.tab === state.tab);
-    b.onclick = () => { state.tab = b.dataset.tab; state.dirty = false; renderPrimary(); };
+    b.onclick = () => openTab(b.dataset.tab);
   }
-  renderPrimary();
+  openTab(state.tab);
   clearInterval(state.timer);
   state.timer = setInterval(refresh, 5000);
 }
 
 async function refresh() {
   // Never clobber a form the admin is editing.
-  if (state.dirty || state.tab !== 'nodes') return;
+  if (state.dirty) return;
+  state.tick++;
+  const t = state.tab;
+  if (!['overview', 'nodes', 'clients', 'graphs', 'events'].includes(t)) return;
+  if (t === 'graphs' && state.tick % 6) return; // history moves slowly: every 30 s
   try {
     state.view = await api('GET', '/api/view');
-    renderPrimary();
+    if (t === 'clients') state.clients = await api('GET', '/api/clients');
+    if (t === 'events' || t === 'overview') state.events = (await api('GET', '/api/events')).events;
+    if (t === 'graphs') await loadMetrics();
+    if (!state.dirty && state.tab === t) renderPrimary();
   } catch (e) {
     if (e.status === 401 || e.status === 409) boot();
   }
@@ -280,8 +304,11 @@ function renderPrimary() {
   const v = state.view;
   $('#title').textContent = `Trellis · ${v.cluster.name}`;
   const banner = v.staging ? h('p', { class: 'notice' }, 'Backhaul change in progress: members switch first, then this node.') : null;
-  const tabs = { nodes: nodesTab, wifi: wifiTab, settings: settingsTab, account: accountTab };
-  setMain(banner, tabs[state.tab]());
+  const tabs = {
+    overview: overviewTab, nodes: nodesTab, clients: clientsTab, graphs: graphsTab, events: eventsTab,
+    wifi: wifiTab, settings: settingsTab, snmp: snmpTab, account: accountTab,
+  };
+  setMain(banner, (tabs[state.tab] || overviewTab)());
 }
 
 function nodeCard(n) {
@@ -297,14 +324,16 @@ function nodeCard(n) {
 
   const nb = (n.neighbors || []).map((x) =>
     h('div', { class: 'small' },
-      h('span', { class: 'bar', style: `width:${Math.max(4, Math.round((x.tq || 0) / 255 * 60))}px` }), ' ',
-      x.name || x.mac, x.tq ? ` · ${Math.round(x.tq / 255 * 100)}%` : ''));
+      h('span', { class: 'bar', style: `width:${Math.max(4, Math.round((x.tq || 0) / 255 * 60))}px;background:${tqColor(x.tq)}` }), ' ',
+      x.name || x.mac, x.tq ? ` · ${Math.round(x.tq / 255 * 100)}%` : '',
+      (x.signal || x.tx_rate) ? h('div', { class: 'muted' }, [x.signal ? `${x.signal} dBm` : '', x.tx_rate ? `${Math.round(x.tx_rate)} Mb/s` : ''].filter(Boolean).join(' · ')) : null));
   const ifaces = (st.ifaces || []).filter((i) => i.channel).map((i) => `${i.ifname}: ch ${i.channel}/${i.width}`);
   const clients = st.clients || [];
   const uplink = (st.wired || []).length ? `wired (${st.wired.join(', ')})` : 'mesh only';
 
   const actions = [
     h('button', { onclick: () => editNode(n) }, 'Edit'),
+    h('button', { onclick: () => { state.graph.node = n.id; openTab('graphs'); } }, 'Graphs'),
     h('button', {
       onclick: async () => {
         if (!confirm(`Reboot ${n.name}?`)) return;
@@ -327,8 +356,10 @@ function nodeCard(n) {
       h('dt', {}, 'Address'), h('dd', {}, (st.ipv4 || []).join(', ') || '-'),
       h('dt', {}, 'Uplink'), h('dd', {}, uplink),
       h('dt', {}, 'Uptime'), h('dd', {}, fmtUptime(st.uptime) || '-'),
-      h('dt', {}, 'Load'), h('dd', {}, st.load ? st.load.map((x) => x.toFixed(2)).join(' ') : '-'),
-      h('dt', {}, 'Clients'), h('dd', {}, String(clients.length)),
+      h('dt', {}, 'CPU'), h('dd', {}, st.cpu_pct !== undefined ? `${Math.round(st.cpu_pct)}%` : '-',
+        st.load ? h('span', { class: 'muted small' }, ` · load ${st.load.map((x) => x.toFixed(2)).join(' ')}`) : null),
+      h('dt', {}, 'Memory'), h('dd', {}, st.mem_total ? `${Math.round((st.mem_total - st.mem_avail) / st.mem_total * 100)}% of ${fmtBytes(st.mem_total)}` : '-'),
+      h('dt', {}, 'Clients'), h('dd', {}, String(clients.length), clients.length ? h('span', { class: 'muted small' }, ' · ' + bandSplit(clients)) : null),
       h('dt', {}, 'Backhaul'), h('dd', {}, rep.backhaul_radio ? `${rep.backhaul_radio}${rep.shared_radio ? ' (shared with clients)' : ''}` : '-'),
       h('dt', {}, 'Radios'), h('dd', { class: 'small' }, ifaces.join(' · ') || '-'),
       h('dt', {}, 'Mesh links'), h('dd', {}, nb.length ? nb : h('span', { class: 'muted' }, 'none')),
@@ -514,6 +545,582 @@ function accountTab() {
         try { await api('POST', '/api/password', { current: cur.value, new: n1.value }); toast('Password changed'); cur.value = n1.value = n2.value = ''; } catch (e) { err.textContent = e.message; }
       },
     }, 'Change password')));
+}
+
+
+// ------------------------------------------------------------------ helpers
+
+function openTab(t) {
+  state.tab = t;
+  state.dirty = false;
+  renderPrimary();
+  // Load the tab's data now rather than at the next tick.
+  if (t === 'clients' || t === 'graphs' || t === 'events' || t === 'overview') {
+    (async () => {
+      try {
+        if (t === 'clients') state.clients = await api('GET', '/api/clients');
+        if (t === 'events' || t === 'overview') state.events = (await api('GET', '/api/events')).events;
+        if (t === 'graphs') await loadMetrics();
+        if (state.tab === t && !state.dirty) renderPrimary();
+      } catch (e) { toast(e.message); }
+    })();
+  }
+}
+
+function fmtBytes(b) {
+  if (!b) return '0 B';
+  const u = ['B', 'KB', 'MB', 'GB', 'TB'];
+  let i = 0;
+  while (b >= 1024 && i < u.length - 1) { b /= 1024; i++; }
+  return `${b < 10 && i ? b.toFixed(1) : Math.round(b)} ${u[i]}`;
+}
+
+function fmtBps(v) {
+  if (v === null || v === undefined || Number.isNaN(v)) return '-';
+  const u = ['b/s', 'kb/s', 'Mb/s', 'Gb/s'];
+  let i = 0;
+  while (Math.abs(v) >= 1000 && i < u.length - 1) { v /= 1000; i++; }
+  return `${Math.abs(v) < 10 && i ? v.toFixed(1) : Math.round(v)} ${u[i]}`;
+}
+
+function fmtDur(s) {
+  if (!s && s !== 0) return '-';
+  if (s < 60) return `${s}s`;
+  return fmtUptime(s);
+}
+
+function tqColor(tq) {
+  if (!tq) return 'var(--muted)';
+  if (tq >= 200) return 'var(--ok)';
+  if (tq >= 150) return 'var(--warn)';
+  return 'var(--bad)';
+}
+
+function sigColor(dbm) {
+  if (!dbm) return 'var(--muted)';
+  if (dbm >= -60) return 'var(--ok)';
+  if (dbm >= -72) return 'var(--warn)';
+  return 'var(--bad)';
+}
+
+function sigBar(dbm) {
+  const pct = dbm ? Math.max(5, Math.min(100, (dbm + 95) / 55 * 100)) : 0;
+  return h('span', { class: 'sig' }, h('span', { style: `width:${pct}%;background:${sigColor(dbm)}` }));
+}
+
+function bandName(b) { return b === '2g' ? '2.4 GHz' : b === '5g' ? '5 GHz' : (b || ''); }
+
+function bandSplit(clients) {
+  const c = {};
+  for (const x of clients) c[x.band || '?'] = (c[x.band || '?'] || 0) + 1;
+  return Object.keys(c).sort().map((b) => `${c[b]} on ${bandName(b)}`).join(', ');
+}
+
+function nodeName(id) {
+  const n = (state.view && state.view.nodes || []).find((x) => x.id === id);
+  return n ? n.name : short(id);
+}
+
+// ------------------------------------------------------------------ svg
+
+const SVGNS = 'http://www.w3.org/2000/svg';
+function s(tag, attrs, ...kids) {
+  const el = document.createElementNS(SVGNS, tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v === undefined || v === null || v === false) continue;
+    if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+    else el.setAttribute(k, v);
+  }
+  for (const kid of kids.flat()) {
+    if (kid === null || kid === undefined || kid === false) continue;
+    el.append(kid instanceof Node ? kid : document.createTextNode(String(kid)));
+  }
+  return el;
+}
+
+const palette = ['#2f6fde', '#1f9d55', '#c27c0e', '#d1343e', '#7b4fd6', '#0e9aa7', '#b84d8f', '#6b7a35'];
+
+function niceStep(range) {
+  const raw = range / 4;
+  const mag = Math.pow(10, Math.floor(Math.log10(raw || 1)));
+  for (const m of [1, 2, 2.5, 5, 10]) if (m * mag >= raw) return m * mag;
+  return 10 * mag;
+}
+
+// lineChart draws series sharing one time axis. Gaps (null) break lines.
+function lineChart({ title, start, step, series, fmt, min, max, clamp }) {
+  const W = 600, H = 190, L = 58, R = 10, T = 10, B = 22;
+  const n = series.length ? series[0].pts.length : 0;
+  let lo = Infinity, hi = -Infinity, any = false;
+  for (const sr of series) for (const v of sr.pts) if (v !== null) { lo = Math.min(lo, v); hi = Math.max(hi, v); any = true; }
+  if (!any) { lo = 0; hi = 1; }
+  if (min !== undefined) lo = Math.min(min, lo);
+  if (max !== undefined) hi = Math.max(max, hi);
+  if (hi === lo) hi = lo + 1;
+  const st = niceStep(hi - lo);
+  lo = Math.floor(lo / st) * st;
+  hi = Math.ceil(hi / st) * st;
+  if (clamp) { lo = Math.max(lo, min); hi = Math.min(hi, max); }
+  const x = (i) => L + (W - L - R) * (n > 1 ? i / (n - 1) : 0);
+  const y = (v) => T + (H - T - B) * (1 - (v - lo) / (hi - lo));
+
+  const g = s('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': title });
+  for (let v = lo; v <= hi + st / 2; v += st) {
+    g.append(s('line', { class: 'grid', x1: L, x2: W - R, y1: y(v), y2: y(v) }));
+    g.append(s('text', { class: 'axis', x: L - 6, y: y(v) + 3, 'text-anchor': 'end' }, fmt(v)));
+  }
+  const span = n * step;
+  const tickEvery = span <= 3600 ? 900 : 4 * 3600;
+  for (let t = Math.ceil(start / tickEvery) * tickEvery; t < start + span; t += tickEvery) {
+    const i = (t - start) / step;
+    const d = new Date(t * 1000);
+    g.append(s('text', { class: 'axis', x: x(i), y: H - 6, 'text-anchor': 'middle' },
+      `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`));
+  }
+  series.forEach((sr, k) => {
+    let d = '', pen = false;
+    sr.pts.forEach((v, i) => {
+      if (v === null) { pen = false; return; }
+      d += `${pen ? 'L' : 'M'}${x(i).toFixed(1)},${y(v).toFixed(1)}`;
+      pen = true;
+    });
+    if (d) g.append(s('path', { d, fill: 'none', stroke: sr.color || palette[k % palette.length], 'stroke-width': 1.8, 'stroke-linejoin': 'round' }));
+  });
+  const cursor = s('line', { class: 'cursor', y1: T, y2: H - B, visibility: 'hidden' });
+  g.append(cursor);
+  const tip = h('div', { class: 'tip', hidden: true });
+  const hit = s('rect', { x: L, y: T, width: W - L - R, height: H - T - B, fill: 'transparent' });
+  hit.addEventListener('mousemove', (ev) => {
+    const r = g.getBoundingClientRect();
+    const px = (ev.clientX - r.left) / r.width * W;
+    const i = Math.max(0, Math.min(n - 1, Math.round((px - L) / (W - L - R) * (n - 1))));
+    cursor.setAttribute('x1', x(i)); cursor.setAttribute('x2', x(i));
+    cursor.setAttribute('visibility', 'visible');
+    const d = new Date((start + i * step) * 1000);
+    tip.replaceChildren(h('div', { class: 'muted' }, d.toLocaleTimeString()),
+      ...series.map((sr, k) => h('div', {}, h('span', { class: 'swatch', style: `background:${sr.color || palette[k % palette.length]}` }),
+        `${sr.name}: ${sr.pts[i] === null ? 'n/a' : fmt(sr.pts[i])}`)));
+    tip.hidden = false;
+    const left = (x(i) / W) * r.width;
+    tip.style.left = left > r.width / 2 ? '' : `${left + 12}px`;
+    tip.style.right = left > r.width / 2 ? `${r.width - left + 12}px` : '';
+  });
+  hit.addEventListener('mouseleave', () => { cursor.setAttribute('visibility', 'hidden'); tip.hidden = true; });
+  g.append(hit);
+  return h('div', { class: 'panel chart' },
+    h('h3', {}, title), g, tip,
+    h('div', { class: 'legend' }, series.map((sr, k) => h('span', {},
+      h('span', { class: 'swatch', style: `background:${sr.color || palette[k % palette.length]}` }), sr.name))));
+}
+
+// sumSeries adds series pointwise; a point is null only if all are null.
+function sumSeries(list) {
+  if (!list.length) return null;
+  return list[0].map((_, i) => {
+    let t = null;
+    for (const l of list) if (l[i] !== null) t = (t || 0) + l[i];
+    return t;
+  });
+}
+
+// chartsFor turns a /api/metrics answer into the standard set of charts.
+function chartsFor(m, macNames) {
+  const S = m.series || {};
+  const pick = (re) => Object.keys(S).filter((k) => re.test(k)).sort();
+  const base = { start: m.start, step: m.step };
+  const out = [];
+
+  const bands = [...new Set(pick(/^clients\./).map((k) => k.split('.')[1]))].sort();
+  if (S.clients) {
+    out.push(lineChart({ ...base, title: 'Clients', fmt: (v) => String(Math.round(v)), min: 0,
+      series: [{ name: 'Total', pts: S.clients }, ...bands.map((b) => ({ name: bandName(b), pts: S['clients.' + b] }))] }));
+  }
+  const down = pick(/^ap\..*\.tx$/), up = pick(/^ap\..*\.rx$/);
+  if (down.length) {
+    out.push(lineChart({ ...base, title: 'Client traffic', fmt: fmtBps, min: 0,
+      series: [{ name: 'Download', pts: sumSeries(down.map((k) => S[k])) }, { name: 'Upload', pts: sumSeries(up.map((k) => S[k])) }] }));
+  }
+  const bh = [];
+  if (S['mesh.tx']) bh.push({ name: 'Mesh out', pts: S['mesh.tx'] }, { name: 'Mesh in', pts: S['mesh.rx'] });
+  if (S['wired.tx']) bh.push({ name: 'Wired out', pts: S['wired.tx'] }, { name: 'Wired in', pts: S['wired.rx'] });
+  if (bh.length) out.push(lineChart({ ...base, title: 'Backhaul and wired', fmt: fmtBps, min: 0, series: bh }));
+  if (S.cpu || S.mem) {
+    out.push(lineChart({ ...base, title: 'CPU and memory', fmt: (v) => `${Math.round(v)}%`, min: 0, max: 100,
+      series: [S.cpu && { name: 'CPU', pts: S.cpu }, S.mem && { name: 'Memory', pts: S.mem }].filter(Boolean) }));
+  }
+  const links = [...new Set(pick(/^link\./).map((k) => k.split('.')[1]))].sort();
+  const lname = (mac) => macNames[mac] || mac;
+  if (links.length) {
+    const pct = (pts) => pts.map((v) => (v === null ? null : v / 255 * 100));
+    out.push(lineChart({ ...base, title: 'Mesh link quality (TQ)', fmt: (v) => `${Math.round(v)}%`, min: 0, max: 100, clamp: true,
+      series: links.filter((l) => S[`link.${l}.tq`]).map((l) => ({ name: lname(l), pts: pct(S[`link.${l}.tq`]) })) }));
+    out.push(lineChart({ ...base, title: 'Mesh link signal', fmt: (v) => `${Math.round(v)} dBm`,
+      series: links.filter((l) => S[`link.${l}.signal`]).map((l) => ({ name: lname(l), pts: S[`link.${l}.signal`] })) }));
+    out.push(lineChart({ ...base, title: 'Mesh link PHY rate', fmt: (v) => `${Math.round(v)} Mb/s`, min: 0,
+      series: links.filter((l) => S[`link.${l}.rate`]).map((l) => ({ name: lname(l), pts: S[`link.${l}.rate`] })) }));
+  }
+  if (!out.length) return h('p', { class: 'muted' }, 'No history yet. Samples are taken every 10 seconds.');
+  return h('div', { class: 'charts' }, out);
+}
+
+function macNamesFromView() {
+  const m = {};
+  for (const n of (state.view && state.view.nodes) || []) {
+    for (const x of n.neighbors || []) if (x.name) m[x.mac.toLowerCase()] = x.name;
+  }
+  return m;
+}
+
+async function loadMetrics() {
+  const g = state.graph;
+  if (!g.node && state.view) g.node = state.view.self;
+  const key = `${g.node}|${g.range}`;
+  try {
+    state.metrics[key] = await api('GET', `/api/metrics?node=${encodeURIComponent(g.node)}&range=${g.range}`);
+  } catch (e) {
+    state.metrics[key] = { error: e.message };
+  }
+}
+
+// ------------------------------------------------------------------ overview
+
+function linkPairs(v) {
+  const pairs = {};
+  for (const n of v.nodes) {
+    for (const x of n.neighbors || []) {
+      if (!x.node || x.node === n.id) continue;
+      const [a, b] = [n.id, x.node].sort();
+      const p = pairs[a + b] || (pairs[a + b] = { a, b, dirs: [] });
+      p.dirs.push(x);
+    }
+  }
+  return Object.values(pairs).map((p) => ({
+    ...p,
+    tq: Math.min(...p.dirs.map((d) => d.tq || 255)),
+    signal: Math.min(...p.dirs.map((d) => d.signal || 0)),
+    rate: Math.min(...p.dirs.map((d) => d.tx_rate || Infinity)),
+  }));
+}
+
+function topology(v) {
+  const nodes = v.nodes;
+  const pairs = linkPairs(v);
+  const adj = {};
+  for (const p of pairs) { (adj[p.a] = adj[p.a] || []).push(p.b); (adj[p.b] = adj[p.b] || []).push(p.a); }
+  const st = (n) => (n.report && n.report.status) || {};
+  const wired = nodes.filter((n) => n.online && (st(n).wired || []).length);
+  const roots = wired.length ? wired : nodes.filter((n) => n.primary);
+  const depth = {};
+  let q = roots.map((n) => n.id);
+  q.forEach((id) => { depth[id] = 0; });
+  while (q.length) {
+    const next = [];
+    for (const id of q) for (const o of adj[id] || []) if (depth[o] === undefined) { depth[o] = depth[id] + 1; next.push(o); }
+    q = next;
+  }
+  const maxD = Math.max(0, ...Object.values(depth));
+  for (const n of nodes) if (depth[n.id] === undefined) depth[n.id] = maxD + 1;
+  const layers = {};
+  for (const n of nodes) (layers[depth[n.id]] = layers[depth[n.id]] || []).push(n);
+  const W = 720, top = wired.length ? 110 : 50, gap = 120;
+  const nLayers = Math.max(...Object.keys(layers).map(Number)) + 1;
+  const H = top + (nLayers - 1) * gap + 70;
+  const pos = {};
+  for (const [d, list] of Object.entries(layers)) {
+    list.sort((a, b) => a.name.localeCompare(b.name));
+    list.forEach((n, i) => { pos[n.id] = { x: W * (i + 1) / (list.length + 1), y: top + Number(d) * gap }; });
+  }
+  const g = s('svg', { viewBox: `0 0 ${W} ${H}` });
+  if (wired.length) {
+    const ux = W / 2;
+    g.append(s('rect', { class: 'up', x: ux - 70, y: 8, width: 140, height: 30, rx: 6 }));
+    g.append(s('text', { class: 'up', x: ux, y: 28 }, 'Upstream LAN'));
+    for (const n of wired) {
+      g.append(s('line', { x1: ux, y1: 38, x2: pos[n.id].x, y2: pos[n.id].y - 26, stroke: 'currentColor', 'stroke-opacity': 0.35, 'stroke-width': 2, 'stroke-dasharray': '6 4' }));
+    }
+  }
+  for (const p of pairs) {
+    const A = pos[p.a], Bp = pos[p.b];
+    if (!A || !Bp) continue;
+    const width = p.rate === Infinity ? 2 : Math.max(2, Math.min(7, p.rate / 200));
+    g.append(s('line', { x1: A.x, y1: A.y, x2: Bp.x, y2: Bp.y, stroke: tqHex(p.tq), 'stroke-width': width, 'stroke-linecap': 'round' }));
+    // Label 58% of the way from the upper node: links fanning out of one
+    // node then put their labels further apart than at the midpoints.
+    const [U, D] = A.y <= Bp.y ? [A, Bp] : [Bp, A];
+    const t = U.y === D.y ? 0.5 : 0.58;
+    const mx = U.x + (D.x - U.x) * t, my = U.y + (D.y - U.y) * t;
+    const l1 = `${Math.round(p.tq / 255 * 100)}%${p.signal ? ` · ${p.signal} dBm` : ''}`;
+    const l2 = p.rate !== Infinity ? `${Math.round(p.rate)} Mb/s` : '';
+    const wd = Math.max(l1.length, l2.length) * 6.1 + 8;
+    g.append(s('rect', { class: 'lblbg', x: mx - wd / 2, y: my - 12, width: wd, height: l2 ? 28 : 16, rx: 4 }));
+    g.append(s('text', { class: 'lbl', x: mx, y: my }, l1));
+    if (l2) g.append(s('text', { class: 'lbl', x: mx, y: my + 12 }, l2));
+  }
+  for (const n of nodes) {
+    const P = pos[n.id];
+    const cl = (st(n).clients || []).length;
+    const grp = s('g', { class: 'node' + (state.selNode === n.id ? ' sel' : ''), transform: `translate(${P.x},${P.y})`,
+      onclick: () => { state.selNode = state.selNode === n.id ? null : n.id; renderPrimary(); } });
+    if (n.primary) grp.append(s('circle', { r: 30, fill: 'none', stroke: '#2f6fde', 'stroke-width': 1.5, 'stroke-dasharray': '3 3' }));
+    grp.append(s('circle', { class: 'body', r: 24, stroke: n.online ? '#1f9d55' : '#d1343e' }));
+    grp.append(s('text', { class: 'count', y: 5 }, String(cl)));
+    grp.append(s('text', { y: 44 }, n.name));
+    grp.append(s('title', {}, `${n.name}: ${cl} client${cl === 1 ? '' : 's'}${n.primary ? ', primary' : ''}${n.online ? '' : ', offline'}`));
+    g.append(grp);
+  }
+  return h('div', { class: 'panel topo' }, h('h3', {}, 'Topology'), g,
+    h('p', { class: 'muted small' }, 'Circles show clients per node. Lines are mesh links (colour by quality, thickness by PHY rate); dashed lines are wired uplinks. Click a node for details.'));
+}
+
+function tqHex(tq) {
+  if (tq >= 200) return '#1f9d55';
+  if (tq >= 150) return '#c27c0e';
+  return '#d1343e';
+}
+
+function eventBadge(kind) {
+  const m = {
+    node_down: ['Node down', 'bad'], node_up: ['Node up', 'ok'],
+    backhaul_degraded: ['Backhaul degraded', 'warn'], backhaul_recovered: ['Backhaul recovered', 'ok'],
+    node_joined: ['Node joined', 'accent'], node_removed: ['Node removed', ''], primary_changed: ['Primary changed', 'accent'],
+  }[kind] || [kind, ''];
+  return h('span', { class: 'badge ' + m[1] }, m[0]);
+}
+
+function eventRows(list) {
+  return h('table', {},
+    h('tbody', {}, list.map((e) => h('tr', {},
+      h('td', { class: 'small muted' }, new Date(e.at).toLocaleString()),
+      h('td', {}, eventBadge(e.kind)),
+      h('td', {}, e.node_name || '', e.peer_name ? ` / ${e.peer_name}` : ''),
+      h('td', { class: 'small' }, e.detail || '')))));
+}
+
+function overviewTab() {
+  const v = state.view;
+  const st = (n) => (n.report && n.report.status) || {};
+  const online = v.nodes.filter((n) => n.online).length;
+  const allClients = v.nodes.flatMap((n) => (n.online ? st(n).clients || [] : []));
+  const pairs = linkPairs(v);
+  const worst = pairs.slice().sort((a, b) => a.tq - b.tq)[0];
+  const day = (state.events || []).filter((e) => Date.now() - new Date(e.at) < 86400000);
+  const tile = (lbl, big, sub) => h('div', { class: 'tile' }, h('div', { class: 'lbl' }, lbl), h('div', { class: 'big' }, big), sub ? h('div', { class: 'small muted' }, sub) : null);
+  const sel = v.nodes.find((n) => n.id === state.selNode);
+  return h('div', {},
+    h('div', { class: 'tiles' },
+      tile('Nodes online', `${online} / ${v.nodes.length}`, online < v.nodes.length ? 'some nodes are offline' : 'all reporting'),
+      tile('Clients', String(allClients.length), bandSplit(allClients) || 'none'),
+      tile('Weakest mesh link', worst ? `${Math.round(worst.tq / 255 * 100)}%` : '-', worst ? `${nodeName(worst.a)} / ${nodeName(worst.b)}${worst.signal ? `, ${worst.signal} dBm` : ''}` : 'no mesh links'),
+      tile('Events (24 h)', String(day.length), day.length ? `latest: ${day[0].kind.replace('_', ' ')}` : 'quiet'),
+      tile('Config', `v${v.cluster.version}`, v.staging ? 'rolling out' : 'applied')),
+    topology(v),
+    sel ? nodeDetail(sel) : null,
+    h('div', { class: 'panel' }, h('h3', {}, 'Recent events'),
+      (state.events || []).length ? eventRows(state.events.slice(0, 8)) : h('p', { class: 'muted small' }, 'Nothing has happened yet.'),
+      h('div', { class: 'btns' }, h('button', { onclick: () => openTab('events') }, 'All events'))));
+}
+
+function nodeDetail(n) {
+  const st = (n.report && n.report.status) || {};
+  const cl = st.clients || [];
+  return h('div', { class: 'panel' },
+    h('h3', {}, n.name, n.online ? h('span', { class: 'badge ok' }, 'online') : h('span', { class: 'badge bad' }, 'offline')),
+    h('div', { class: 'scroll' }, cl.length ? h('table', {},
+      h('thead', {}, h('tr', {}, ['Client', 'IP', 'Wi-Fi', 'Signal', 'Rate', 'Connected'].map((x) => h('th', {}, x)))),
+      h('tbody', {}, cl.map((c) => h('tr', {},
+        h('td', {}, c.hostname || c.mac), h('td', {}, c.ip || '-'), h('td', {}, `${c.ssid || ''} · ${bandName(c.band)}`),
+        h('td', {}, sigBar(c.signal), `${c.signal || '-'} dBm`), h('td', {}, c.tx_rate ? `${Math.round(c.tx_rate)} Mb/s` : '-'),
+        h('td', {}, fmtDur(c.connected)))))) : h('p', { class: 'muted small' }, 'No clients on this node.')),
+    h('div', { class: 'btns' },
+      h('button', { onclick: () => { state.graph.node = n.id; openTab('graphs'); } }, 'Graphs'),
+      h('button', { onclick: () => openTab('nodes') }, 'Node details')));
+}
+
+// ------------------------------------------------------------------ clients
+
+function clientsTab() {
+  const data = state.clients;
+  if (!data) return h('p', { class: 'muted' }, 'Loading clients…');
+  const sort = state.clientSort;
+  const cols = [
+    ['name', 'Client', (c) => (c.hostname || c.mac).toLowerCase()],
+    ['ip', 'IP', (c) => (c.ip || '').split('.').map((x) => x.padStart(3, '0')).join('.')],
+    ['node', 'Node', (c) => c.node_name],
+    ['ssid', 'Wi-Fi', (c) => `${c.ssid} ${c.band}`],
+    ['signal', 'Signal', (c) => c.signal || -999],
+    ['rate', 'PHY rate', (c) => c.tx_rate || 0],
+    ['traffic', 'Traffic now', (c) => (c.tx_bps || 0) + (c.rx_bps || 0)],
+    ['connected', 'Connected', (c) => c.connected || 0],
+    ['roams', 'Roams (24 h)', (c) => c.roams || 0],
+  ];
+  const f = state.clientFilter.toLowerCase();
+  let rows = data.clients.filter((c) => !f || [c.mac, c.ip, c.hostname, c.node_name, c.ssid].some((x) => (x || '').toLowerCase().includes(f)));
+  const col = cols.find((c) => c[0] === sort.key) || cols[2];
+  rows = rows.slice().sort((a, b) => {
+    const x = col[2](a), y = col[2](b);
+    return (x < y ? -1 : x > y ? 1 : 0) * sort.dir;
+  });
+  const filter = h('input', { type: 'text', placeholder: 'Filter by name, MAC, IP, node or SSID', value: state.clientFilter,
+    oninput: (e) => { state.clientFilter = e.target.value; const pos = e.target.selectionStart; renderPrimary(); const el = $('#cfilter'); if (el) { el.focus(); el.setSelectionRange(pos, pos); } } });
+  filter.id = 'cfilter';
+  const head = h('tr', {}, cols.map(([k, label]) => h('th', {
+    class: sort.key === k ? 'sorted' : '',
+    onclick: () => { state.clientSort = { key: k, dir: sort.key === k ? -sort.dir : (k === 'signal' || k === 'rate' || k === 'traffic' || k === 'roams' ? -1 : 1) }; renderPrimary(); },
+  }, label, sort.key === k ? (sort.dir > 0 ? ' ▲' : ' ▼') : '')));
+  const body = rows.map((c) => h('tr', {},
+    h('td', {}, c.hostname ? [c.hostname, h('div', { class: 'small muted mono' }, c.mac)] : h('span', { class: 'mono' }, c.mac)),
+    h('td', {}, c.ip || h('span', { class: 'muted' }, '-')),
+    h('td', {}, c.node_name),
+    h('td', {}, c.ssid || '', h('div', { class: 'small muted' }, bandName(c.band))),
+    h('td', {}, sigBar(c.signal), `${c.signal || '-'} dBm`),
+    h('td', {}, c.tx_rate ? `${Math.round(c.tx_rate)} / ${Math.round(c.rx_rate || 0)} Mb/s` : '-'),
+    h('td', {}, `↓ ${fmtBps(c.tx_bps)}`, h('div', { class: 'small muted' }, `↑ ${fmtBps(c.rx_bps)}`)),
+    h('td', {}, fmtDur(c.connected)),
+    h('td', {}, String(c.roams || 0))));
+  const roams = (data.roams || []).slice(0, 30);
+  const who = (mac) => { const c = data.clients.find((x) => x.mac === mac); return c && c.hostname ? `${c.hostname} (${mac})` : mac; };
+  return h('div', {},
+    h('div', { class: 'toolbar' }, filter, h('span', { class: 'muted small' }, `${rows.length} of ${data.clients.length} clients`)),
+    h('div', { class: 'panel scroll' }, h('table', { class: 'data' }, h('thead', {}, head), h('tbody', {}, body)),
+      rows.length ? null : h('p', { class: 'muted small' }, 'No clients.')),
+    h('p', { class: 'muted small' }, 'IP addresses and names are learned from each client\'s own ARP and DHCP traffic, so a client may show no IP until it renews or talks to the network. PHY rate is towards / from the client.'),
+    h('div', { class: 'panel' }, h('h3', {}, 'Recent roams'),
+      roams.length ? h('table', {}, h('tbody', {}, roams.map((r) => h('tr', {},
+        h('td', { class: 'small muted' }, new Date(r.at).toLocaleString()), h('td', {}, who(r.mac)),
+        h('td', {}, `${r.from_name || short(r.from)} → ${r.to_name || short(r.to)}`)))))
+        : h('p', { class: 'muted small' }, 'No roams recorded yet.')));
+}
+
+// ------------------------------------------------------------------ graphs
+
+function graphsTab() {
+  const v = state.view;
+  const g = state.graph;
+  if (!g.node) g.node = v.self;
+  const nodeSel = h('select', { onchange: async (e) => { g.node = e.target.value; renderPrimary(); await loadMetrics(); renderPrimary(); } },
+    v.nodes.map((n) => h('option', { value: n.id, selected: n.id === g.node }, `${n.name}${n.online ? '' : ' (offline)'}`)));
+  const rng = h('span', { class: 'seg' }, ['1h', '24h'].map((r) => h('button', {
+    class: g.range === r ? 'on' : '',
+    onclick: async () => { g.range = r; renderPrimary(); await loadMetrics(); renderPrimary(); },
+  }, r === '1h' ? 'Last hour' : 'Last 24 hours')));
+  const m = state.metrics[`${g.node}|${g.range}`];
+  let body;
+  if (!m) body = h('p', { class: 'muted' }, 'Loading…');
+  else if (m.error) body = h('p', { class: 'error' }, m.error);
+  else body = chartsFor(m, macNamesFromView());
+  return h('div', {},
+    h('div', { class: 'toolbar' }, nodeSel, rng,
+      h('span', { class: 'muted small' }, g.range === '1h' ? '10-second samples' : '1-minute averages')),
+    body,
+    h('p', { class: 'muted small' }, 'Each node keeps its own history in memory; it starts over when the node restarts.'));
+}
+
+// ------------------------------------------------------------------ events
+
+function eventsTab() {
+  const ev = state.events;
+  if (!ev) return h('p', { class: 'muted' }, 'Loading…');
+  return h('div', {},
+    h('h2', {}, 'Events'),
+    h('p', { class: 'muted small' }, 'Kept on the primary (last 200). With SNMP traps configured, each one is also sent as a notification.'),
+    h('div', { class: 'panel scroll' }, ev.length ? eventRows(ev) : h('p', { class: 'muted small' }, 'Nothing has happened yet.')));
+}
+
+// ------------------------------------------------------------------ snmp
+
+function snmpTab() {
+  const c = state.view.cluster.snmp || {};
+  const mark = () => { state.dirty = true; };
+  const inp = (val, attrs) => h('input', { type: 'text', value: val || '', oninput: mark, ...attrs });
+  const secret = (hasValue) => h('input', { type: 'password', autocomplete: 'new-password', oninput: mark,
+    placeholder: hasValue ? 'unchanged (leave blank to keep)' : '8 to 64 characters' });
+  const configured = !!c.user;
+  const f = {
+    enabled: h('input', { type: 'checkbox', checked: !!c.enabled, onchange: mark }),
+    location: inp(c.location, { maxlength: 64 }), contact: inp(c.contact, { maxlength: 64 }),
+    user: inp(c.user || 'trellis', { maxlength: 32 }),
+    auth: secret(configured), priv: secret(configured),
+    v2c: h('input', { type: 'checkbox', checked: !!c.v2c, onchange: mark }),
+    community: h('input', { type: 'password', autocomplete: 'off', oninput: mark, placeholder: configured ? 'unchanged (leave blank to keep)' : 'not "public"' }),
+    sources: h('textarea', { oninput: mark, placeholder: '192.168.1.10\n10.0.0.0/24' }, (c.sources || []).join('\n')),
+    minTQ: h('input', { type: 'number', min: 0, max: 255, value: c.min_tq || '', placeholder: '150', oninput: mark }),
+    minSig: h('input', { type: 'number', min: -100, max: -30, value: c.min_signal || '', placeholder: '-80', oninput: mark }),
+  };
+  const traps = (c.traps || []).map((t) => ({ ...t }));
+  const trapBox = h('div', {});
+  function drawTraps() {
+    trapBox.replaceChildren(...traps.map((t, i) => h('div', { class: 'row' },
+      h('div', {}, h('label', {}, 'Receiver'), h('input', { type: 'text', value: t.host, placeholder: 'zabbix.lan or 192.168.1.10', oninput: (e) => { t.host = e.target.value; mark(); } })),
+      h('div', { style: 'flex:0 0 7rem' }, h('label', {}, 'Port'), h('input', { type: 'number', min: 1, max: 65535, value: t.port || 162, oninput: (e) => { t.port = parseInt(e.target.value || '162', 10); mark(); } })),
+      h('div', { style: 'flex:0 0 8rem' }, h('label', {}, 'Version'), h('select', { onchange: (e) => { t.version = e.target.value; mark(); } },
+        h('option', { value: 'v3', selected: t.version === 'v3' }, 'SNMPv3'), h('option', { value: 'v2c', selected: t.version === 'v2c' }, 'v2c'))),
+      h('div', { style: 'flex:0 0 auto;align-self:flex-end' }, h('button', { class: 'danger', onclick: () => { traps.splice(i, 1); mark(); drawTraps(); } }, 'Remove')))));
+    addTrap.disabled = traps.length >= 4;
+  }
+  const addTrap = h('button', { onclick: () => { traps.push({ host: '', port: 162, version: 'v3' }); mark(); drawTraps(); } }, 'Add receiver');
+  drawTraps();
+  const err = h('p', { class: 'error' });
+  const testOut = h('p', { class: 'small' });
+  const eid = c.engine_id ? '0x' + c.engine_id : '(generated when you save)';
+  return h('div', {},
+    h('div', { class: 'panel' },
+      h('h3', {}, 'SNMP agent'),
+      h('p', { class: 'muted small' }, 'Every node runs an SNMP agent with the standard MIBs (interfaces, CPU, memory, storage) plus TRELLIS-MIB: radios, mesh links, clients and, on the primary, every node. Poll each node at its own address.'),
+      h('label', { class: 'inline' }, f.enabled, 'Enable SNMP on all nodes'),
+      h('div', { class: 'row' }, h('div', {}, h('label', {}, 'Location'), f.location), h('div', {}, h('label', {}, 'Contact'), f.contact))),
+    h('div', { class: 'panel' },
+      h('h3', {}, 'SNMPv3 (authPriv, SHA-256 / AES-128)'),
+      h('div', { class: 'row' },
+        h('div', {}, h('label', {}, 'User'), f.user),
+        h('div', {}, h('label', {}, 'Authentication passphrase'), f.auth),
+        h('div', {}, h('label', {}, 'Privacy passphrase'), f.priv))),
+    h('div', { class: 'panel' },
+      h('h3', {}, 'SNMP v2c (optional, read-only)'),
+      h('label', { class: 'inline' }, f.v2c, 'Allow v2c polling'),
+      h('p', { class: 'muted small' }, 'Communities travel in clear text. Only the addresses or prefixes below may use it. The community is also used for v2c traps.'),
+      h('div', { class: 'row' },
+        h('div', {}, h('label', {}, 'Community'), f.community),
+        h('div', {}, h('label', {}, 'Allowed sources (one per line)'), f.sources))),
+    h('div', { class: 'panel' },
+      h('h3', {}, 'Traps'),
+      h('p', { class: 'muted small' }, 'Sent by the primary for node down/up, backhaul degraded/recovered, node joined/removed and primary changes.'),
+      trapBox, h('div', { class: 'btns' }, addTrap),
+      h('div', { class: 'row' },
+        h('div', {}, h('label', {}, 'Backhaul degraded below TQ (0-255)'), f.minTQ),
+        h('div', {}, h('label', {}, 'or below signal (dBm)'), f.minSig)),
+      h('p', { class: 'muted small' }, 'A link has to stay below a threshold for 90 seconds before it counts.'),
+      h('label', {}, 'v3 trap engine ID'), h('pre', { class: 'copy' }, eid),
+      h('p', { class: 'muted small' }, 'For net-snmp snmptrapd (Zabbix), add to snmptrapd.conf:'),
+      h('pre', { class: 'copy' }, `createUser -e ${c.engine_id ? '0x' + c.engine_id : '<engine id>'} ${c.user || '<user>'} SHA-256 <auth passphrase> AES <privacy passphrase>\nauthUser log,execute ${c.user || '<user>'} priv`)),
+    err,
+    h('div', { class: 'btns' },
+      h('button', {
+        class: 'primary',
+        onclick: async () => {
+          err.textContent = '';
+          const body = {
+            enabled: f.enabled.checked, location: f.location.value, contact: f.contact.value,
+            user: f.user.value, auth_pass: f.auth.value, priv_pass: f.priv.value,
+            v2c: f.v2c.checked, community: f.community.value, sources: f.sources.value.split('\n'),
+            traps: traps.filter((t) => t.host.trim()),
+            min_tq: parseInt(f.minTQ.value || '0', 10), min_signal: parseInt(f.minSig.value || '0', 10),
+          };
+          try { await api('PUT', '/api/snmp', body); state.dirty = false; toast('Saved; nodes are applying it'); refreshNow(); } catch (e) { err.textContent = e.message; }
+        },
+      }, 'Save'),
+      h('button', {
+        disabled: !c.enabled || !(c.traps || []).length,
+        onclick: async () => {
+          testOut.textContent = 'Sending…';
+          try {
+            const r = await api('POST', '/api/snmp/test');
+            testOut.textContent = `Sent to ${r.sent} receiver(s).` + (r.errors.length ? ' Errors: ' + r.errors.join('; ') : '');
+          } catch (e) { testOut.textContent = e.message; }
+        },
+      }, 'Send test trap'),
+      h('a', { class: 'button', href: '/TRELLIS-MIB.txt' }, 'Download TRELLIS-MIB'),
+      h('button', { onclick: () => { state.dirty = false; renderPrimary(); } }, 'Discard changes')),
+    testOut);
 }
 
 boot();

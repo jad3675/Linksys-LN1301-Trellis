@@ -25,6 +25,7 @@ import (
 	"github.com/jad3675/Linksys-LN1301-Trellis/internal/identity"
 	"github.com/jad3675/Linksys-LN1301-Trellis/internal/platform"
 	"github.com/jad3675/Linksys-LN1301-Trellis/internal/render"
+	"github.com/jad3675/Linksys-LN1301-Trellis/internal/telemetry"
 	"github.com/jad3675/Linksys-LN1301-Trellis/internal/uci"
 )
 
@@ -62,6 +63,9 @@ type Timings struct {
 	PrimaryClaim  time.Duration // how long a primary beacon counts as a live claim
 	ContactBudget time.Duration // member shows trouble after this long without the primary
 	SyncRetry     time.Duration // member backoff after a failed sync attempt
+	Sample        time.Duration // telemetry sampling period; 0 disables history
+	Health        time.Duration // primary: node/backhaul health evaluation period
+	Persist       time.Duration // a backhaul condition must last this long to count
 }
 
 // DefaultTimings are production values.
@@ -81,6 +85,9 @@ func DefaultTimings() Timings {
 		PrimaryClaim:  30 * time.Second,
 		ContactBudget: 90 * time.Second,
 		SyncRetry:     3 * time.Second,
+		Sample:        10 * time.Second,
+		Health:        10 * time.Second,
+		Persist:       90 * time.Second,
 	}
 }
 
@@ -94,6 +101,10 @@ type Options struct {
 	Disc        Discovery
 	Timings     Timings
 	Logf        func(format string, a ...any)
+	// Notify receives cluster events on the primary (for SNMP traps). It is
+	// called from its own goroutine with the SNMP settings current at the
+	// time of the event.
+	Notify func(Event, config.SNMP)
 }
 
 // Pending is a join request awaiting approval.
@@ -162,6 +173,10 @@ type Agent struct {
 
 	clients map[string]*http.Client
 	logged  map[string]time.Time // rate limiting for repeated errors
+
+	sampler *telemetry.Sampler
+	tel     telemetryState // primary-side tracking, guarded by mu
+	meshMAC string         // this node's mesh interface MAC, for beacons
 }
 
 // New loads state and identity. It does not start anything.
@@ -207,6 +222,10 @@ func New(opt Options) (*Agent, error) {
 		clients: map[string]*http.Client{},
 		logged:  map[string]time.Time{},
 	}
+	a.tel.reset()
+	if a.t.Sample > 0 {
+		a.sampler = telemetry.NewSampler(a.collectStatus, a.t.Sample)
+	}
 	return a, nil
 }
 
@@ -245,6 +264,10 @@ func (a *Agent) Run(ctx context.Context) error {
 	go a.reconcileLoop(ctx)
 	go a.roleLoop(ctx)
 	go a.ledLoop(ctx)
+	if a.sampler != nil {
+		go a.sampler.Run(ctx)
+	}
+	go a.healthLoop(ctx)
 	a.kickReconcile()
 	<-ctx.Done()
 	return nil
@@ -287,6 +310,7 @@ func (a *Agent) beacon() discovery.Beacon {
 		}
 		b.Cluster, b.Epoch, b.Version, b.Network = c.ID, c.Epoch, c.Version, c.Name
 		b.Name = a.hostnameLocked()
+		b.MeshMAC = a.meshMAC
 	}
 	return b
 }

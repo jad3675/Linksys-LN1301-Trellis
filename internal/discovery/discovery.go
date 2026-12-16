@@ -46,6 +46,8 @@ type Beacon struct {
 	// For admin clients (the Android app). Never used for trust.
 	AdminPort int    `json:"admin_port,omitempty"`
 	Network   string `json:"network,omitempty"`
+	// MeshMAC lets members name their mesh neighbours. Informational only.
+	MeshMAC string `json:"mesh_mac,omitempty"`
 }
 
 // Heard is a received beacon with where it came from.

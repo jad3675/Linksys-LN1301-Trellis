@@ -66,6 +66,13 @@ type fakeSys struct {
 	applied []string
 	leds    []platform.LEDState
 	reboots int
+	stat    *platform.Status // returned by CollectStatus when set
+}
+
+func (f *fakeSys) setStatus(st *platform.Status) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.stat = st
 }
 
 const wirelessShow = `wireless.radio0=wifi-device
@@ -123,6 +130,14 @@ func (f *fakeSys) Apply(script string, keys []string) (*platform.ApplyResult, er
 func (f *fakeSys) Rollback(platform.Snapshot) error { return nil }
 
 func (f *fakeSys) CollectStatus(ports, ifnames []string, meshIf string) *platform.Status {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.stat != nil {
+		c := *f.stat
+		c.Clients = append([]platform.Client(nil), f.stat.Clients...)
+		c.Neighbors = append([]platform.Neighbor(nil), f.stat.Neighbors...)
+		return &c
+	}
 	return &platform.Status{Uptime: 42}
 }
 
@@ -160,6 +175,7 @@ type tnode struct {
 	sys    *fakeSys
 	cancel context.CancelFunc
 	dir    string
+	events chan Event // from Options.Notify
 }
 
 func fastTimings() Timings {
@@ -183,20 +199,27 @@ func fastTimings() Timings {
 
 func start(t *testing.T, b *bus, dir string) *tnode {
 	t.Helper()
+	return startWith(t, b, dir, fastTimings())
+}
+
+func startWith(t *testing.T, b *bus, dir string, tm Timings) *tnode {
+	t.Helper()
 	if dir == "" {
 		dir = t.TempDir()
 	}
 	sys := &fakeSys{}
 	tmp := &fakeDisc{b: b}
+	events := make(chan Event, 64)
 	a, err := New(Options{
 		StateDir:    dir,
 		ClusterAddr: "127.0.0.1:0",
 		Sys:         sys,
 		Disc:        tmp,
-		Timings:     fastTimings(),
+		Timings:     tm,
 		Logf: func(f string, args ...any) {
 			t.Logf("%s %s: "+f, append([]any{time.Now().Format("05.000"), dir[len(dir)-3:]}, args...)...)
 		},
+		Notify: func(ev Event, _ config.SNMP) { events <- ev },
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -204,7 +227,7 @@ func start(t *testing.T, b *bus, dir string) *tnode {
 	tmp.id = a.ID()
 	ctx, cancel := context.WithCancel(context.Background())
 	go func() { _ = a.Run(ctx) }()
-	n := &tnode{Agent: a, sys: sys, cancel: cancel, dir: dir}
+	n := &tnode{Agent: a, sys: sys, cancel: cancel, dir: dir, events: events}
 	t.Cleanup(cancel)
 	return n
 }

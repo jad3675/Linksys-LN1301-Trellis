@@ -235,6 +235,59 @@ Members move first. The primary moves last.
    primary publishes clears the failure.
 4. If it never reaches the primary, it settles on the newest version.
 
+## Telemetry
+
+Each node samples itself every 10 seconds (`internal/telemetry`): station
+dumps for every client and mesh peer, byte counters for the AP, mesh and
+wired interfaces, CPU from `/proc/stat` and memory. Rates come from the
+difference between two samples; a counter that goes backwards (interface
+recreated, client reconnected) gives no rate for that sample instead of a
+spike. The history lives in memory in two rings per series: 360 points at
+10 s and 1440 one-minute averages. It is not persisted.
+
+Members' reports to the primary carry the latest sample, so the primary
+has every client and link without asking. Graphs for another node are
+fetched on demand over the cluster API (`GET /v1/metrics`, mutual TLS,
+roster members only): each node owns its own history, and a promoted
+primary loses nothing.
+
+Client IPs and names are learned passively. Each AP interface has an
+`AF_PACKET` socket with a classic BPF filter that admits only ARP and DHCP
+client-to-server frames; the kernel drops everything else. A station is
+only believed about itself (ARP sender hardware address and DHCP `chaddr`
+must equal the frame's source). Nothing is sent and the upstream router is
+not queried.
+
+The primary tracks where each client is. Two nodes can list the same
+client for a moment (one report is stale); the newer association wins,
+judged by connected time, and a change of node is a roam.
+
+## Events and notifications
+
+The primary evaluates health every 10 seconds and records events:
+
+| Event | When |
+|---|---|
+| `node_down` / `node_up` | a member stops or resumes reporting (90 s) |
+| `backhaul_degraded` / `_recovered` | a node pair's worse direction stays below the TQ or signal threshold, or above it again, for 90 s |
+| `node_joined`, `node_removed`, `primary_changed` | roster and role changes |
+
+Each event is logged, kept (last 200) and sent as an SNMP notification to
+the configured receivers. SNMPv3 notifications use one engine ID for the
+whole network, stored in the cluster document, so a receiver needs one
+`createUser` line whichever node is primary. Engine time is derived from
+wall-clock time so a newly promoted primary never looks like it went back
+in time to the receiver.
+
+## SNMP
+
+Trellis owns `/etc/config/snmpd` the same way it owns the network config:
+every section is rewritten on apply, and the file is part of the rollback
+snapshot. The stock init script turns it into `snmpd.conf`. TRELLIS-MIB is
+served by `trellis snmp-pass`, a `pass_persist` helper that fetches one
+snapshot per walk from the daemon's local socket (cached for 5 s, so a
+table walk is consistent).
+
 ## Status light
 
 `internal/platform/leds.go` drives `red:status`, `green:status` and
@@ -251,6 +304,8 @@ Members move first. The primary moves last.
 | `/etc/rc.wps/10-trellis` | WPS button hook |
 | `/etc/uci-defaults/90-trellis` | first boot: disable router services, LAN to DHCP |
 | `/lib/upgrade/keep.d/trellis` | keeps `/etc/trellis` across sysupgrade |
+| `/usr/libexec/trellis-snmp` | snmpd `pass_persist` helper |
+| `/usr/share/snmp/mibs/TRELLIS-MIB.txt` | the MIB (also served by the admin UI) |
 
 ## Ports
 
@@ -260,6 +315,7 @@ Members move first. The primary moves last.
 | TCP 4748 | node-to-node API (mutual TLS) |
 | TCP 443 | admin UI |
 | TCP 80 | redirect to 443 |
+| UDP 161 | SNMP (when enabled) |
 
 ## Known limits
 

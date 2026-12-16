@@ -1,0 +1,131 @@
+package node
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/jad3675/Linksys-LN1301-Trellis/internal/platform"
+)
+
+// waitEvent drains n.events until one of kind arrives.
+func waitEvent(t *testing.T, n *tnode, kind string, d time.Duration) Event {
+	t.Helper()
+	deadline := time.After(d)
+	for {
+		select {
+		case ev := <-n.events:
+			if ev.Kind == kind {
+				return ev
+			}
+		case <-deadline:
+			t.Fatalf("no %s event within %s", kind, d)
+		}
+	}
+}
+
+func TestTelemetryAcrossCluster(t *testing.T) {
+	tm := fastTimings()
+	tm.Sample = 50 * time.Millisecond
+	b := newBus()
+	p := startWith(t, b, "", tm)
+	m := startWith(t, b, "", tm)
+	const pMesh, mMesh, phone = "02:00:00:00:00:01", "02:00:00:00:00:02", "aa:bb:cc:dd:ee:ff"
+
+	p.sys.setStatus(&platform.Status{
+		MeshMACs:  []string{pMesh},
+		Neighbors: []platform.Neighbor{{MAC: mMesh, TQ: 250, Signal: -60}},
+		Clients:   []platform.Client{{MAC: phone, Ifname: "ap0", Connected: 300, IP: "192.168.1.50", Hostname: "pixel"}},
+	})
+	m.sys.setStatus(&platform.Status{
+		MeshMACs:  []string{mMesh},
+		Neighbors: []platform.Neighbor{{MAC: pMesh, TQ: 245, Signal: -62}},
+	})
+
+	setupPrimary(t, p)
+	if _, err := p.ButtonPressed(); err != nil {
+		t.Fatal(err)
+	}
+	ev := waitEvent(t, p, EvNodeJoined, 5*time.Second)
+	if ev.Node != m.ID() || ev.NodeName == "" {
+		t.Fatalf("joined event %+v", ev)
+	}
+	eventually(t, "member online", 3*time.Second, func() bool {
+		v, _ := p.View()
+		for _, n := range v.Nodes {
+			if n.ID == m.ID() && n.Online && len(n.Neighbors) == 1 && n.Neighbors[0].Node == p.ID() {
+				return n.Neighbors[0].Signal == -62
+			}
+		}
+		return false
+	})
+
+	cl, err := p.Clients()
+	if err != nil || len(cl.Clients) != 1 || cl.Clients[0].Node != p.ID() || cl.Clients[0].Hostname != "pixel" {
+		t.Fatalf("clients %+v %v", cl, err)
+	}
+
+	// The phone roams to the member: a fresh association there, gone here.
+	// The member reports no IP; the primary remembers what it learned.
+	p.sys.setStatus(&platform.Status{MeshMACs: []string{pMesh}, Neighbors: []platform.Neighbor{{MAC: mMesh, TQ: 250, Signal: -60}}})
+	m.sys.setStatus(&platform.Status{
+		MeshMACs:  []string{mMesh},
+		Neighbors: []platform.Neighbor{{MAC: pMesh, TQ: 245, Signal: -62}},
+		Clients:   []platform.Client{{MAC: "AA:BB:CC:DD:EE:FF", Ifname: "ap0", Connected: 1}},
+	})
+	eventually(t, "roam recorded", 3*time.Second, func() bool {
+		cl, _ := p.Clients()
+		return len(cl.Clients) == 1 && cl.Clients[0].Node == m.ID() && cl.Clients[0].Roams == 1 &&
+			cl.Clients[0].IP == "192.168.1.50" && len(cl.Roams) == 1 && cl.Roams[0].From == p.ID()
+	})
+
+	// A weak link is reported once it has persisted, then recovers.
+	m.sys.setStatus(&platform.Status{MeshMACs: []string{mMesh}, Neighbors: []platform.Neighbor{{MAC: pMesh, TQ: 90, Signal: -62}}})
+	ev = waitEvent(t, p, EvBackhaulDegraded, 5*time.Second)
+	if ev.Detail == "" || (ev.Node != m.ID() && ev.Peer != m.ID()) {
+		t.Fatalf("degraded event %+v", ev)
+	}
+	m.sys.setStatus(&platform.Status{MeshMACs: []string{mMesh}, Neighbors: []platform.Neighbor{{MAC: pMesh, TQ: 240, Signal: -62}}})
+	waitEvent(t, p, EvBackhaulRecovered, 5*time.Second)
+
+	// History is fetched from the member through the primary.
+	eventually(t, "member history", 3*time.Second, func() bool {
+		met, err := p.Metrics(context.Background(), m.ID(), "1h")
+		if err != nil {
+			return false
+		}
+		pts := met.Series["link."+pMesh+".tq"]
+		return len(pts) == 360 && pts[359] > 0
+	})
+	if _, err := p.Metrics(context.Background(), m.ID(), "7d"); err != ErrBadRange {
+		t.Fatalf("bad range: %v", err)
+	}
+	if _, err := m.Metrics(context.Background(), p.ID(), "1h"); err != ErrNotPrimary {
+		t.Fatalf("member asking for others: %v", err)
+	}
+
+	// Down and up.
+	m.cancel()
+	waitEvent(t, p, EvNodeDown, 5*time.Second)
+	m2 := startWith(t, b, m.dir, tm)
+	m2.sys.setStatus(&platform.Status{MeshMACs: []string{mMesh}})
+	waitEvent(t, p, EvNodeUp, 5*time.Second)
+
+	evs := p.Events()
+	if len(evs) < 5 || evs[0].Kind != EvNodeUp {
+		t.Fatalf("event log %+v", evs)
+	}
+
+	// Forget emits a removal with the name it had.
+	if err := p.Forget(m2.ID()); err != nil {
+		t.Fatal(err)
+	}
+	if ev := waitEvent(t, p, EvNodeRemoved, 2*time.Second); ev.NodeName == "" {
+		t.Fatalf("removed event %+v", ev)
+	}
+	// Let the removed node finish resetting before the temp dirs go.
+	eventually(t, "removed node seeking", 3*time.Second, func() bool { return m2.role() == RoleSeeking })
+	m2.cancel()
+	p.cancel()
+	time.Sleep(200 * time.Millisecond)
+}

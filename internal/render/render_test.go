@@ -330,3 +330,77 @@ func TestDump(t *testing.T) {
 	in.Cluster, in.SelfID, in.Hostname, in.SetupAP = c, self, "office", true
 	write("primary", in)
 }
+
+func snmpDoc(t *testing.T) *config.Cluster {
+	c := doc(t)
+	c.SNMP = config.SNMP{
+		Enabled: true, Location: "Mt. Washington", Contact: "noc@example.com",
+		User: "zabbix", AuthPass: "auth pass 1", PrivPass: "priv'pass2",
+		V2c: true, Community: "s3cret", Sources: []string{"192.168.1.10", "10.1.2.3/8", "fd00::/8"},
+		EngineID: config.NewEngineID(),
+	}
+	if err := c.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+func TestSNMPRender(t *testing.T) {
+	in := input(t)
+	in.Snmpd = load(t, "snmpd")
+	in.Cluster, in.SelfID, in.Hostname = snmpDoc(t), self, "office"
+	out, err := Render(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustHave(t, out.Script,
+		"delete snmpd.public",
+		"delete snmpd.private6",
+		"set snmpd.general=snmpd",
+		"set snmpd.general.enabled='1'",
+		"set snmpd.general.snmp_version='v1/v2c/v3'",
+		"set snmpd.system.sysName='office'",
+		"set snmpd.system.sysLocation='Mt. Washington'",
+		"set snmpd.v3user.auth_type='SHA-256'",
+		"set snmpd.v3user.privacy_pass='priv'\\''pass2'",
+		"set snmpd.v2c_src0=com2sec",
+		"set snmpd.v2c_src0.source='192.168.1.10/32'",
+		"set snmpd.v2c_src1.source='10.0.0.0/8'",
+		"set snmpd.v2c_src2=com2sec6",
+		"set snmpd.v2c_src2.community='s3cret'",
+		"set snmpd.v2c_access.version='v2c'",
+		"set snmpd.trellis.miboid='"+TrellisOID+"'",
+		"set snmpd.trellis.persist='1'",
+	)
+	mustNot(t, out.Script, "community='public'", "community='private'", "rwuser", "write='all'")
+
+	// v3 only: no communities at all.
+	in.Cluster.SNMP.V2c = false
+	out, _ = Render(in)
+	mustHave(t, out.Script, "set snmpd.general.snmp_version='v3'")
+	mustNot(t, out.Script, "com2sec", "s3cret")
+
+	// Seeking or disabled: everything removed and the daemon off.
+	for _, seeking := range []bool{false, true} {
+		in := input(t)
+		in.Snmpd = load(t, "snmpd")
+		in.Hostname = "office"
+		if seeking {
+			in.Seeking = true
+		} else {
+			in.Cluster, in.SelfID = doc(t), self
+		}
+		out, err := Render(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		mustHave(t, out.Script, "delete snmpd.public", "set snmpd.general.enabled='0'")
+		mustNot(t, out.Script, "snmpd.agent", "v3user", "snmpd.trellis")
+	}
+
+	// Package absent: snmpd is left alone.
+	in = input(t)
+	in.Cluster, in.SelfID, in.Hostname = snmpDoc(t), self, "office"
+	out, _ = Render(in)
+	mustNot(t, out.Script, "snmpd")
+}

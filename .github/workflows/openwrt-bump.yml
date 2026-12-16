@@ -1,0 +1,59 @@
+name: openwrt-bump
+
+# Once a week, look for a newer OpenWrt point release of the series in
+# openwrt/release. When one has everything the build needs, open a pull
+# request that bumps it and start a build of that branch, so its images are
+# ready to try on one node before anything is merged or released.
+on:
+  schedule:
+    - cron: '17 13 * * 1' # Mondays, 13:17 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+  actions: write
+
+jobs:
+  bump:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Newer OpenWrt release?
+        id: check
+        run: python3 scripts/openwrt-bump.py >> "$GITHUB_OUTPUT"
+      - name: Pull request and test build
+        if: steps.check.outputs.new != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OLD: ${{ steps.check.outputs.old }}
+          NEW: ${{ steps.check.outputs.new }}
+        run: |
+          branch="openwrt-$NEW"
+          if git ls-remote --exit-code --heads origin "$branch" >/dev/null; then
+            echo "Branch $branch already exists; nothing to do."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$branch"
+          git commit -am "OpenWrt $NEW"
+          git push origin "$branch"
+          series="${NEW%.*}"
+          gh pr create --base main --head "$branch" --title "OpenWrt $NEW" --body "$(cat <<EOF
+          OpenWrt $NEW is out for qualcommax/ipq807x, with an ImageBuilder, an SDK and a linksys_mx4300 image. This bumps \`openwrt/release\` from $OLD.
+
+          Release notes: https://openwrt.org/releases/$series/notes-$NEW
+
+          A build of this branch has been started (Actions -> build). Before merging:
+
+          - [ ] The build passed.
+          - [ ] Its sysupgrade image was rolled out to one node from the Firmware page, and the node came back and rejoined the mesh.
+          - [ ] Wi-Fi clients, the mesh link and SNMP on that node look normal.
+
+          After merging, release from Actions -> build -> Run workflow with the next version.
+          EOF
+          )"
+          # Pull requests opened with this token start no workflows, but a
+          # dispatch does: build the branch so its images can be tested.
+          gh workflow run build.yml --ref "$branch"

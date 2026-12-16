@@ -128,11 +128,13 @@ func TestFirmwareRollout(t *testing.T) {
 
 func TestFirmwareRolloutStopsOnFailure(t *testing.T) {
 	_, p, m := twoNodes(t)
+	// The file name no longer matters: the fake image carries the Trellis
+	// marker (see TestFirmwareRequiresTrellis for one that does not).
 	if _, err := p.UploadFirmware("openwrt-generic.bin", strings.NewReader("not really firmware")); err != nil {
 		t.Fatal(err)
 	}
-	if p.UpgradeStatus().Image.Warning == "" {
-		t.Fatal("non-Trellis file name not flagged")
+	if !p.UpgradeStatus().Image.Info.Valid {
+		t.Fatal("marked image refused")
 	}
 	m.sys.mu.Lock()
 	m.sys.checkProblem = "Device linksys,mx4300 not supported by this image"

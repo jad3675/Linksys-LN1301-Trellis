@@ -16,6 +16,9 @@ type FirmwareInfo struct {
 	Revision string   `json:"revision,omitempty"`
 	Target   string   `json:"target,omitempty"`
 	Devices  []string `json:"devices,omitempty"`
+	// Trellis is the Trellis version stamped into the image's metadata by
+	// the Trellis build. Empty for any other image, plain OpenWrt included.
+	Trellis string `json:"trellis,omitempty"`
 	// Valid means `sysupgrade -T` accepted the image for this board.
 	Valid   bool   `json:"valid"`
 	Problem string `json:"problem,omitempty"`
@@ -29,6 +32,9 @@ type fwMeta struct {
 		Revision string `json:"revision"`
 		Target   string `json:"target"`
 	} `json:"version"`
+	Trellis struct {
+		Version string `json:"version"`
+	} `json:"trellis"`
 }
 
 // FirmwareCheck reads the image's metadata and asks sysupgrade whether
@@ -46,6 +52,7 @@ func (p *Platform) FirmwareCheck(path string) (*FirmwareInfo, error) {
 		if b, err := os.ReadFile(meta); err == nil && json.Unmarshal(b, &m) == nil {
 			fi.Dist, fi.Version, fi.Revision, fi.Target = m.Version.Dist, m.Version.Version, m.Version.Revision, m.Version.Target
 			fi.Devices = m.Devices
+			fi.Trellis = m.Trellis.Version
 		}
 	}
 	out, errOut, err := p.runErr("", "sysupgrade", "-T", path)

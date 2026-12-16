@@ -72,6 +72,8 @@ type fakeSys struct {
 
 	boot         string // kernel boot id; a new fakeSys is a new boot
 	checkProblem string // makes FirmwareCheck refuse the image
+	notTrellis   bool   // image has no Trellis marker
+	imageVersion string // Trellis version in the image (default 9.9.9-r1)
 	onFlash      func(path string)
 }
 
@@ -81,7 +83,12 @@ func (f *fakeSys) FirmwareCheck(path string) (*platform.FirmwareInfo, error) {
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	fi := &platform.FirmwareInfo{Dist: "OpenWrt", Version: "25.12.6", Devices: []string{"linksys,mx4300"}, Valid: f.checkProblem == ""}
+	fi := &platform.FirmwareInfo{Dist: "OpenWrt", Version: "25.12.6", Devices: []string{"linksys,mx4300"}, Valid: f.checkProblem == "", Trellis: "9.9.9-r1"}
+	if f.notTrellis {
+		fi.Trellis = ""
+	} else if f.imageVersion != "" {
+		fi.Trellis = f.imageVersion
+	}
 	fi.Problem = f.checkProblem
 	return fi, nil
 }

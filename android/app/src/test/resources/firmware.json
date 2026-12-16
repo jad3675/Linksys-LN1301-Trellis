@@ -12,7 +12,8 @@
    "devices": [
     "linksys,mx4300"
    ],
-   "valid": true
+   "valid": true,
+   "trellis": "0.6.0-r1"
   }
  },
  "running": true,

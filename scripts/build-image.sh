@@ -5,7 +5,7 @@
 #   scripts/build-image.sh [profile ...]
 #
 # Environment:
-#   RELEASE   OpenWrt release (default 25.12.6)
+#   RELEASE   OpenWrt release (default: the version in openwrt/release)
 #   TARGET    target/subtarget (default qualcommax/ipq807x)
 #   WORKDIR   where SDK and ImageBuilder are unpacked
 #             (default ~/.cache/trellis-build; must be outside this repo)
@@ -16,10 +16,12 @@
 # and a Go >= 1.24.6 toolchain on PATH (used only to bootstrap the SDK's Go).
 set -euo pipefail
 
-RELEASE=${RELEASE:-25.12.6}
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+# One place names the OpenWrt release; .github/workflows/openwrt-bump.yml
+# opens a pull request when a newer point release of the series appears.
+RELEASE=${RELEASE:-$(tr -d '[:space:]' < "$ROOT/openwrt/release")}
 TARGET=${TARGET:-qualcommax/ipq807x}
 PROFILES=("${@:-linksys_mx4300}")
-ROOT=$(cd "$(dirname "$0")/.." && pwd)
 WORKDIR=${WORKDIR:-${XDG_CACHE_HOME:-$HOME/.cache}/trellis-build}
 OUTDIR=${OUTDIR:-$ROOT/dist}
 JOBS=${JOBS:-$(nproc)}
@@ -121,6 +123,20 @@ for profile in "${PROFILES[@]}"; do
 		exit 1
 	}
 done
+
+log "Marking the images as Trellis builds"
+# The node refuses to roll out an image without this marker, so a stock
+# OpenWrt image cannot take a node out of the network by accident.
+FWTOOL=$(find "$IB/staging_dir/host" -name fwtool -type f -perm -u+x | head -n1)
+[ -n "$FWTOOL" ] || { echo "fwtool not found in the ImageBuilder" >&2; exit 1; }
+TRELLIS_VERSION=$(basename "$PKG" .apk)
+TRELLIS_VERSION=${TRELLIS_VERSION#trellis-}
+found=0
+while IFS= read -r img; do
+	"$ROOT/scripts/stamp-image.sh" "$FWTOOL" "$img" "$TRELLIS_VERSION" "$RELEASE"
+	found=1
+done < <(find "bin/targets/$TARGET" -maxdepth 1 -type f -name '*trellis*sysupgrade.bin')
+[ "$found" = 1 ] || { echo "no sysupgrade image to mark" >&2; exit 1; }
 
 log "Collecting artifacts"
 find "bin/targets/$TARGET" -maxdepth 1 -type f -name '*trellis*' \( -name '*.bin' -o -name '*.itb' -o -name '*.manifest' \) \

@@ -1335,7 +1335,7 @@ function firmwareTab() {
   const picker = h('input', { type: 'file', accept: '.bin', onchange: (e) => { if (e.target.files[0]) uploadFirmware(e.target.files[0]); } });
   const uploadPanel = h('div', { class: 'panel' },
     h('h3', {}, 'Upload firmware'),
-    h('p', { class: 'muted small' }, 'Use the *-squashfs-sysupgrade.bin file from a Trellis release. The image is checked by this node\'s own sysupgrade before anything is installed.'),
+    h('p', { class: 'muted small' }, 'Use the *-squashfs-sysupgrade.bin file from a Trellis release. The image must carry the Trellis build mark, and is checked by this node\'s own sysupgrade, before anything is installed.'),
     up ? [h('p', {}, `Uploading ${up.name}`),
       h('div', { class: 'progress' }, h('span', { id: 'upbar', style: `width:${up.total ? Math.round(up.loaded / up.total * 100) : 0}%` })),
       up.error ? [h('p', { class: 'error' }, up.error), h('button', { onclick: () => { state.upload = null; renderPrimary(); } }, 'OK')] : null]
@@ -1352,6 +1352,7 @@ function firmwareTab() {
       h('dl', { class: 'kv' },
         h('dt', {}, 'Size'), h('dd', {}, fmtBytes(img.size)),
         h('dt', {}, 'SHA-256'), h('dd', { class: 'mono wrap small' }, img.sha256),
+        h('dt', {}, 'Trellis'), h('dd', { class: i.trellis ? '' : 'bad' }, i.trellis || 'none: not a Trellis build'),
         h('dt', {}, 'Build'), h('dd', {}, [i.dist, i.version, i.revision].filter(Boolean).join(' ') || '-'),
         h('dt', {}, 'Boards'), h('dd', {}, (i.devices || []).join(', ') || '-')),
       i.problem ? h('p', { class: 'error small' }, i.problem) : null,

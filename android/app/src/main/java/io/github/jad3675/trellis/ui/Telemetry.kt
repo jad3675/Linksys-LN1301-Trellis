@@ -69,18 +69,19 @@ fun bandSplit(clients: List<Client>): String {
     return (byBand.map { "${it.value} on ${bandName(it.key)}" } + listOfNotNull(if (wired > 0) "$wired wired" else null)).joinToString(", ")
 }
 
-private val eventLabels = mapOf(
-    "node_down" to ("Node down" to Bad), "node_up" to ("Node up" to Ok),
-    "backhaul_degraded" to ("Backhaul degraded" to Warn), "backhaul_recovered" to ("Backhaul recovered" to Ok),
-    "node_joined" to ("Node joined" to Color(0xFF2F6FDE)), "node_removed" to ("Node removed" to Color.Gray),
-    "primary_changed" to ("Primary changed" to Color(0xFF2F6FDE)),
-    "upgrade_started" to ("Upgrade started" to Color(0xFF2F6FDE)), "node_upgraded" to ("Node upgraded" to Ok),
-    "upgrade_failed" to ("Upgrade failed" to Bad),
+private val eventLabels: Map<String, Pair<String, (StatusColors) -> Color>> = mapOf(
+    "node_down" to ("Node down" to { it.bad }), "node_up" to ("Node up" to { it.ok }),
+    "backhaul_degraded" to ("Backhaul degraded" to { it.warn }), "backhaul_recovered" to ("Backhaul recovered" to { it.ok }),
+    "node_joined" to ("Node joined" to { it.info }), "node_removed" to ("Node removed" to { it.idle }),
+    "primary_changed" to ("Primary changed" to { it.info }),
+    "upgrade_started" to ("Upgrade started" to { it.info }), "node_upgraded" to ("Node upgraded" to { it.ok }),
+    "upgrade_failed" to ("Upgrade failed" to { it.bad }),
 )
 
 @Composable
 fun EventRow(e: Event) {
-    val (label, color) = eventLabels[e.kind] ?: (e.kind to Color.Gray)
+    val (label, role) = eventLabels[e.kind] ?: (e.kind to { c: StatusColors -> c.idle })
+    val color = role(LocalStatus.current)
     Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(ago(e.at), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -153,7 +154,7 @@ private fun NodeClients(n: NodeView, vm: AppViewModel) {
                 Column(Modifier.weight(1f)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(c.hostname.ifBlank { c.mac }, style = MaterialTheme.typography.bodyMedium)
-                        if (c.idle) Pill("idle", Color.Gray)
+                        if (c.idle) Pill("idle", Idle)
                     }
                     Text(
                         listOf(c.ip, if (c.wired) "Wired · ${c.ifname}" else "${c.ssid} · ${bandName(c.band)}").filter { it.isNotBlank() }.joinToString(" · "),
@@ -253,8 +254,8 @@ private fun ClientCard(c: ClientView) {
                 Column(Modifier.weight(1f)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(c.hostname.ifBlank { c.mac }, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        if (c.idle) Pill("idle ${fmtAgoMs(c.inactive)}", Color.Gray)
-                        if (c.roams > 0) Pill("${c.roams} roam${if (c.roams == 1) "" else "s"}", Color(0xFF2F6FDE))
+                        if (c.idle) Pill("idle ${fmtAgoMs(c.inactive)}", Idle)
+                        if (c.roams > 0) Pill("${c.roams} roam${if (c.roams == 1) "" else "s"}", Info)
                     }
                     if (c.hostname.isNotBlank()) Text(c.mac, style = MaterialTheme.typography.labelSmall, fontFamily = FontFamily.Monospace)
                 }
@@ -343,7 +344,7 @@ fun MoreTab(vm: AppViewModel) {
         Triple(Tab.Settings, Icons.Filled.Settings, "Network, radios, mesh backhaul, SSH"),
         Triple(Tab.Snmp, Icons.Filled.MonitorHeart, "Polling, traps, MIB"),
         Triple(Tab.Firmware, Icons.Filled.SystemUpdate, "Upgrade every node from the primary"),
-        Triple(Tab.Account, Icons.Filled.AccountCircle, "Admin password, this phone"),
+        Triple(Tab.Account, Icons.Filled.AccountCircle, "Admin password, theme, this phone"),
     )
     LazyColumn(contentPadding = PaddingValues(vertical = 8.dp)) {
         items(entries) { (tab, icon, sub) ->

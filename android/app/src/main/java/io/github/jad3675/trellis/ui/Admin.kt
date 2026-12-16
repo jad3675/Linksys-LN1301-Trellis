@@ -135,12 +135,13 @@ fun SnmpTab(view: DashboardView, trapTest: String?, vm: AppViewModel) {
 
 // ------------------------------------------------------------------ firmware
 
+@Composable
 private fun stateColor(s: String) = when (s) {
     "done" -> Ok
     "failed" -> Bad
     "skipped" -> Warn
-    "queued", "cancelled" -> Color.Gray
-    else -> Color(0xFF2F6FDE)
+    "queued", "cancelled" -> Idle
+    else -> Info
 }
 
 @Composable

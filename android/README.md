@@ -15,6 +15,9 @@ the web UI does:
   targets and a test trap), Firmware (upload an image, roll it out across the
   mesh, watch progress, stop after the current node) and the password.
 
+The theme follows the system by default; Light or Dark can be forced from
+the ⋮ menu or More → Account. It is a setting on the phone, not the network.
+
 A member node shows its own status and last-hour graphs, plus promote and leave.
 
 Clients, graphs, events and SNMP need nodes on 0.2.0 or newer; wired clients

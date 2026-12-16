@@ -1,6 +1,8 @@
 package io.github.jad3675.trellis
 
+import android.graphics.Color
 import android.os.Bundle
+import androidx.activity.SystemBarStyle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -27,6 +29,7 @@ import io.github.jad3675.trellis.ui.PrimaryScreen
 import io.github.jad3675.trellis.ui.Screen
 import io.github.jad3675.trellis.ui.SetupScreen
 import io.github.jad3675.trellis.ui.TrellisTheme
+import io.github.jad3675.trellis.ui.isDark
 import io.github.jad3675.trellis.ui.TrustDialog
 
 class MainActivity : ComponentActivity() {
@@ -36,8 +39,16 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            TrellisTheme {
-                val state by vm.state.collectAsStateWithLifecycle()
+            val state by vm.state.collectAsStateWithLifecycle()
+            val dark = state.theme.isDark()
+            // Status and navigation bar icons follow the app's theme, which
+            // can differ from the system's when the user forces one.
+            DisposableEffect(dark) {
+                val bars = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT) { dark }
+                enableEdgeToEdge(statusBarStyle = bars, navigationBarStyle = bars)
+                onDispose {}
+            }
+            TrellisTheme(dark) {
                 val snackbar = remember { SnackbarHostState() }
                 val found by vm.found.collectAsStateWithLifecycle()
                 val discovering = state.screen is Screen.Connect || state.screen is Screen.Trust

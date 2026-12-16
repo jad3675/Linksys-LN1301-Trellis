@@ -46,10 +46,6 @@ import kotlin.math.log10
 import kotlin.math.pow
 import kotlin.math.roundToInt
 
-val Palette = listOf(
-    Color(0xFF2F6FDE), Color(0xFF1F9D55), Color(0xFFC27C0E), Color(0xFFD1343E),
-    Color(0xFF7B4FD6), Color(0xFF0E9AA7), Color(0xFFB84D8F), Color(0xFF6B7A35),
-)
 
 data class Series(val name: String, val pts: List<Double?>, val color: Color? = null)
 
@@ -88,14 +84,14 @@ fun fmtAgoMs(ms: Long): String {
 
 fun bandName(b: String) = when (b) { "2g" -> "2.4 GHz"; "5g" -> "5 GHz"; else -> b }
 
-fun tqColor(tq: Int) = when { tq >= 200 -> Ok; tq >= 150 -> Warn; tq > 0 -> Bad; else -> Color.Gray }
-fun sigColor(dbm: Int) = when { dbm == 0 -> Color.Gray; dbm >= -60 -> Ok; dbm >= -72 -> Warn; else -> Bad }
+fun tqColor(tq: Int, c: StatusColors) = when { tq >= 200 -> c.ok; tq >= 150 -> c.warn; tq > 0 -> c.bad; else -> c.idle }
+fun sigColor(dbm: Int, c: StatusColors) = when { dbm == 0 -> c.idle; dbm >= -60 -> c.ok; dbm >= -72 -> c.warn; else -> c.bad }
 
 @Composable
 fun SignalBar(dbm: Int, modifier: Modifier = Modifier) {
     val pct = if (dbm == 0) 0f else ((dbm + 95) / 55f).coerceIn(0.05f, 1f)
     Box(modifier.size(46.dp, 6.dp).background(MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(3.dp))) {
-        Box(Modifier.fillMaxWidth(pct).height(6.dp).background(sigColor(dbm), RoundedCornerShape(3.dp)))
+        Box(Modifier.fillMaxWidth(pct).height(6.dp).background(sigColor(dbm, LocalStatus.current), RoundedCornerShape(3.dp)))
     }
 }
 
@@ -141,7 +137,8 @@ fun LineChart(
     hi = ceil(hi / st) * st
     if (clamp) { if (min != null) lo = maxOf(lo, min); if (max != null) hi = minOf(hi, max) }
 
-    val colors = series.mapIndexed { i, s -> s.color ?: Palette[i % Palette.size] }
+    val palette = LocalStatus.current.palette
+    val colors = series.mapIndexed { i, s -> s.color ?: palette[i % palette.size] }
     val measurer = rememberTextMeasurer()
     val axisColor = MaterialTheme.colorScheme.onSurfaceVariant
     val gridColor = MaterialTheme.colorScheme.outlineVariant

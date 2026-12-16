@@ -76,6 +76,8 @@ fun PrimaryScreen(view: DashboardView, state: UiState, vm: AppViewModel, snackba
         onDispose { vm.stopPolling() }
     }
     BackHandler(enabled = state.tab.inMore) { vm.selectTab(Tab.More) }
+    var themeDialog by remember { mutableStateOf(false) }
+    if (themeDialog) ThemeDialog(state.theme, vm::setTheme) { themeDialog = false }
     Scaffold(
         topBar = {
             TopAppBar(
@@ -94,6 +96,7 @@ fun PrimaryScreen(view: DashboardView, state: UiState, vm: AppViewModel, snackba
                     IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "Menu") }
                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                         DropdownMenuItem(text = { Text("Refresh") }, onClick = { menu = false; vm.refresh() })
+                        DropdownMenuItem(text = { Text("Theme") }, onClick = { menu = false; themeDialog = true })
                         DropdownMenuItem(text = { Text("Sign out") }, onClick = { menu = false; vm.logout() })
                         DropdownMenuItem(text = { Text("Use a different node") }, onClick = { menu = false; vm.disconnect() })
                     }
@@ -129,7 +132,7 @@ fun PrimaryScreen(view: DashboardView, state: UiState, vm: AppViewModel, snackba
                 Tab.Settings -> SettingsTab(view, vm)
                 Tab.Snmp -> SnmpTab(view, state.trapTest, vm)
                 Tab.Firmware -> FirmwareTab(view, state, vm)
-                Tab.Account -> AccountTab(vm)
+                Tab.Account -> AccountTab(vm, state.theme)
             }
         }
     }
@@ -212,7 +215,7 @@ private fun NodeCard(n: NodeView, version: Long, onEdit: () -> Unit, onGraphs: (
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 2.dp)) {
                     Box(
                         Modifier.width((4 + pct * 0.6).dp).height(8.dp)
-                            .background(tqColor(nb.tq), RoundedCornerShape(3.dp)),
+                            .background(tqColor(nb.tq, LocalStatus.current), RoundedCornerShape(3.dp)),
                     )
                     Text(
                         "  ${nb.name.ifBlank { nb.mac }} · $pct%" + (if (nb.signal != 0) " · ${nb.signal} dBm" else "") +
@@ -415,7 +418,7 @@ private fun SettingsTab(view: DashboardView, vm: AppViewModel) {
 // ------------------------------------------------------------------ account
 
 @Composable
-private fun AccountTab(vm: AppViewModel) {
+private fun AccountTab(vm: AppViewModel, theme: ThemeMode) {
     var cur by remember { mutableStateOf("") }
     var n1 by remember { mutableStateOf("") }
     var n2 by remember { mutableStateOf("") }
@@ -431,6 +434,9 @@ private fun AccountTab(vm: AppViewModel) {
                 onClick = { vm.changePassword(cur, n1); cur = ""; n1 = ""; n2 = "" },
                 enabled = cur.isNotEmpty() && n1.isNotEmpty() && !mismatch,
             ) { Text("Change password") }
+        }
+        Section("Appearance") {
+            ThemeChoices(theme, vm::setTheme)
         }
         Section("This phone") {
             Text("Forget the node address, trusted node identities and the saved password.", style = MaterialTheme.typography.bodySmall)

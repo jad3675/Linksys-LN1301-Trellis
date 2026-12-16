@@ -211,6 +211,7 @@ fun MemberScreen(
     onPromote: () -> Unit,
     onLeave: () -> Unit,
     onLogout: () -> Unit,
+    metrics: io.github.jad3675.trellis.net.Metrics? = null,
 ) {
     var confirmPromote by remember { mutableStateOf(false) }
     var confirmLeave by remember { mutableStateOf(false) }
@@ -236,10 +237,16 @@ fun MemberScreen(
             KeyValue("Uptime", uptime(st?.uptime ?: 0))
             KeyValue("Wired", st?.wired?.joinToString(", ").orEmpty().ifBlank { "no" })
             KeyValue("Mesh links", (st?.neighbors?.size ?: 0).toString())
-            KeyValue("Clients", (st?.clients?.size ?: 0).toString())
+            val cl = st?.clients.orEmpty()
+            KeyValue("Clients", "${cl.count { !it.idle }}" + bandSplit(cl).let { if (it.isNotBlank()) " · $it" else "" })
+            KeyValue("Firmware", r.firmware.ifBlank { "unknown" })
             KeyValue("Node ID", groupId(local.node), mono = true)
             if (r.applyError.isNotBlank()) Text("Apply error: ${r.applyError}", color = Bad)
             r.warnings.forEach { Text(it, color = Warn, style = MaterialTheme.typography.bodySmall) }
+        }
+        if (metrics != null) {
+            Text("Last hour", style = MaterialTheme.typography.titleSmall)
+            MetricsCharts(metrics, local.meshPeers.associate { it.mac.lowercase() to it.name })
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = onRefresh, enabled = !busy) { Text("Refresh") }

@@ -12,8 +12,11 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
+import okio.BufferedSink
 import java.io.IOException
+import java.io.InputStream
 import java.util.concurrent.TimeUnit
 import javax.net.ssl.SSLContext
 
@@ -74,12 +77,18 @@ class TrellisApi(host: String, isTrusted: (String) -> Boolean) {
             .build()
     }
 
+    // Same client, with room for a 20 MB upload over Wi-Fi.
+    private val uploadClient: OkHttpClient by lazy {
+        client.newBuilder().writeTimeout(10, TimeUnit.MINUTES).readTimeout(2, TimeUnit.MINUTES).callTimeout(15, TimeUnit.MINUTES).build()
+    }
+
     private suspend fun <T> call(method: String, path: String, body: String?, out: KSerializer<T>?): T? =
         withContext(Dispatchers.IO) {
             val rb = body?.toRequestBody(JSON)
                 ?: if (method == "GET") null else "".toRequestBody(JSON)
+            val (p, q) = path.split("?", limit = 2).let { it[0] to it.getOrNull(1) }
             val req = Request.Builder()
-                .url(base.newBuilder().encodedPath(path).build())
+                .url(base.newBuilder().encodedPath(p).encodedQuery(q).build())
                 .method(method, rb)
                 .header("X-Trellis", "1")
                 .header("Accept", "application/json")
@@ -118,11 +127,64 @@ class TrellisApi(host: String, isTrusted: (String) -> Boolean) {
     suspend fun changePassword(current: String, new: String) {
         send("POST", "/api/password", enc(PasswordChange.serializer(), PasswordChange(current, new)))
     }
+    suspend fun clients(): ClientList = call("GET", "/api/clients", null, ClientList.serializer())!!
+    suspend fun events(): List<Event> = call("GET", "/api/events", null, EventList.serializer())!!.events
+
+    /** History of [node] ("" = the node answering) for range "1h" or "24h". */
+    suspend fun metrics(node: String, range: String): Metrics =
+        call("GET", "/api/metrics?node=$node&range=$range", null, Metrics.serializer())!!
+
+    suspend fun saveSnmp(s: Snmp) { send("PUT", "/api/snmp", enc(Snmp.serializer(), s)) }
+    suspend fun snmpTest(): TrapTestResult = call("POST", "/api/snmp/test", null, TrapTestResult.serializer())!!
+
+    suspend fun firmware(): UpgradeStatus = call("GET", "/api/firmware", null, UpgradeStatus.serializer())!!
+    suspend fun discardFirmware() { send("DELETE", "/api/firmware", null) }
+    suspend fun startUpgrade(includeSelf: Boolean): UpgradeStatus =
+        call("POST", "/api/firmware/upgrade", enc(UpgradeStart.serializer(), UpgradeStart(includeSelf)), UpgradeStatus.serializer())!!
+    suspend fun cancelUpgrade(): UpgradeStatus = call("POST", "/api/firmware/cancel", null, UpgradeStatus.serializer())!!
+
+    /**
+     * Streams a firmware image to the primary as the raw request body.
+     * [open] is called once; [progress] gets bytes sent so far.
+     */
+    suspend fun uploadFirmware(name: String, size: Long, open: () -> InputStream, progress: (Long) -> Unit): FirmwareImage =
+        withContext(Dispatchers.IO) {
+            val body = object : RequestBody() {
+                override fun contentType() = OCTETS
+                override fun contentLength() = size
+                override fun writeTo(sink: BufferedSink) {
+                    open().use { input ->
+                        val buf = ByteArray(64 * 1024)
+                        var sent = 0L
+                        while (true) {
+                            val n = input.read(buf)
+                            if (n < 0) break
+                            sink.write(buf, 0, n)
+                            sent += n
+                            progress(sent)
+                        }
+                    }
+                }
+            }
+            val url = base.newBuilder().encodedPath("/api/firmware").addQueryParameter("name", name).build()
+            val req = Request.Builder().url(url).put(body).header("X-Trellis", "1").header("Accept", "application/json").build()
+            uploadClient.newCall(req).execute().use { resp ->
+                val text = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) {
+                    val msg = runCatching { TrellisJson.decodeFromString(ErrorBody.serializer(), text).error }
+                        .getOrNull().takeUnless { it.isNullOrBlank() } ?: "HTTP ${resp.code}"
+                    throw ApiException(resp.code, msg)
+                }
+                TrellisJson.decodeFromString(FirmwareImage.serializer(), text)
+            }
+        }
+
     suspend fun promote(): Info = call("POST", "/api/promote", null, Info.serializer())!!
     suspend fun leave(): Info = call("POST", "/api/leave", null, Info.serializer())!!
 
     companion object {
         private val JSON = "application/json".toMediaType()
+        private val OCTETS = "application/octet-stream".toMediaType()
 
         /** Accepts "10.0.0.5", "node.lan:8443", "https://x/" and similar. */
         fun normalize(host: String): HttpUrl {

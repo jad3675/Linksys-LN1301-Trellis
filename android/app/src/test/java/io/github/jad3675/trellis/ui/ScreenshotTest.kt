@@ -8,7 +8,11 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onRoot
 import androidx.test.core.app.ApplicationProvider
 import com.github.takahirom.roborazzi.captureRoboImage
+import io.github.jad3675.trellis.net.ClientList
 import io.github.jad3675.trellis.net.DashboardView
+import io.github.jad3675.trellis.net.EventList
+import io.github.jad3675.trellis.net.Metrics
+import io.github.jad3675.trellis.net.UpgradeStatus
 import io.github.jad3675.trellis.net.FoundNode
 import io.github.jad3675.trellis.net.Info
 import io.github.jad3675.trellis.net.LocalStatus
@@ -39,25 +43,42 @@ class ScreenshotTest {
         return v.copy(pending = listOf(Pending(id = "4a6e86f51b830b024207446ddbe24cab", name = "trellis-4a6e86f5", addr = "10.9.0.2:42530")))
     }
 
-    private fun primary(tab: Tab, file: String) {
+    private fun primary(tab: Tab, file: String, view: DashboardView = dashboard(), state: UiState = UiState(tab = tab)) {
         val vm = AppViewModel(ApplicationProvider.getApplicationContext<Application>())
         rule.setContent {
             TrellisTheme {
-                PrimaryScreen(dashboard(), UiState(tab = tab), vm, remember { SnackbarHostState() })
+                PrimaryScreen(view, state, vm, remember { SnackbarHostState() })
             }
         }
         rule.onRoot().captureRoboImage("build/outputs/roborazzi/$file.png")
     }
 
-    @Test fun nodes() = primary(Tab.Nodes, "1-nodes")
+    // 0.3.0 fixtures, generated from the daemon's Go types.
+    private fun view2() = TrellisJson.decodeFromString(DashboardView.serializer(), res("view2.json"))
+    private fun eventList() = TrellisJson.decodeFromString(EventList.serializer(), res("events.json")).events
+
+    @Test fun nodes() = primary(Tab.Nodes, "1-nodes", view2())
     @Test fun wifi() = primary(Tab.Wifi, "2-wifi")
     @Test fun settings() = primary(Tab.Settings, "3-settings")
+    @Test fun overview() = primary(Tab.Overview, "7-overview", view2(), UiState(tab = Tab.Overview, events = eventList()))
+    @Test fun clients() = primary(Tab.Clients, "8-clients", view2(),
+        UiState(tab = Tab.Clients, clients = TrellisJson.decodeFromString(ClientList.serializer(), res("clients.json"))))
+    @Test fun graphs() {
+        val v = view2()
+        primary(Tab.Graphs, "9-graphs", v, UiState(tab = Tab.Graphs, graphNode = v.self, metricsKey = "${v.self}|1h",
+            metrics = TrellisJson.decodeFromString(Metrics.serializer(), res("metrics.json"))))
+    }
+    @Test fun events() = primary(Tab.Events, "10-events", view2(), UiState(tab = Tab.Events, events = eventList()))
+    @Test fun more() = primary(Tab.More, "11-more", view2())
+    @Test fun snmp() = primary(Tab.Snmp, "12-snmp", view2())
+    @Test fun firmware() = primary(Tab.Firmware, "13-firmware", view2(),
+        UiState(tab = Tab.Firmware, firmware = TrellisJson.decodeFromString(UpgradeStatus.serializer(), res("firmware.json"))))
 
     @Test
     fun member() {
-        val local = TrellisJson.decodeFromString(LocalStatus.serializer(), res("local.json"))
-            .copy(role = "member", primaryName = "office", primaryUrl = "https://192.168.88.20:443/")
-        rule.setContent { TrellisTheme { Surface { MemberScreen(local, false, {}, {}, {}, {}, {}) } } }
+        val local = TrellisJson.decodeFromString(LocalStatus.serializer(), res("local2.json"))
+        val m = TrellisJson.decodeFromString(Metrics.serializer(), res("metrics.json"))
+        rule.setContent { TrellisTheme { Surface { MemberScreen(local, false, {}, {}, {}, {}, {}, metrics = m) } } }
         rule.onRoot().captureRoboImage("build/outputs/roborazzi/4-member.png")
     }
 

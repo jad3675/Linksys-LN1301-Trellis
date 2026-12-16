@@ -1,0 +1,48 @@
+{
+ "image": {
+  "name": "openwrt-25.12.6-trellis-qualcommax-ipq807x-linksys_mx4300-squashfs-sysupgrade.bin",
+  "size": 16988430,
+  "sha256": "c2097b25d54e9b18a1c3f0b2d4e6f8091a2b3c4d5e6f708192a3b4c5d6e7f809",
+  "uploaded": "2026-12-16T03:20:00Z",
+  "info": {
+   "dist": "OpenWrt",
+   "version": "25.12.6",
+   "revision": "r33311-981c978eff",
+   "target": "qualcommax/ipq807x",
+   "devices": [
+    "linksys,mx4300"
+   ],
+   "valid": true
+  }
+ },
+ "running": true,
+ "started": "2026-12-16T03:21:00Z",
+ "nodes": [
+  {
+   "node": "af566440bb0499eb2aeb11f6e89a0c22",
+   "name": "garage",
+   "state": "done",
+   "from": "0.3.0-r1",
+   "to": "0.3.1-r1",
+   "started": "0001-01-01T00:00:00Z",
+   "finished": "0001-01-01T00:00:00Z"
+  },
+  {
+   "node": "2ef53ee1aa0499eb2aeb11f6e89a0c11",
+   "name": "upstairs",
+   "state": "downloading",
+   "from": "0.3.0-r1",
+   "started": "0001-01-01T00:00:00Z",
+   "finished": "0001-01-01T00:00:00Z"
+  },
+  {
+   "node": "f803b6da0499eb2aeb11f6e89a0cf376",
+   "name": "office",
+   "state": "queued",
+   "from": "0.3.0-r1",
+   "started": "0001-01-01T00:00:00Z",
+   "finished": "0001-01-01T00:00:00Z"
+  }
+ ],
+ "self": "f803b6da0499eb2aeb11f6e89a0cf376"
+}

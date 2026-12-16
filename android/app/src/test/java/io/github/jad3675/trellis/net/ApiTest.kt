@@ -72,6 +72,41 @@ class ApiTest {
     }
 
     @Test
+    fun metricsQueryAndFirmwareUpload() = runBlocking {
+        val id = nodeIdOf(cert.certificate)
+        val api = TrellisApi(host()) { it == id }
+        server.enqueue(MockResponse().setBody("""{"range":"24h","step":60,"start":1,"series":{"cpu":[1.5,null]}}"""))
+        server.enqueue(MockResponse().setBody("""{"name":"trellis.bin","size":300000,"sha256":"ab","info":{"valid":true}}"""))
+        server.enqueue(MockResponse().setResponseCode(409).setBody("""{"error":"an upgrade is in progress"}"""))
+
+        val m = api.metrics("f803b6da", "24h")
+        assertEquals(listOf(1.5, null), m.series["cpu"])
+
+        val data = ByteArray(300_000) { (it % 251).toByte() }
+        var last = 0L
+        val img = api.uploadFirmware("trellis x.bin", data.size.toLong(), { data.inputStream() }) { last = it }
+        assertEquals(true, img.info?.valid)
+        assertEquals(data.size.toLong(), last)
+        try {
+            api.uploadFirmware("again.bin", 3, { byteArrayOf(1, 2, 3).inputStream() }) {}
+            fail("expected ApiException")
+        } catch (e: ApiException) {
+            assertEquals(409, e.status)
+            assertEquals("an upgrade is in progress", e.message)
+        }
+
+        val get = server.takeRequest()
+        assertEquals("/api/metrics?node=f803b6da&range=24h", get.path)
+        val put = server.takeRequest()
+        assertEquals("PUT", put.method)
+        assertEquals("/api/firmware?name=trellis%20x.bin", put.path)
+        assertEquals("1", put.getHeader("X-Trellis"))
+        assertEquals("application/octet-stream", put.getHeader("Content-Type"))
+        assertEquals(data.size.toLong(), put.bodySize)
+        assert(put.body.readByteArray().contentEquals(data))
+    }
+
+    @Test
     fun normalizesAddresses() {
         assertEquals("https://10.0.0.5/", TrellisApi.normalize("10.0.0.5").toString())
         assertEquals("https://node.lan:8443/", TrellisApi.normalize(" http://node.lan:8443/x ").toString())

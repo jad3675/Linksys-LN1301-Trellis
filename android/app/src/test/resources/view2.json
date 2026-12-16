@@ -1,0 +1,489 @@
+{
+ "self": "f803b6da0499eb2aeb11f6e89a0cf376",
+ "cluster": {
+  "id": "c1",
+  "name": "Home",
+  "version": 14,
+  "epoch": 1,
+  "primary": "f803b6da0499eb2aeb11f6e89a0cf376",
+  "backhaul_gen": 1,
+  "admin_hash": "",
+  "country": "US",
+  "roaming": true,
+  "backhaul": {
+   "mesh_id": "trellis-9f2c",
+   "key": "vDLKwxX2shbNZfvEm3zVVDNDyP5U3np8",
+   "channel": 149,
+   "width": 80
+  },
+  "radios": {
+   "channel_2g": "auto",
+   "channel_5g": "auto",
+   "width_2g": 20,
+   "width_5g": 80
+  },
+  "ssids": [
+   {
+    "id": "a1",
+    "name": "HomeNet",
+    "security": "wpa2-wpa3",
+    "bands": [
+     "2g",
+     "5g"
+    ],
+    "vlan": 0
+   }
+  ],
+  "nodes": [
+   {
+    "id": "f803b6da0499eb2aeb11f6e89a0cf376",
+    "name": "office",
+    "added": "0001-01-01T00:00:00Z"
+   },
+   {
+    "id": "2ef53ee1aa0499eb2aeb11f6e89a0c11",
+    "name": "upstairs",
+    "added": "0001-01-01T00:00:00Z"
+   },
+   {
+    "id": "af566440bb0499eb2aeb11f6e89a0c22",
+    "name": "garage",
+    "added": "0001-01-01T00:00:00Z"
+   }
+  ],
+  "snmp": {
+   "enabled": true,
+   "location": "Mt. Washington",
+   "contact": "john@example.com",
+   "user": "zabbix",
+   "v2c": true,
+   "sources": [
+    "192.168.1.10"
+   ],
+   "traps": [
+    {
+     "host": "zabbix.lan",
+     "port": 162,
+     "version": "v3"
+    }
+   ],
+   "engine_id": "80001f8805aabbccddeeff00112233"
+  }
+ },
+ "nodes": [
+  {
+   "id": "f803b6da0499eb2aeb11f6e89a0cf376",
+   "name": "office",
+   "added": "0001-01-01T00:00:00Z",
+   "primary": true,
+   "self": true,
+   "online": true,
+   "last_seen": "2026-12-16T03:29:53Z",
+   "report": {
+    "role": "member",
+    "applied_version": 14,
+    "backhaul_radio": "radio2",
+    "status": {
+     "hostname": "office",
+     "boot_id": "b1",
+     "release": "OpenWrt 25.12.6 r33311-981c978eff",
+     "uptime": 277200,
+     "load": [
+      0.21,
+      0.18,
+      0.15
+     ],
+     "mem_total": 536870912,
+     "mem_avail": 314572800,
+     "ipv4": [
+      "192.168.1.58"
+     ],
+     "wired": [
+      "wan",
+      "lan1"
+     ],
+     "mesh_macs": [
+      "02:00:00:aa:01:16"
+     ],
+     "neighbors": [
+      {
+       "mac": "02:00:00:bb:02:2c",
+       "iface": "tr-mesh",
+       "last_seen_ms": 0,
+       "tq": 255,
+       "signal": -69,
+       "tx_rate": 864.6,
+       "rx_rate": 720.6
+      },
+      {
+       "mac": "02:00:00:bb:03:10",
+       "iface": "tr-mesh",
+       "last_seen_ms": 0,
+       "tq": 198,
+       "signal": -74,
+       "tx_rate": 432.3,
+       "rx_rate": 390
+      }
+     ],
+     "clients": [
+      {
+       "mac": "a4:83:e7:11:22:33",
+       "ifname": "phy1-ap0",
+       "ssid": "HomeNet",
+       "band": "5g",
+       "signal": -52,
+       "tx_rate": 1200.9,
+       "rx_rate": 864,
+       "tx_bytes": 108000000,
+       "rx_bytes": 16200000,
+       "tx_bps": 12500000,
+       "rx_bps": 1100000,
+       "connected": 5400,
+       "inactive": 0,
+       "ip": "192.168.1.45",
+       "hostname": "johns-pixel"
+      },
+      {
+       "mac": "3c:22:fb:aa:bb:cc",
+       "ifname": "phy1-ap0",
+       "ssid": "HomeNet",
+       "band": "5g",
+       "signal": -58,
+       "tx_rate": 960.7,
+       "rx_rate": 720.6,
+       "tx_bytes": 288000000,
+       "rx_bytes": 43200000,
+       "tx_bps": 48200000,
+       "rx_bps": 3400000,
+       "connected": 14400,
+       "inactive": 0,
+       "ip": "192.168.1.61",
+       "hostname": "MacBook-Pro"
+      },
+      {
+       "mac": "f0:d5:bf:01:02:03",
+       "ifname": "phy1-ap0",
+       "ssid": "HomeNet",
+       "band": "2g",
+       "signal": -64,
+       "tx_rate": 72.2,
+       "rx_rate": 65,
+       "tx_bytes": 1720000000,
+       "rx_bytes": 258000000,
+       "tx_bps": 800,
+       "rx_bps": 2200,
+       "connected": 86000,
+       "inactive": 0,
+       "ip": "192.168.1.80",
+       "hostname": "ecobee"
+      },
+      {
+       "mac": "00:11:32:aa:bb:01",
+       "ifname": "lan1",
+       "tx_bytes": 0,
+       "rx_bytes": 0,
+       "tx_bps": 0,
+       "rx_bps": 0,
+       "connected": 250000,
+       "inactive": 0,
+       "ip": "192.168.1.20",
+       "hostname": "synology-nas",
+       "wired": true,
+       "speed": 1000
+      },
+      {
+       "mac": "30:05:5c:12:34:56",
+       "ifname": "lan1",
+       "tx_bytes": 0,
+       "rx_bytes": 0,
+       "tx_bps": 0,
+       "rx_bps": 0,
+       "connected": 90000,
+       "inactive": 10800000,
+       "ip": "192.168.1.31",
+       "hostname": "brother-printer",
+       "wired": true,
+       "speed": 1000,
+       "idle": true
+      }
+     ],
+     "ifaces": [
+      {
+       "ifname": "phy1-ap0",
+       "role": "ap",
+       "ssid": "HomeNet",
+       "band": "2g",
+       "channel": 11,
+       "width": 20,
+       "up": true,
+       "clients": 1
+      },
+      {
+       "ifname": "phy0-ap0",
+       "role": "ap",
+       "ssid": "HomeNet",
+       "band": "5g",
+       "channel": 64,
+       "width": 80,
+       "up": true,
+       "clients": 2
+      },
+      {
+       "ifname": "tr-mesh",
+       "role": "mesh",
+       "band": "5g",
+       "channel": 149,
+       "width": 80,
+       "up": true,
+       "clients": 0
+      }
+     ],
+     "port_speed": {
+      "lan1": 1000,
+      "wan": 1000
+     },
+     "cpu_pct": 7.5
+    },
+    "firmware": "0.3.0-r1"
+   },
+   "neighbors": [
+    {
+     "mac": "02:00:00:bb:02:2c",
+     "node": "2ef53ee1aa0499eb2aeb11f6e89a0c11",
+     "name": "upstairs",
+     "tq": 255,
+     "signal": -69,
+     "tx_rate": 864.6,
+     "rx_rate": 720.6,
+     "iface": "tr-mesh"
+    },
+    {
+     "mac": "02:00:00:bb:03:10",
+     "node": "af566440bb0499eb2aeb11f6e89a0c22",
+     "name": "garage",
+     "tq": 198,
+     "signal": -74,
+     "tx_rate": 432.3,
+     "rx_rate": 390,
+     "iface": "tr-mesh"
+    }
+   ]
+  },
+  {
+   "id": "2ef53ee1aa0499eb2aeb11f6e89a0c11",
+   "name": "upstairs",
+   "added": "0001-01-01T00:00:00Z",
+   "primary": false,
+   "self": false,
+   "online": true,
+   "last_seen": "2026-12-16T03:29:53Z",
+   "report": {
+    "role": "member",
+    "applied_version": 14,
+    "backhaul_radio": "radio2",
+    "status": {
+     "hostname": "upstairs",
+     "release": "OpenWrt 25.12.6 r33311-981c978eff",
+     "uptime": 7200,
+     "load": [
+      0,
+      0,
+      0
+     ],
+     "mem_total": 536870912,
+     "mem_avail": 346030080,
+     "ipv4": [
+      "192.168.1.66"
+     ],
+     "wired": [
+      "lan2"
+     ],
+     "mesh_macs": [
+      "02:00:00:bb:02:2c"
+     ],
+     "neighbors": [
+      {
+       "mac": "02:00:00:aa:01:16",
+       "iface": "",
+       "last_seen_ms": 0,
+       "tq": 252,
+       "signal": -70,
+       "tx_rate": 864.6
+      },
+      {
+       "mac": "02:00:00:bb:03:10",
+       "iface": "",
+       "last_seen_ms": 0,
+       "tq": 160,
+       "signal": -78,
+       "tx_rate": 288.2
+      }
+     ],
+     "clients": [
+      {
+       "mac": "10:20:30:40:50:60",
+       "ifname": "phy1-ap0",
+       "ssid": "HomeNet",
+       "band": "5g",
+       "signal": -60,
+       "tx_rate": 720.6,
+       "rx_rate": 650,
+       "tx_bytes": 36000000,
+       "rx_bytes": 5400000,
+       "tx_bps": 6400000,
+       "rx_bps": 400000,
+       "connected": 1800,
+       "inactive": 0,
+       "ip": "10.9.0.102",
+       "hostname": "kids-ipad"
+      },
+      {
+       "mac": "b8:27:eb:de:ad:01",
+       "ifname": "lan2",
+       "tx_bytes": 0,
+       "rx_bytes": 0,
+       "tx_bps": 0,
+       "rx_bps": 0,
+       "connected": 7100,
+       "inactive": 0,
+       "ip": "192.168.1.53",
+       "hostname": "pihole",
+       "wired": true,
+       "speed": 100
+      },
+      {
+       "mac": "dc:a6:32:00:00:30",
+       "ifname": "lan2",
+       "tx_bytes": 0,
+       "rx_bytes": 0,
+       "tx_bps": 0,
+       "rx_bps": 0,
+       "connected": 3000,
+       "inactive": 0,
+       "ip": "192.168.30.12",
+       "wired": true,
+       "vlan": 30,
+       "speed": 100
+      }
+     ],
+     "cpu_pct": 4.1
+    },
+    "firmware": "0.3.0-r1"
+   },
+   "neighbors": [
+    {
+     "mac": "02:00:00:aa:01:16",
+     "node": "f803b6da0499eb2aeb11f6e89a0cf376",
+     "name": "office",
+     "tq": 252,
+     "signal": -70,
+     "tx_rate": 864.6,
+     "iface": "tr-mesh"
+    },
+    {
+     "mac": "02:00:00:bb:03:10",
+     "node": "af566440bb0499eb2aeb11f6e89a0c22",
+     "name": "garage",
+     "tq": 160,
+     "signal": -78,
+     "tx_rate": 288.2,
+     "iface": "tr-mesh"
+    }
+   ]
+  },
+  {
+   "id": "af566440bb0499eb2aeb11f6e89a0c22",
+   "name": "garage",
+   "added": "0001-01-01T00:00:00Z",
+   "primary": false,
+   "self": false,
+   "online": true,
+   "last_seen": "2026-12-16T03:29:53Z",
+   "report": {
+    "role": "member",
+    "applied_version": 14,
+    "backhaul_radio": "radio2",
+    "status": {
+     "hostname": "garage",
+     "release": "OpenWrt 25.12.6 r33311-981c978eff",
+     "uptime": 600,
+     "load": [
+      0,
+      0,
+      0
+     ],
+     "mem_total": 536870912,
+     "mem_avail": 356515840,
+     "ipv4": [
+      "192.168.1.67"
+     ],
+     "mesh_macs": [
+      "02:00:00:bb:03:10"
+     ],
+     "neighbors": [
+      {
+       "mac": "02:00:00:aa:01:16",
+       "iface": "",
+       "last_seen_ms": 0,
+       "tq": 190,
+       "signal": -75,
+       "tx_rate": 432.3
+      },
+      {
+       "mac": "02:00:00:bb:02:2c",
+       "iface": "",
+       "last_seen_ms": 0,
+       "tq": 150,
+       "signal": -79,
+       "tx_rate": 260
+      }
+     ],
+     "clients": [
+      {
+       "mac": "00:11:22:33:44:55",
+       "ifname": "phy1-ap0",
+       "ssid": "HomeNet",
+       "band": "2g",
+       "signal": -71,
+       "tx_rate": 65,
+       "rx_rate": 58.5,
+       "tx_bytes": 10000000,
+       "rx_bytes": 1500000,
+       "tx_bps": 1900000,
+       "rx_bps": 2400000,
+       "connected": 500,
+       "inactive": 0,
+       "ip": "10.9.0.120",
+       "hostname": "garage-cam"
+      }
+     ],
+     "cpu_pct": 11
+    },
+    "firmware": "0.3.0-r1"
+   },
+   "neighbors": [
+    {
+     "mac": "02:00:00:aa:01:16",
+     "node": "f803b6da0499eb2aeb11f6e89a0cf376",
+     "name": "office",
+     "tq": 190,
+     "signal": -75,
+     "tx_rate": 432.3,
+     "iface": "tr-mesh"
+    },
+    {
+     "mac": "02:00:00:bb:02:2c",
+     "node": "2ef53ee1aa0499eb2aeb11f6e89a0c11",
+     "name": "upstairs",
+     "tq": 150,
+     "signal": -79,
+     "tx_rate": 260,
+     "iface": "tr-mesh"
+    }
+   ]
+  }
+ ],
+ "pending": [],
+ "adopt_left": 0,
+ "staging": false
+}

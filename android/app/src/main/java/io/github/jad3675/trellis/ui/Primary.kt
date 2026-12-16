@@ -18,12 +18,15 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AccountCircle
+import androidx.activity.compose.BackHandler
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Dashboard
+import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.Hub
+import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Wifi
+import androidx.compose.material.icons.filled.ShowChart
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
@@ -67,16 +70,19 @@ import io.github.jad3675.trellis.net.Ssid
 @Composable
 fun PrimaryScreen(view: DashboardView, state: UiState, vm: AppViewModel, snackbar: SnackbarHostState) {
     var menu by remember { mutableStateOf(false) }
-    // Live refresh only on the Nodes tab, so edits elsewhere are never
-    // overwritten by a poll.
-    DisposableEffect(state.tab) {
-        if (state.tab == Tab.Nodes) vm.startPolling() else vm.stopPolling()
+    // The poller refreshes dashboard tabs only; forms are never overwritten.
+    DisposableEffect(Unit) {
+        vm.startPolling()
         onDispose { vm.stopPolling() }
     }
+    BackHandler(enabled = state.tab.inMore) { vm.selectTab(Tab.More) }
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(view.cluster.name, maxLines = 1) },
+                title = { Text(if (state.tab.inMore) state.tab.label else view.cluster.name, maxLines = 1) },
+                navigationIcon = {
+                    if (state.tab.inMore) IconButton(onClick = { vm.selectTab(Tab.More) }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
+                },
                 actions = {
                     if (view.adoptLeft > 0) {
                         TextButton(onClick = { vm.adopt(0) }) {
@@ -97,12 +103,14 @@ fun PrimaryScreen(view: DashboardView, state: UiState, vm: AppViewModel, snackba
         bottomBar = {
             NavigationBar {
                 listOf(
-                    Triple(Tab.Nodes, "Nodes", Icons.Filled.Hub),
-                    Triple(Tab.Wifi, "Wi-Fi", Icons.Filled.Wifi),
-                    Triple(Tab.Settings, "Settings", Icons.Filled.Settings),
-                    Triple(Tab.Account, "Account", Icons.Filled.AccountCircle),
-                ).forEach { (t, label, icon) ->
-                    NavigationBarItem(selected = state.tab == t, onClick = { vm.selectTab(t) }, icon = { Icon(icon, label) }, label = { Text(label) })
+                    Tab.Overview to Icons.Filled.Dashboard,
+                    Tab.Clients to Icons.Filled.Devices,
+                    Tab.Nodes to Icons.Filled.Hub,
+                    Tab.Graphs to Icons.Filled.ShowChart,
+                    Tab.More to Icons.Filled.Menu,
+                ).forEach { (t, icon) ->
+                    val selected = state.tab == t || (t == Tab.More && state.tab.inMore)
+                    NavigationBarItem(selected = selected, onClick = { vm.selectTab(t) }, icon = { Icon(icon, t.label) }, label = { Text(t.label) })
                 }
             }
         },
@@ -111,9 +119,16 @@ fun PrimaryScreen(view: DashboardView, state: UiState, vm: AppViewModel, snackba
         Column(Modifier.padding(pad).fillMaxSize()) {
             if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
             when (state.tab) {
+                Tab.Overview -> OverviewTab(view, state.events, vm)
+                Tab.Clients -> ClientsTab(state.clients)
                 Tab.Nodes -> NodesTab(view, vm)
+                Tab.Graphs -> GraphsTab(view, state, vm)
+                Tab.More -> MoreTab(vm)
+                Tab.Events -> EventsTab(state.events)
                 Tab.Wifi -> WifiTab(view, vm)
                 Tab.Settings -> SettingsTab(view, vm)
+                Tab.Snmp -> SnmpTab(view, state.trapTest, vm)
+                Tab.Firmware -> FirmwareTab(view, state, vm)
                 Tab.Account -> AccountTab(vm)
             }
         }
@@ -157,6 +172,7 @@ private fun NodesTab(view: DashboardView, vm: AppViewModel) {
             NodeCard(
                 n, view.cluster.version,
                 onEdit = { editing = n },
+                onGraphs = { vm.showGraphs(n.id) },
                 onReboot = { confirm = "Reboot ${n.name}?" to { vm.reboot(n.id) } },
                 onRemove = { confirm = "Remove ${n.name}? It resets itself and waits to be adopted again." to { vm.forget(n.id) } },
             )
@@ -167,7 +183,7 @@ private fun NodesTab(view: DashboardView, vm: AppViewModel) {
 }
 
 @Composable
-private fun NodeCard(n: NodeView, version: Long, onEdit: () -> Unit, onReboot: () -> Unit, onRemove: () -> Unit) {
+private fun NodeCard(n: NodeView, version: Long, onEdit: () -> Unit, onGraphs: () -> Unit, onReboot: () -> Unit, onRemove: () -> Unit) {
     val r = n.report
     val st = r?.status
     Section {
@@ -182,8 +198,10 @@ private fun NodeCard(n: NodeView, version: Long, onEdit: () -> Unit, onReboot: (
         KeyValue("Address", st?.ipv4?.joinToString(", ").orEmpty())
         KeyValue("Uplink", if (st?.wired?.isNotEmpty() == true) "wired (${st.wired.joinToString(", ")})" else "mesh only")
         KeyValue("Uptime", uptime(st?.uptime ?: 0))
-        KeyValue("Load", st?.load?.joinToString(" ") { "%.2f".format(it) }.orEmpty())
-        KeyValue("Clients", (st?.clients?.size ?: 0).toString())
+        KeyValue("CPU", if (st != null) "${st.cpuPct.toInt()}% · load " + st.load.joinToString(" ") { "%.2f".format(it) } else "")
+        KeyValue("Memory", if (st != null && st.memTotal > 0) "${(st.memTotal - st.memAvail) * 100 / st.memTotal}% of ${fmtBytes(st.memTotal)}" else "")
+        val cl = st?.clients.orEmpty()
+        KeyValue("Clients", "${cl.count { !it.idle }}" + bandSplit(cl).let { if (it.isNotBlank()) " · $it" else "" })
         KeyValue("Backhaul", r?.backhaulRadio?.let { it + if (r.sharedRadio) " (shared)" else "" }.orEmpty())
         KeyValue("Radios", st?.ifaces?.filter { it.channel > 0 }?.joinToString("  ") { "${it.ifname} ch${it.channel}/${it.width}" }.orEmpty())
         if (n.neighbors.isEmpty()) {
@@ -194,19 +212,25 @@ private fun NodeCard(n: NodeView, version: Long, onEdit: () -> Unit, onReboot: (
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 2.dp)) {
                     Box(
                         Modifier.width((4 + pct * 0.6).dp).height(8.dp)
-                            .background(if (pct >= 60) Ok else if (pct >= 30) Warn else Bad, RoundedCornerShape(3.dp)),
+                            .background(tqColor(nb.tq), RoundedCornerShape(3.dp)),
                     )
-                    Text("  ${nb.name.ifBlank { nb.mac }} · $pct%", style = MaterialTheme.typography.bodySmall)
+                    Text(
+                        "  ${nb.name.ifBlank { nb.mac }} · $pct%" + (if (nb.signal != 0) " · ${nb.signal} dBm" else "") +
+                            (if (nb.txRate > 0) " · ${nb.txRate.toInt()} Mb/s" else ""),
+                        style = MaterialTheme.typography.bodySmall,
+                    )
                 }
             }
         }
         KeyValue("Last report", if (n.self) "this node" else ago(n.lastSeen))
+        KeyValue("Firmware", r?.firmware?.ifBlank { "unknown" } ?: "unknown")
         KeyValue("Release", st?.release.orEmpty())
         KeyValue("Node ID", groupId(n.id), mono = true)
         if (r?.applyError?.isNotBlank() == true) Text(r.applyError, color = Bad, style = MaterialTheme.typography.bodySmall)
         r?.warnings?.forEach { Text(it, color = Warn, style = MaterialTheme.typography.bodySmall) }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = onEdit) { Text("Edit") }
+            OutlinedButton(onClick = onGraphs) { Text("Graphs") }
             OutlinedButton(onClick = onReboot) { Text("Reboot") }
             if (!n.self) OutlinedButton(onClick = onRemove) { Text("Remove", color = Bad) }
         }

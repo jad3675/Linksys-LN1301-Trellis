@@ -1,0 +1,33 @@
+{
+ "events": [
+  {
+   "at": "2026-12-16T03:18:00Z",
+   "kind": "backhaul_degraded",
+   "node": "af566440bb0499eb2aeb11f6e89a0c22",
+   "node_name": "garage",
+   "peer": "2ef53ee1aa0499eb2aeb11f6e89a0c11",
+   "peer_name": "upstairs",
+   "detail": "garage: TQ 140 \u003c 150"
+  },
+  {
+   "at": "2026-12-16T02:50:00Z",
+   "kind": "node_up",
+   "node": "af566440bb0499eb2aeb11f6e89a0c22",
+   "node_name": "garage"
+  },
+  {
+   "at": "2026-12-16T02:38:00Z",
+   "kind": "node_down",
+   "node": "af566440bb0499eb2aeb11f6e89a0c22",
+   "node_name": "garage",
+   "detail": "last report 1m31s ago"
+  },
+  {
+   "at": "2026-12-16T01:30:00Z",
+   "kind": "node_upgraded",
+   "node": "2ef53ee1aa0499eb2aeb11f6e89a0c11",
+   "node_name": "upstairs",
+   "detail": "0.2.0-r1 -\u003e 0.3.0-r1"
+  }
+ ]
+}

@@ -7,6 +7,13 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.jad3675.trellis.data.Store
 import io.github.jad3675.trellis.net.ApiException
+import io.github.jad3675.trellis.net.ClientList
+import io.github.jad3675.trellis.net.Event
+import io.github.jad3675.trellis.net.Metrics
+import io.github.jad3675.trellis.net.Snmp
+import io.github.jad3675.trellis.net.UpgradeStatus
+import android.net.Uri
+import android.provider.OpenableColumns
 import io.github.jad3675.trellis.net.BeaconListener
 import io.github.jad3675.trellis.net.FoundNode
 import io.github.jad3675.trellis.net.DashboardView
@@ -37,14 +44,35 @@ sealed interface Screen {
     data class Primary(val view: DashboardView) : Screen
 }
 
-enum class Tab { Nodes, Wifi, Settings, Account }
+/** Bottom bar: Overview, Clients, Nodes, Graphs, More. The rest open from More. */
+enum class Tab(val label: String, val inMore: Boolean = false) {
+    Overview("Overview"), Clients("Clients"), Nodes("Nodes"), Graphs("Graphs"), More("More"),
+    Events("Events", true), Wifi("Wi-Fi", true), Settings("Settings", true), Snmp("SNMP", true),
+    Firmware("Firmware", true), Account("Account", true),
+}
+
+data class Upload(val name: String, val sent: Long, val total: Long, val error: String? = null)
 
 data class UiState(
     val screen: Screen = Screen.Connect,
     val host: String = "",
     val busy: Boolean = false,
     val message: String? = null,
-    val tab: Tab = Tab.Nodes,
+    val tab: Tab = Tab.Overview,
+    val clients: ClientList? = null,
+    val events: List<Event>? = null,
+    val graphNode: String = "",
+    val graphRange: String = "1h",
+    val metrics: Metrics? = null,
+    val metricsKey: String = "",
+    val metricsError: String? = null,
+    val firmware: UpgradeStatus? = null,
+    val upload: Upload? = null,
+    val trapTest: String? = null,
+    /** The primary is installing firmware on itself and will be away. */
+    val primaryAway: Boolean = false,
+    /** History of the node a member screen shows. */
+    val memberMetrics: Metrics? = null,
 )
 
 class AppViewModel(app: Application) : AndroidViewModel(app) {
@@ -81,7 +109,47 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun dismissMessage() = _state.update { it.copy(message = null) }
-    fun selectTab(t: Tab) = _state.update { it.copy(tab = t) }
+    fun selectTab(t: Tab) {
+        _state.update { it.copy(tab = t) }
+        viewModelScope.launch { runCatching { loadTab(t) } }
+    }
+
+    /** Graphs of [node] (from a node card or the map). */
+    fun showGraphs(node: String) {
+        _state.update { it.copy(graphNode = node, tab = Tab.Graphs) }
+        viewModelScope.launch { runCatching { loadTab(Tab.Graphs) } }
+    }
+
+    fun setGraph(node: String? = null, range: String? = null) {
+        _state.update { it.copy(graphNode = node ?: it.graphNode, graphRange = range ?: it.graphRange) }
+        viewModelScope.launch { runCatching { loadTab(Tab.Graphs) } }
+    }
+
+    /** Fetches what tab [t] shows besides the dashboard view. */
+    private suspend fun loadTab(t: Tab) {
+        val a = api ?: return
+        if (_state.value.screen !is Screen.Primary) return
+        when (t) {
+            Tab.Clients -> { val c = a.clients(); _state.update { it.copy(clients = c) } }
+            Tab.Overview, Tab.Events -> { val e = a.events(); _state.update { it.copy(events = e) } }
+            Tab.Firmware -> { val f = a.firmware(); _state.update { it.copy(firmware = f, primaryAway = selfInstalling(f)) } }
+            Tab.Graphs -> {
+                val st = _state.value
+                val node = st.graphNode.ifBlank { (st.screen as? Screen.Primary)?.view?.self.orEmpty() }
+                val key = "$node|${st.graphRange}"
+                try {
+                    val m = a.metrics(node, st.graphRange)
+                    _state.update { it.copy(metrics = m, metricsKey = key, metricsError = null, graphNode = node) }
+                } catch (e: ApiException) {
+                    _state.update { it.copy(metrics = null, metricsKey = key, metricsError = e.message, graphNode = node) }
+                }
+            }
+            else -> Unit
+        }
+    }
+
+    private fun selfInstalling(f: UpgradeStatus) =
+        f.nodes.any { it.node == f.self && (it.state == "installing" || it.state == "rebooting") }
     private fun say(msg: String) = _state.update { it.copy(message = msg) }
 
     private fun errorText(e: Throwable): String = when (e) {
@@ -171,8 +239,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 val v = a.view()
                 store.rememberRoster(v.cluster.nodes.map { it.id })
                 show(Screen.Primary(v))
+                runCatching { loadTab(_state.value.tab) }
             } else {
                 show(Screen.Member(a.local()))
+                runCatching { a.metrics("", "1h") }.onSuccess { m -> _state.update { it.copy(memberMetrics = m) } }
             }
             true
         } catch (e: ApiException) {
@@ -213,7 +283,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 // 409: no longer primary (promotion elsewhere); 401: session gone.
                 if (e.status == 409 || e.status == 401) route(a.info()) else throw e
             }
-            is Screen.Member -> show(Screen.Member(a.local()))
+            is Screen.Member -> {
+                show(Screen.Member(a.local()))
+                runCatching { a.metrics("", "1h") }.onSuccess { m -> _state.update { it.copy(memberMetrics = m) } }
+            }
             is Screen.Setup -> {
                 val info = a.info()
                 if (info.role != "seeking") route(info) else show(Screen.Setup(info))
@@ -222,13 +295,28 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Live refresh while a dashboard is on screen. */
+    /**
+     * Live refresh while a dashboard tab is on screen. Forms (Wi-Fi,
+     * Settings, SNMP, Account) are never polled, so edits are not replaced.
+     */
     fun startPolling() {
         if (poller?.isActive == true) return
         poller = viewModelScope.launch {
+            var tick = 0
             while (isActive) {
-                delay(5000)
-                runCatching { refreshQuiet() }
+                val t = _state.value.tab
+                delay(if (t == Tab.Firmware) 3000 else 5000)
+                tick++
+                if (t !in setOf(Tab.Overview, Tab.Clients, Tab.Nodes, Tab.Graphs, Tab.Events, Tab.Firmware)) continue
+                if (t == Tab.Graphs && tick % 6 != 0) continue // history moves slowly
+                if (t == Tab.Firmware && _state.value.upload != null) continue
+                val ok = runCatching { refreshQuiet(); loadTab(t) }.isSuccess
+                // While the primary installs its own firmware it cannot answer;
+                // keep trying quietly until it is back.
+                if (!ok && _state.value.primaryAway) continue
+                if (ok && _state.value.primaryAway && t == Tab.Firmware && _state.value.firmware?.let(::selfInstalling) == false) {
+                    _state.update { it.copy(primaryAway = false) }
+                }
             }
         }
     }
@@ -245,6 +333,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         block(a)
         done?.let { say(it) }
         refreshQuiet()
+        runCatching { loadTab(_state.value.tab) }
     }
 
     fun setup(r: SetupRequest) = work {
@@ -264,6 +353,68 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun reboot(id: String) = act("Reboot requested") { it.reboot(id) }
     fun saveSsids(list: List<Ssid>) = act("Saved; nodes are applying it") { it.saveSsids(list) }
     fun saveSettings(s: SettingsRequest) = act("Saved") { it.saveSettings(s) }
+    fun saveSnmp(s: Snmp) = act("Saved; nodes are applying it") { it.saveSnmp(s) }
+
+    fun sendTestTrap() = work {
+        val a = api ?: return@work
+        val r = a.snmpTest()
+        val text = "Sent to ${r.sent} receiver(s)." + if (r.errors.isNotEmpty()) " Errors: " + r.errors.joinToString("; ") else ""
+        _state.update { it.copy(trapTest = text) }
+    }
+
+    // ------------------------------------------------------------ firmware
+
+    /** Uploads the image picked with the document picker. */
+    fun uploadFirmware(uri: Uri) {
+        val a = api ?: return
+        val cr = getApplication<Application>().contentResolver
+        var name = "firmware.bin"
+        var size = -1L
+        cr.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { c ->
+            if (c.moveToFirst()) {
+                name = c.getString(0) ?: name
+                if (!c.isNull(1)) size = c.getLong(1)
+            }
+        }
+        if (size <= 0) return say("Cannot read the size of that file")
+        _state.update { it.copy(upload = Upload(name, 0, size)) }
+        viewModelScope.launch {
+            try {
+                var last = 0L
+                a.uploadFirmware(name, size, { cr.openInputStream(uri) ?: error("cannot open $name") }) { sent ->
+                    // Throttle state updates to about every 256 KB.
+                    if (sent - last >= 256 * 1024 || sent == size) {
+                        last = sent
+                        _state.update { it.copy(upload = it.upload?.copy(sent = sent)) }
+                    }
+                }
+                _state.update { it.copy(upload = null) }
+                loadTab(Tab.Firmware)
+            } catch (e: Exception) {
+                _state.update { it.copy(upload = it.upload?.copy(error = errorText(e))) }
+            }
+        }
+    }
+
+    fun clearUpload() = _state.update { it.copy(upload = null) }
+
+    fun startUpgrade(includeSelf: Boolean) = work {
+        val a = api ?: return@work
+        val f = a.startUpgrade(includeSelf)
+        _state.update { it.copy(firmware = f) }
+        say("Upgrade started")
+    }
+
+    fun cancelUpgrade() = work {
+        val a = api ?: return@work
+        _state.update { it.copy(firmware = a.cancelUpgrade()) }
+    }
+
+    fun discardFirmware() = work {
+        val a = api ?: return@work
+        a.discardFirmware()
+        loadTab(Tab.Firmware)
+    }
 
     fun changePassword(current: String, new: String) = act("Password changed") {
         it.changePassword(current, new)

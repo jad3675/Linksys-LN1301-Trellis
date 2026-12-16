@@ -71,6 +71,7 @@ class MainActivity : ComponentActivity() {
                                     onPromote = vm::promote,
                                     onLeave = vm::leave,
                                     onLogout = vm::logout,
+                                    metrics = state.memberMetrics,
                                 )
                                 is Screen.Primary -> Unit
                             }

@@ -1,9 +1,24 @@
 # Trellis Admin for Android
 
 Native Kotlin/Compose app for managing a Trellis network. It does everything
-the web UI does: nodes, adoption, approval, rename and channel overrides,
-reboot and remove, Wi-Fi networks, network settings, password, plus the
-member page with promote and leave.
+the web UI does:
+
+- **Overview**: summary tiles, the topology map (tap a node), per-node client
+  counts and recent events.
+- **Clients**: Wi-Fi and wired clients, which node and radio they are on,
+  signal, rates and traffic, with search, filters, sorting and recent roams.
+- **Nodes**: adoption, approval, rename and channel overrides, reboot and
+  remove, with CPU, memory, mesh link quality and firmware per node.
+- **Graphs**: the last hour or day per node (clients, traffic, backhaul,
+  CPU/memory, mesh TQ, signal and PHY rate). Tap or drag for values.
+- **More**: Events, Wi-Fi networks, network settings, SNMP (v3, v2c, trap
+  targets and a test trap), Firmware (upload an image, roll it out across the
+  mesh, watch progress, stop after the current node) and the password.
+
+A member node shows its own status and last-hour graphs, plus promote and leave.
+
+Clients, graphs, events and SNMP need nodes on 0.2.0 or newer; wired clients
+and firmware rollout need 0.3.0.
 
 ## Finding nodes
 

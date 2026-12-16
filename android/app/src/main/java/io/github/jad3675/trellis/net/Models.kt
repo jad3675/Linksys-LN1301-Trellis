@@ -71,6 +71,32 @@ data class Cluster(
     val radios: RadioDefaults = RadioDefaults(),
     val ssids: List<Ssid> = emptyList(),
     val nodes: List<RosterNode> = emptyList(),
+    val snmp: Snmp = Snmp(),
+)
+
+@Serializable
+data class TrapTarget(
+    val host: String = "",
+    val port: Int = 162,
+    val version: String = "v3",
+)
+
+/** SNMP settings. Passphrases and the community come back blank; blank keeps the current value. */
+@Serializable
+data class Snmp(
+    val enabled: Boolean = false,
+    val location: String = "",
+    val contact: String = "",
+    val user: String = "",
+    @SerialName("auth_pass") val authPass: String = "",
+    @SerialName("priv_pass") val privPass: String = "",
+    val v2c: Boolean = false,
+    val community: String = "",
+    val sources: List<String> = emptyList(),
+    val traps: List<TrapTarget> = emptyList(),
+    @SerialName("engine_id") val engineId: String = "",
+    @SerialName("min_tq") val minTq: Int = 0,
+    @SerialName("min_signal") val minSignal: Int = 0,
 )
 
 @Serializable
@@ -79,21 +105,45 @@ data class MeshNeighbor(
     val iface: String = "",
     @SerialName("last_seen_ms") val lastSeenMs: Int = 0,
     val tq: Int = 0,
+    val signal: Int = 0,
+    @SerialName("tx_rate") val txRate: Double = 0.0,
+    @SerialName("rx_rate") val rxRate: Double = 0.0,
 )
 
+/** A client of one node: a Wi-Fi station or a device on an edge port. */
 @Serializable
-data class WifiClient(
+data class Client(
     val mac: String = "",
     val ifname: String = "",
+    val ssid: String = "",
+    val band: String = "",
     val signal: Int = 0,
+    @SerialName("tx_rate") val txRate: Double = 0.0,
+    @SerialName("rx_rate") val rxRate: Double = 0.0,
+    @SerialName("tx_bytes") val txBytes: Long = 0,
+    @SerialName("rx_bytes") val rxBytes: Long = 0,
+    @SerialName("tx_bps") val txBps: Double = 0.0,
+    @SerialName("rx_bps") val rxBps: Double = 0.0,
+    val connected: Long = 0,
+    val inactive: Long = 0,
+    val ip: String = "",
+    val hostname: String = "",
+    val wired: Boolean = false,
+    val vlan: Int = 0,
+    val speed: Int = 0,
+    val idle: Boolean = false,
 )
 
 @Serializable
 data class IfaceRadio(
     val ifname: String = "",
+    val role: String = "",
+    val ssid: String = "",
+    val band: String = "",
     val channel: Int = 0,
     val width: Int = 0,
     val up: Boolean = false,
+    val clients: Int = 0,
 )
 
 @Serializable
@@ -108,9 +158,14 @@ data class NodeStatus(
     val wired: List<String> = emptyList(),
     @SerialName("mesh_macs") val meshMacs: List<String> = emptyList(),
     val neighbors: List<MeshNeighbor> = emptyList(),
-    val clients: List<WifiClient> = emptyList(),
+    val clients: List<Client> = emptyList(),
     val ifaces: List<IfaceRadio> = emptyList(),
+    @SerialName("cpu_pct") val cpuPct: Double = 0.0,
+    @SerialName("port_speed") val portSpeed: Map<String, Int> = emptyMap(),
 )
+
+@Serializable
+data class UpgradeProgress(val state: String = "", val detail: String = "")
 
 @Serializable
 data class Report(
@@ -123,13 +178,19 @@ data class Report(
     @SerialName("backhaul_radio") val backhaulRadio: String = "",
     @SerialName("shared_radio") val sharedRadio: Boolean = false,
     val status: NodeStatus? = null,
+    val firmware: String = "",
+    val upgrade: UpgradeProgress? = null,
 )
 
 @Serializable
 data class NeighborView(
     val mac: String = "",
+    val node: String = "",
     val name: String = "",
     val tq: Int = 0,
+    val signal: Int = 0,
+    @SerialName("tx_rate") val txRate: Double = 0.0,
+    @SerialName("rx_rate") val rxRate: Double = 0.0,
     val iface: String = "",
 )
 
@@ -183,7 +244,117 @@ data class LocalStatus(
     val report: Report = Report(),
     @SerialName("last_contact") val lastContact: String = "",
     val heard: List<String> = emptyList(),
+    @SerialName("mesh_peers") val meshPeers: List<MeshPeer> = emptyList(),
 )
+
+@Serializable
+data class MeshPeer(val mac: String = "", val node: String = "", val name: String = "")
+
+// ---- telemetry, events, firmware ----
+
+/** A client as the primary reports it (Go embeds Client, so fields are flat). */
+@Serializable
+data class ClientView(
+    val mac: String = "",
+    val ifname: String = "",
+    val ssid: String = "",
+    val band: String = "",
+    val signal: Int = 0,
+    @SerialName("tx_rate") val txRate: Double = 0.0,
+    @SerialName("rx_rate") val rxRate: Double = 0.0,
+    @SerialName("tx_bps") val txBps: Double = 0.0,
+    @SerialName("rx_bps") val rxBps: Double = 0.0,
+    val connected: Long = 0,
+    val inactive: Long = 0,
+    val ip: String = "",
+    val hostname: String = "",
+    val wired: Boolean = false,
+    val vlan: Int = 0,
+    val speed: Int = 0,
+    val idle: Boolean = false,
+    val node: String = "",
+    @SerialName("node_name") val nodeName: String = "",
+    val roams: Int = 0,
+)
+
+@Serializable
+data class RoamEvent(
+    val at: String = "",
+    val mac: String = "",
+    val from: String = "",
+    val to: String = "",
+    @SerialName("from_name") val fromName: String = "",
+    @SerialName("to_name") val toName: String = "",
+)
+
+@Serializable
+data class ClientList(val clients: List<ClientView> = emptyList(), val roams: List<RoamEvent> = emptyList())
+
+@Serializable
+data class Event(
+    val at: String = "",
+    val kind: String = "",
+    val node: String = "",
+    @SerialName("node_name") val nodeName: String = "",
+    val peer: String = "",
+    @SerialName("peer_name") val peerName: String = "",
+    val detail: String = "",
+)
+
+@Serializable
+data class EventList(val events: List<Event> = emptyList())
+
+/** A window of history; null points are gaps. */
+@Serializable
+data class Metrics(
+    val range: String = "1h",
+    val step: Int = 10,
+    val start: Long = 0,
+    val series: Map<String, List<Double?>> = emptyMap(),
+)
+
+@Serializable
+data class FirmwareInfo(
+    val dist: String = "",
+    val version: String = "",
+    val revision: String = "",
+    val target: String = "",
+    val devices: List<String> = emptyList(),
+    val valid: Boolean = false,
+    val problem: String = "",
+)
+
+@Serializable
+data class FirmwareImage(
+    val name: String = "",
+    val size: Long = 0,
+    val sha256: String = "",
+    val uploaded: String = "",
+    val info: FirmwareInfo? = null,
+    val warning: String = "",
+)
+
+@Serializable
+data class NodeUpgrade(
+    val node: String = "",
+    val name: String = "",
+    val state: String = "",
+    val detail: String = "",
+    val from: String = "",
+    val to: String = "",
+)
+
+@Serializable
+data class UpgradeStatus(
+    val image: FirmwareImage? = null,
+    val running: Boolean = false,
+    val cancelled: Boolean = false,
+    val nodes: List<NodeUpgrade> = emptyList(),
+    val self: String = "",
+)
+
+@Serializable
+data class TrapTestResult(val sent: Int = 0, val errors: List<String> = emptyList())
 
 // ---- request bodies (the daemon rejects unknown fields) ----
 
@@ -234,3 +405,6 @@ data class AdoptRequest(val seconds: Int)
 
 @Serializable
 data class ErrorBody(val error: String = "")
+
+@Serializable
+data class UpgradeStart(@SerialName("include_self") val includeSelf: Boolean)

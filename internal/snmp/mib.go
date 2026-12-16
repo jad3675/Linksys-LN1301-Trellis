@@ -146,9 +146,17 @@ func Build(d *Data) []Var {
 	}
 	sc(7, tInteger, strconv.Itoa(state))
 	sc(8, tString, clean(ls.PrimaryName))
-	clients, neighbors, cpu, wired := 0, 0, 0, false
+	clients, wiredClients, neighbors, cpu, wired := 0, 0, 0, 0, false
 	if st != nil {
-		clients, neighbors, cpu, wired = len(st.Clients), len(st.Neighbors), int(st.CPUPct+0.5), len(st.Wired) > 0
+		neighbors, cpu, wired = len(st.Neighbors), int(st.CPUPct+0.5), len(st.Wired) > 0
+		for _, c := range st.Clients {
+			switch {
+			case !c.Wired:
+				clients++
+			case !c.Idle:
+				wiredClients++
+			}
+		}
 	}
 	sc(9, tGauge, strconv.Itoa(clients))
 	sc(10, tGauge, strconv.Itoa(neighbors))
@@ -159,6 +167,7 @@ func Build(d *Data) []Var {
 		age = int64(d.now().Sub(ls.LastContact).Seconds())
 	}
 	sc(13, tGauge, u(age))
+	sc(14, tGauge, strconv.Itoa(wiredClients))
 
 	if st != nil {
 		// Radios, in the order the node reports them.
@@ -228,6 +237,14 @@ func Build(d *Data) []Var {
 			col(11, tGauge, u(c.Connected))
 			col(12, tString, c.IP)
 			col(13, tString, clean(c.Hostname))
+			conn := "1"
+			if c.Wired {
+				conn = "2"
+			}
+			col(14, tInteger, conn)
+			col(15, tInteger, strconv.Itoa(c.VLAN))
+			col(16, tInteger, truth(c.Idle))
+			col(17, tGauge, strconv.Itoa(c.Speed))
 		}
 	}
 
@@ -239,9 +256,9 @@ func Build(d *Data) []Var {
 		if n.Primary {
 			role = 3
 		}
-		ncl, ver, addr := 0, uint64(0), ""
+		ncl, ver, addr, fw := 0, uint64(0), "", ""
 		if n.Report != nil {
-			ver = n.Report.AppliedVersion
+			ver, fw = n.Report.AppliedVersion, n.Report.Firmware
 			if n.Report.Status != nil {
 				ncl = len(n.Report.Status.Clients)
 				if len(n.Report.Status.IPv4) > 0 {
@@ -261,6 +278,7 @@ func Build(d *Data) []Var {
 		col(7, tUnsigned, strconv.FormatUint(ver, 10))
 		col(8, tString, addr)
 		col(9, tGauge, u(seen))
+		col(10, tString, clean(fw))
 	}
 
 	sort.Slice(vs, func(i, j int) bool { return vs[i].OID.Compare(vs[j].OID) < 0 })

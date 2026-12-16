@@ -23,11 +23,16 @@ network. It's a single Go daemon plus a few small scripts. Everything else
 - **Staged changes.** Changing the mesh channel or key updates the members
   first and the primary last. A member that can't reach the primary after a
   backhaul change falls back to the previous one.
-- **Visibility.** The admin UI shows a live topology map, every client with
-  the node it's on (IP and name learned passively from its own ARP and
-  DHCP traffic), roams, an event log, and per-node graphs: clients, client
+- **Visibility.** The admin UI shows a live topology map, every client
+  with the node it's on, Wi-Fi or cabled into a node's spare ports (IP and
+  name learned passively from the client's own ARP and DHCP traffic),
+  roams, an event log, and per-node graphs: clients, client
   traffic, backhaul and wired throughput, CPU and memory, and each mesh
   link's quality, signal and PHY rate (last hour at 10 s, last day at 1 min).
+- **Upgrades from the UI.** Upload a sysupgrade image to the primary; it
+  checks it with the device's own `sysupgrade -T`, then upgrades the
+  members one at a time (furthest from the wired network first, each
+  confirmed back on a new boot before the next) and itself last.
 - **SNMP.** Every node runs net-snmp with the standard MIBs plus
   [TRELLIS-MIB](mibs/TRELLIS-MIB.txt) (radios, mesh links, clients and, on
   the primary, every node). SNMPv3 authPriv by default, v2c optional and
@@ -118,7 +123,9 @@ trellis promote         # make this member the primary
 trellis leave           # forget the network, wait to be adopted again
 trellis passwd          # reset the admin password (on the primary)
 trellis render          # show the uci batch this node would apply
-trellis clients         # every Wi-Fi client and its node (on the primary)
+trellis clients         # every client (Wi-Fi and wired) and its node (on the primary)
+trellis upgrade FILE    # upgrade every node to FILE, the primary last (on the primary)
+trellis upgrade status  # rollout progress; `trellis upgrade cancel` stops after the current node
 trellis events          # node down/up, backhaul health, joins (on the primary)
 logread -e trellis      # daemon log
 ```
@@ -126,6 +133,19 @@ logread -e trellis      # daemon log
 SSH: before a node joins a network it behaves like stock OpenWrt (root, no
 password, LAN only). After it joins, password login is turned off. Add your
 public key under **Settings → SSH access** and it goes to every node.
+
+## Upgrading
+
+From 0.3.0 on: **Firmware** in the admin UI. Upload the
+`*-squashfs-sysupgrade.bin` from a release, check what the node's own
+`sysupgrade` says about it, and start. Members are upgraded one at a time,
+the ones furthest from the wired network first, so no node reboots while
+another is downloading through it. A member counts as done when it reports
+from a new boot; a failure or a 15-minute timeout stops the rollout. The
+primary goes last if you ask it to. Settings are kept everywhere.
+
+Nodes running 0.2.0 or older can't take remote upgrades: upgrade those
+once by hand (`scp -O` the image, `sysupgrade -v` it).
 
 ## SNMP and Zabbix
 

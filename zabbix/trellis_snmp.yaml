@@ -187,6 +187,17 @@ zabbix_export:
       tags:
       - tag: component
         value: wireless
+    - uuid: 6a6613da0a5b4891980d446909cdd0fc
+      name: Wired clients
+      type: SNMP_AGENT
+      snmp_oid: get[1.3.6.1.4.1.8072.9999.9999.4747.1.1.14.0]
+      key: trellis.clients.wired
+      description: |-
+        MIB: TRELLIS-MIB
+        Devices on this node's edge Ethernet ports seen in the last five minutes.
+      tags:
+      - tag: component
+        value: network
     - uuid: c711d8f9662f4d9a932c6436082541de
       name: Mesh neighbours
       type: SNMP_AGENT
@@ -641,6 +652,12 @@ zabbix_export:
       key: trellis.client.discovery
       delay: '0'
       status: DISABLED
+      filter:
+        evaltype: AND
+        conditions:
+        - macro: '{#CONN}'
+          value: ^1$
+          formulaid: A
       lifetime: 1d
       description: 'Wi-Fi clients of this node. Disabled by default: clients come and go and roam between nodes, so each client creates items on every node it visits. Enable it on a host when you want per-client history.'
       item_prototypes:
@@ -749,6 +766,101 @@ zabbix_export:
         - '0'
         - '{#HOSTNAME}'
         - 1.3.6.1.4.1.8072.9999.9999.4747.1.4.1.13
+        - '0'
+        - '{#CONN}'
+        - 1.3.6.1.4.1.8072.9999.9999.4747.1.4.1.14
+        - '0'
+        - '{#PORT}'
+        - 1.3.6.1.4.1.8072.9999.9999.4747.1.4.1.3
+        - '0'
+      - type: DISCARD_UNCHANGED_HEARTBEAT
+        parameters:
+        - 1h
+    - uuid: 0da5d519a1894551a93da9523b1247d4
+      name: Wired client discovery
+      type: DEPENDENT
+      key: trellis.wired.discovery
+      delay: '0'
+      status: DISABLED
+      filter:
+        evaltype: AND
+        conditions:
+        - macro: '{#CONN}'
+          value: ^2$
+          formulaid: A
+      lifetime: 1d
+      description: Devices on this node's edge Ethernet ports (ports leading to neither the gateway nor another Trellis node). Disabled by default, like client discovery.
+      item_prototypes:
+      - uuid: b3684e80f7984fa59270348fa7206549
+        name: 'Wired {#MAC} {#HOSTNAME}: Idle'
+        type: DEPENDENT
+        key: trellis.wired.idle[{#SNMPINDEX}]
+        delay: '0'
+        description: true when the bridge has not seen the device for five minutes.
+        valuemap:
+          name: SNMPv2-TC::TruthValue
+        preprocessing:
+        - type: SNMP_WALK_VALUE
+          parameters:
+          - 1.3.6.1.4.1.8072.9999.9999.4747.1.4.1.16.{#SNMPINDEX}
+          - '0'
+        master_item:
+          key: trellis.client.walk
+        tags:
+        - tag: component
+          value: client
+        - tag: client
+          value: '{#MAC}'
+        - tag: port
+          value: '{#PORT}'
+      - uuid: f60c92963eca483990d69dab802960ba
+        name: 'Wired {#MAC} {#HOSTNAME}: Port speed'
+        type: DEPENDENT
+        key: trellis.wired.speed[{#SNMPINDEX}]
+        delay: '0'
+        units: bps
+        preprocessing:
+        - type: SNMP_WALK_VALUE
+          parameters:
+          - 1.3.6.1.4.1.8072.9999.9999.4747.1.4.1.17.{#SNMPINDEX}
+          - '0'
+        - type: MULTIPLIER
+          parameters:
+          - '1000000'
+        - type: DISCARD_UNCHANGED_HEARTBEAT
+          parameters:
+          - 1h
+        master_item:
+          key: trellis.client.walk
+        tags:
+        - tag: component
+          value: client
+        - tag: client
+          value: '{#MAC}'
+        - tag: port
+          value: '{#PORT}'
+      master_item:
+        key: trellis.client.walk
+      preprocessing:
+      - type: SNMP_WALK_TO_JSON
+        parameters:
+        - '{#MAC}'
+        - 1.3.6.1.4.1.8072.9999.9999.4747.1.4.1.2
+        - '2'
+        - '{#SSID}'
+        - 1.3.6.1.4.1.8072.9999.9999.4747.1.4.1.4
+        - '0'
+        - '{#IP}'
+        - 1.3.6.1.4.1.8072.9999.9999.4747.1.4.1.12
+        - '0'
+        - '{#HOSTNAME}'
+        - 1.3.6.1.4.1.8072.9999.9999.4747.1.4.1.13
+        - '0'
+        - '{#CONN}'
+        - 1.3.6.1.4.1.8072.9999.9999.4747.1.4.1.14
+        - '0'
+        - '{#PORT}'
+        - 1.3.6.1.4.1.8072.9999.9999.4747.1.4.1.3
         - '0'
       - type: DISCARD_UNCHANGED_HEARTBEAT
         parameters:
@@ -866,6 +978,28 @@ zabbix_export:
           value: cluster
         - tag: node
           value: '{#NODENAME}'
+      - uuid: f16490a10812420280f1feffac6d3dee
+        name: 'Node {#NODENAME}: Firmware'
+        type: DEPENDENT
+        key: trellis.cluster.firmware[{#NODEID}]
+        delay: '0'
+        value_type: CHAR
+        trends: '0'
+        preprocessing:
+        - type: SNMP_WALK_VALUE
+          parameters:
+          - 1.3.6.1.4.1.8072.9999.9999.4747.1.5.1.10.{#SNMPINDEX}
+          - '0'
+        - type: DISCARD_UNCHANGED_HEARTBEAT
+          parameters:
+          - 12h
+        master_item:
+          key: trellis.cluster.walk
+        tags:
+        - tag: component
+          value: cluster
+        - tag: node
+          value: '{#NODENAME}'
       master_item:
         key: trellis.cluster.walk
       preprocessing:
@@ -881,6 +1015,15 @@ zabbix_export:
         parameters:
         - 1h
       trigger_prototypes:
+      - uuid: a6e10c30062046f7bca46a80026dd2f4
+        expression: last(/Trellis mesh node by SNMP/trellis.cluster.firmware[{#NODEID}])<>last(/Trellis mesh node by SNMP/trellis.node.firmware) and length(last(/Trellis mesh node by SNMP/trellis.cluster.firmware[{#NODEID}]))>0
+        name: 'Trellis: Node {#NODENAME} runs different firmware than the primary'
+        opdata: 'Node: {ITEM.LASTVALUE1}, primary: {ITEM.LASTVALUE2}'
+        priority: INFO
+        description: Expected during a rollout. If it persists, finish the upgrade from the Firmware page.
+        tags:
+        - tag: scope
+          value: notice
       - uuid: 8362e043ad0a4d8baf599c64eb7727af
         expression: min(/Trellis mesh node by SNMP/trellis.cluster.version[{#NODEID}],15m)<last(/Trellis mesh node by SNMP/trellis.config.version) and last(/Trellis mesh node by SNMP/trellis.cluster.online[{#NODEID}])=1
         name: 'Trellis: Node {#NODENAME} is behind on configuration'

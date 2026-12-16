@@ -115,6 +115,9 @@ func Send(ev node.Event, cfg config.SNMP) []error {
 	if !cfg.Enabled || len(cfg.Traps) == 0 {
 		return nil
 	}
+	if _, ok := notifyNum[ev.Kind]; !ok {
+		return nil // events without a notification (upgrades) stay in the log
+	}
 	pdus, err := Pdus(ev, uptime())
 	if err != nil {
 		return []error{err}

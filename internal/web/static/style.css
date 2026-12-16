@@ -99,3 +99,7 @@ table.data td.wrap { white-space: normal; }
 .scroll { overflow-x: auto; }
 code, .mono { font-family: ui-monospace, monospace; font-size: .85rem; }
 pre.copy { background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: .5rem .7rem; overflow-x: auto; font-size: .8rem; }
+
+.progress { height: 8px; border-radius: 4px; background: var(--line); overflow: hidden; margin: .5rem 0; }
+.progress > span { display: block; height: 100%; background: var(--accent); transition: width .2s; }
+.mono.wrap { overflow-wrap: anywhere; }

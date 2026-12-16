@@ -115,6 +115,8 @@ items = [
                             'INFO', event_name='Trellis: Primary node has changed (now: {ITEM.VALUE})', manual=True, scope='notice',
                             desc='Someone promoted another node. Acknowledge to close.')]),
     snmp_get('Wi-Fi clients', '1.1.9.0', 'trellis.clients', component='wireless', desc='MIB: TRELLIS-MIB\nStations associated with this node.'),
+    snmp_get('Wired clients', '1.1.14.0', 'trellis.clients.wired', component='network',
+             desc='MIB: TRELLIS-MIB\nDevices on this node\'s edge Ethernet ports seen in the last five minutes.'),
     snmp_get('Mesh neighbours', '1.1.10.0', 'trellis.mesh.neighbors', component='wireless',
              triggers=[trig('Trellis: Too few mesh neighbours', f'max({ref("trellis.mesh.neighbors")},10m)<{{$TRELLIS.MESH.NEIGHBORS.MIN}}', 'WARNING',
                             opdata='Neighbours: {ITEM.LASTVALUE1}', desc='The node sees fewer mesh peers than {$TRELLIS.MESH.NEIGHBORS.MIN}. Set the macro to 0 on single-node networks or wired-only nodes.')]),
@@ -230,8 +232,12 @@ link = lld('Mesh link discovery', 'trellis.link.discovery', 'trellis.link.walk',
     ],
     'Direct mesh neighbours of this node, by MAC.', lifetime='7d')
 
-client = lld('Client discovery', 'trellis.client.discovery', 'trellis.client.walk',
-    [('{#MAC}', '1.4.1.2', '2'), ('{#SSID}', '1.4.1.4', '0'), ('{#IP}', '1.4.1.12', '0'), ('{#HOSTNAME}', '1.4.1.13', '0')],
+CLIENT_MACROS = [('{#MAC}', '1.4.1.2', '2'), ('{#SSID}', '1.4.1.4', '0'), ('{#IP}', '1.4.1.12', '0'), ('{#HOSTNAME}', '1.4.1.13', '0'),
+                 ('{#CONN}', '1.4.1.14', '0'), ('{#PORT}', '1.4.1.3', '0')]
+def conn_filter(v):
+    return {'evaltype': 'AND', 'conditions': [{'macro': '{#CONN}', 'value': f'^{v}$', 'formulaid': 'A'}]}
+
+client = lld('Client discovery', 'trellis.client.discovery', 'trellis.client.walk', CLIENT_MACROS,
     [
         proto('client', 'Client {#MAC} {#HOSTNAME}: Signal', 'trellis.client.signal[{#SNMPINDEX}]', 'trellis.client.walk', '1.4.1.6', value_type='FLOAT', units='dBm', component='client', extra_tags={'client': '{#MAC}'}),
         proto('client', 'Client {#MAC} {#HOSTNAME}: TX rate', 'trellis.client.txrate[{#SNMPINDEX}]', 'trellis.client.walk', '1.4.1.7', units='bps',
@@ -243,7 +249,19 @@ client = lld('Client discovery', 'trellis.client.discovery', 'trellis.client.wal
               pre_extra=[{'type': 'CHANGE_PER_SECOND', 'parameters': ['']}, {'type': 'MULTIPLIER', 'parameters': ['8']}], component='client', extra_tags={'client': '{#MAC}'}),
     ],
     'Wi-Fi clients of this node. Disabled by default: clients come and go and roam between nodes, so each client creates items on every node it visits. Enable it on a host when you want per-client history.',
-    lifetime='1d', status='DISABLED')
+    lifetime='1d', status='DISABLED', filt=conn_filter(1))
+
+wired = lld('Wired client discovery', 'trellis.wired.discovery', 'trellis.client.walk', CLIENT_MACROS,
+    [
+        proto('wired', 'Wired {#MAC} {#HOSTNAME}: Idle', 'trellis.wired.idle[{#SNMPINDEX}]', 'trellis.client.walk', '1.4.1.16',
+              valuemap='SNMPv2-TC::TruthValue', component='client', extra_tags={'client': '{#MAC}', 'port': '{#PORT}'},
+              desc='true when the bridge has not seen the device for five minutes.'),
+        proto('wired', 'Wired {#MAC} {#HOSTNAME}: Port speed', 'trellis.wired.speed[{#SNMPINDEX}]', 'trellis.client.walk', '1.4.1.17', units='bps',
+              pre_extra=[{'type': 'MULTIPLIER', 'parameters': ['1000000']}, {'type': 'DISCARD_UNCHANGED_HEARTBEAT', 'parameters': ['1h']}],
+              component='client', extra_tags={'client': '{#MAC}', 'port': '{#PORT}'}),
+    ],
+    'Devices on this node\'s edge Ethernet ports (ports leading to neither the gateway nor another Trellis node). Disabled by default, like client discovery.',
+    lifetime='1d', status='DISABLED', filt=conn_filter(2))
 
 cluster = lld('Cluster node discovery', 'trellis.cluster.discovery', 'trellis.cluster.walk',
     [('{#NODEID}', '1.5.1.2', '0'), ('{#NODENAME}', '1.5.1.3', '0')],
@@ -261,11 +279,21 @@ cluster = lld('Cluster node discovery', 'trellis.cluster.discovery', 'trellis.cl
               component='cluster', extra_tags={'node': '{#NODENAME}'}, pre_extra=heartbeat('12h')),
         proto('cluster', 'Node {#NODENAME}: Last report', 'trellis.cluster.lastseen[{#NODEID}]', 'trellis.cluster.walk', '1.5.1.9', units='s',
               component='cluster', extra_tags={'node': '{#NODENAME}'}),
+        proto('cluster', 'Node {#NODENAME}: Firmware', 'trellis.cluster.firmware[{#NODEID}]', 'trellis.cluster.walk', '1.5.1.10', value_type='CHAR',
+              component='cluster', extra_tags={'node': '{#NODENAME}'}, pre_extra=heartbeat('12h')),
     ],
     'Every node of the network, as the primary sees it. Empty on members.', lifetime='7d')
 
 # A member running an old configuration while online.
 cluster['trigger_prototypes'] = [{
+    'uuid': uid('tproto', 'node-firmware'),
+    'expression': f'last({ref("trellis.cluster.firmware[{#NODEID}]")})<>last({ref("trellis.node.firmware")}) and length(last({ref("trellis.cluster.firmware[{#NODEID}]")}))>0',
+    'name': 'Trellis: Node {#NODENAME} runs different firmware than the primary',
+    'opdata': 'Node: {ITEM.LASTVALUE1}, primary: {ITEM.LASTVALUE2}',
+    'priority': 'INFO',
+    'description': 'Expected during a rollout. If it persists, finish the upgrade from the Firmware page.',
+    'tags': tags(scope='notice'),
+}, {
     'uuid': uid('tproto', 'node-behind'),
     'expression': f'min({ref("trellis.cluster.version[{#NODEID}]")},15m)<last({ref("trellis.config.version")}) and last({ref("trellis.cluster.online[{#NODEID}]")})=1',
     'name': 'Trellis: Node {#NODENAME} is behind on configuration',
@@ -286,7 +314,7 @@ template = {
     'vendor': {'name': 'Trellis', 'version': '7.0-1'},
     'groups': [{'name': 'Templates/Network devices'}],
     'items': items,
-    'discovery_rules': [radio, link, client, cluster],
+    'discovery_rules': [radio, link, client, wired, cluster],
     'tags': tags(**{'class': 'network'}) + [{'tag': 'target', 'value': 'trellis'}],
     'macros': [
         {'macro': '{$TRELLIS.CPU.MAX}', 'value': '90', 'description': 'CPU busy % above which to warn (5 minute minimum).'},

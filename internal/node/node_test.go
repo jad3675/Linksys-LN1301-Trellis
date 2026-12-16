@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -66,7 +67,33 @@ type fakeSys struct {
 	applied []string
 	leds    []platform.LEDState
 	reboots int
-	stat    *platform.Status // returned by CollectStatus when set
+	stat    *platform.Status    // returned by CollectStatus when set
+	onApply func(script string) // runs inside Apply, before it returns
+
+	boot         string // kernel boot id; a new fakeSys is a new boot
+	checkProblem string // makes FirmwareCheck refuse the image
+	onFlash      func(path string)
+}
+
+func (f *fakeSys) FirmwareCheck(path string) (*platform.FirmwareInfo, error) {
+	if _, err := os.Stat(path); err != nil {
+		return nil, err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	fi := &platform.FirmwareInfo{Dist: "OpenWrt", Version: "25.12.6", Devices: []string{"linksys,mx4300"}, Valid: f.checkProblem == ""}
+	fi.Problem = f.checkProblem
+	return fi, nil
+}
+
+func (f *fakeSys) Flash(path string) error {
+	f.mu.Lock()
+	h := f.onFlash
+	f.mu.Unlock()
+	if h != nil {
+		h(path)
+	}
+	return nil
 }
 
 func (f *fakeSys) setStatus(st *platform.Status) {
@@ -124,6 +151,9 @@ func (f *fakeSys) Apply(script string, keys []string) (*platform.ApplyResult, er
 	if changed {
 		f.applied = append(f.applied, script)
 	}
+	if f.onApply != nil {
+		f.onApply(script)
+	}
 	return &platform.ApplyResult{Changed: changed}, nil
 }
 
@@ -136,9 +166,12 @@ func (f *fakeSys) CollectStatus(ports, ifnames []string, meshIf string) *platfor
 		c := *f.stat
 		c.Clients = append([]platform.Client(nil), f.stat.Clients...)
 		c.Neighbors = append([]platform.Neighbor(nil), f.stat.Neighbors...)
+		if c.BootID == "" {
+			c.BootID = f.boot
+		}
 		return &c
 	}
-	return &platform.Status{Uptime: 42}
+	return &platform.Status{Uptime: 42, BootID: f.boot}
 }
 
 func (f *fakeSys) SetLED(s platform.LEDState) {
@@ -207,7 +240,7 @@ func startWith(t *testing.T, b *bus, dir string, tm Timings) *tnode {
 	if dir == "" {
 		dir = t.TempDir()
 	}
-	sys := &fakeSys{}
+	sys := &fakeSys{boot: fmt.Sprintf("boot-%d", time.Now().UnixNano())}
 	tmp := &fakeDisc{b: b}
 	events := make(chan Event, 64)
 	a, err := New(Options{
@@ -216,6 +249,8 @@ func startWith(t *testing.T, b *bus, dir string, tm Timings) *tnode {
 		Sys:         sys,
 		Disc:        tmp,
 		Timings:     tm,
+		Version:     "test-" + filepath.Base(dir),
+		FirmwareDir: filepath.Join(dir, "fw"),
 		Logf: func(f string, args ...any) {
 			t.Logf("%s %s: "+f, append([]any{time.Now().Format("05.000"), dir[len(dir)-3:]}, args...)...)
 		},
@@ -483,27 +518,21 @@ func TestBackhaulRollback(t *testing.T) {
 
 	// The member will only be able to reach the primary while rendering the
 	// previous version. Model that by cutting the member whenever its last
-	// apply has the new channel.
-	stop := make(chan struct{})
-	defer close(stop)
-	go func() {
-		for {
-			select {
-			case <-stop:
-				return
-			case <-time.After(20 * time.Millisecond):
-			}
-			onNew := strings.Contains(m.sys.last(), "radio2.channel='157'")
-			b.mu.Lock()
-			b.cut[m.ID()] = onNew
-			b.mu.Unlock()
-			if onNew {
-				m.mu.Lock()
-				m.heard = map[string]map[string]*discovery.Heard{}
-				m.mu.Unlock()
-			}
+	// apply has the new channel; done inside Apply so no request can slip
+	// through between the apply and the cut.
+	m.sys.mu.Lock()
+	m.sys.onApply = func(script string) {
+		onNew := strings.Contains(script, "radio2.channel='157'")
+		b.mu.Lock()
+		b.cut[m.ID()] = onNew
+		b.mu.Unlock()
+		if onNew { // Apply runs without the agent lock held
+			m.mu.Lock()
+			m.heard = map[string]map[string]*discovery.Heard{}
+			m.mu.Unlock()
 		}
-	}()
+	}
+	m.sys.mu.Unlock()
 
 	doc, err := p.Mutate(func(c *config.Cluster) error {
 		c.Backhaul.Channel = 157

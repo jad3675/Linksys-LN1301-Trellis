@@ -53,6 +53,7 @@ const state = {
   clients: null, events: null, selNode: null,
   clientSort: { key: 'node', dir: 1 }, clientFilter: '',
   graph: { node: '', range: '1h' }, metrics: {},
+  clientKind: 'all', firmware: null, upload: null,
 };
 
 function setMain(...kids) {
@@ -266,16 +267,19 @@ async function refresh() {
   if (state.dirty) return;
   state.tick++;
   const t = state.tab;
-  if (!['overview', 'nodes', 'clients', 'graphs', 'events'].includes(t)) return;
+  if (!['overview', 'nodes', 'clients', 'graphs', 'events', 'firmware'].includes(t)) return;
+  if (t === 'firmware' && state.upload) return; // keep the upload form steady
   if (t === 'graphs' && state.tick % 6) return; // history moves slowly: every 30 s
   try {
     state.view = await api('GET', '/api/view');
     if (t === 'clients') state.clients = await api('GET', '/api/clients');
     if (t === 'events' || t === 'overview') state.events = (await api('GET', '/api/events')).events;
     if (t === 'graphs') await loadMetrics();
+    if (t === 'firmware') state.firmware = await api('GET', '/api/firmware');
     if (!state.dirty && state.tab === t) renderPrimary();
   } catch (e) {
     if (e.status === 401 || e.status === 409) boot();
+    else if (t === 'firmware' && selfUpgrading()) awaitReturn();
   }
 }
 
@@ -306,7 +310,7 @@ function renderPrimary() {
   const banner = v.staging ? h('p', { class: 'notice' }, 'Backhaul change in progress: members switch first, then this node.') : null;
   const tabs = {
     overview: overviewTab, nodes: nodesTab, clients: clientsTab, graphs: graphsTab, events: eventsTab,
-    wifi: wifiTab, settings: settingsTab, snmp: snmpTab, account: accountTab,
+    wifi: wifiTab, settings: settingsTab, snmp: snmpTab, firmware: firmwareTab, account: accountTab,
   };
   setMain(banner, (tabs[state.tab] || overviewTab)());
 }
@@ -328,7 +332,7 @@ function nodeCard(n) {
       x.name || x.mac, x.tq ? ` · ${Math.round(x.tq / 255 * 100)}%` : '',
       (x.signal || x.tx_rate) ? h('div', { class: 'muted' }, [x.signal ? `${x.signal} dBm` : '', x.tx_rate ? `${Math.round(x.tx_rate)} Mb/s` : ''].filter(Boolean).join(' · ')) : null));
   const ifaces = (st.ifaces || []).filter((i) => i.channel).map((i) => `${i.ifname}: ch ${i.channel}/${i.width}`);
-  const clients = st.clients || [];
+  const clients = liveClients(st.clients);
   const uplink = (st.wired || []).length ? `wired (${st.wired.join(', ')})` : 'mesh only';
 
   const actions = [
@@ -364,7 +368,7 @@ function nodeCard(n) {
       h('dt', {}, 'Radios'), h('dd', { class: 'small' }, ifaces.join(' · ') || '-'),
       h('dt', {}, 'Mesh links'), h('dd', {}, nb.length ? nb : h('span', { class: 'muted' }, 'none')),
       h('dt', {}, 'Last report'), h('dd', {}, n.self ? 'this node' : fmtAgo(n.last_seen)),
-      h('dt', {}, 'Release'), h('dd', { class: 'small' }, st.release || '-'),
+      h('dt', {}, 'Firmware'), h('dd', { class: 'small' }, rep.firmware || '-', st.release ? h('span', { class: 'muted' }, ` · ${st.release}`) : null),
       h('dt', {}, 'Node ID'), h('dd', { class: 'small' }, (n.id.match(/.{1,4}/g) || []).join(' '))),
     rep.apply_error ? h('p', { class: 'error small' }, rep.apply_error) : null,
     (rep.warnings || []).map((w) => h('p', { class: 'notice small' }, w)),
@@ -555,12 +559,13 @@ function openTab(t) {
   state.dirty = false;
   renderPrimary();
   // Load the tab's data now rather than at the next tick.
-  if (t === 'clients' || t === 'graphs' || t === 'events' || t === 'overview') {
+  if (t === 'clients' || t === 'graphs' || t === 'events' || t === 'overview' || t === 'firmware') {
     (async () => {
       try {
         if (t === 'clients') state.clients = await api('GET', '/api/clients');
         if (t === 'events' || t === 'overview') state.events = (await api('GET', '/api/events')).events;
         if (t === 'graphs') await loadMetrics();
+        if (t === 'firmware') state.firmware = await api('GET', '/api/firmware');
         if (state.tab === t && !state.dirty) renderPrimary();
       } catch (e) { toast(e.message); }
     })();
@@ -612,8 +617,29 @@ function bandName(b) { return b === '2g' ? '2.4 GHz' : b === '5g' ? '5 GHz' : (b
 
 function bandSplit(clients) {
   const c = {};
-  for (const x of clients) c[x.band || '?'] = (c[x.band || '?'] || 0) + 1;
-  return Object.keys(c).sort().map((b) => `${c[b]} on ${bandName(b)}`).join(', ');
+  let wired = 0;
+  for (const x of clients) {
+    if (x.wired) { if (!x.idle) wired++; continue; }
+    c[x.band || '?'] = (c[x.band || '?'] || 0) + 1;
+  }
+  const parts = Object.keys(c).sort().map((b) => `${c[b]} on ${bandName(b)}`);
+  if (wired) parts.push(`${wired} wired`);
+  return parts.join(', ');
+}
+
+function liveClients(list) { return (list || []).filter((c) => !c.idle); }
+
+function fmtSpeed(mbit) {
+  if (!mbit) return '';
+  return mbit >= 1000 ? `${mbit / 1000} Gb/s` : `${mbit} Mb/s`;
+}
+
+function connCell(c) {
+  if (c.wired) {
+    return [`Wired · ${c.ifname}`, h('div', { class: 'small muted' },
+      [fmtSpeed(c.speed), c.vlan ? `VLAN ${c.vlan}` : ''].filter(Boolean).join(' · ') || 'Ethernet')];
+  }
+  return [c.ssid || '', h('div', { class: 'small muted' }, bandName(c.band))];
 }
 
 function nodeName(id) {
@@ -733,7 +759,8 @@ function chartsFor(m, macNames) {
   const bands = [...new Set(pick(/^clients\./).map((k) => k.split('.')[1]))].sort();
   if (S.clients) {
     out.push(lineChart({ ...base, title: 'Clients', fmt: (v) => String(Math.round(v)), min: 0,
-      series: [{ name: 'Total', pts: S.clients }, ...bands.map((b) => ({ name: bandName(b), pts: S['clients.' + b] }))] }));
+      series: [{ name: 'Wi-Fi', pts: S.clients }, ...bands.filter((b) => b !== 'wired').map((b) => ({ name: bandName(b), pts: S['clients.' + b] })),
+        ...(S['clients.wired'] ? [{ name: 'Wired', pts: S['clients.wired'] }] : [])] }));
   }
   const down = pick(/^ap\..*\.tx$/), up = pick(/^ap\..*\.rx$/);
   if (down.length) {
@@ -858,7 +885,7 @@ function topology(v) {
   }
   for (const n of nodes) {
     const P = pos[n.id];
-    const cl = (st(n).clients || []).length;
+    const cl = liveClients(st(n).clients).length;
     const grp = s('g', { class: 'node' + (state.selNode === n.id ? ' sel' : ''), transform: `translate(${P.x},${P.y})`,
       onclick: () => { state.selNode = state.selNode === n.id ? null : n.id; renderPrimary(); } });
     if (n.primary) grp.append(s('circle', { r: 30, fill: 'none', stroke: '#2f6fde', 'stroke-width': 1.5, 'stroke-dasharray': '3 3' }));
@@ -869,7 +896,7 @@ function topology(v) {
     g.append(grp);
   }
   return h('div', { class: 'panel topo' }, h('h3', {}, 'Topology'), g,
-    h('p', { class: 'muted small' }, 'Circles show clients per node. Lines are mesh links (colour by quality, thickness by PHY rate); dashed lines are wired uplinks. Click a node for details.'));
+    h('p', { class: 'muted small' }, 'Circles show clients per node (Wi-Fi and wired). Lines are mesh links (colour by quality, thickness by PHY rate); dashed lines are wired uplinks. Click a node for details.'));
 }
 
 function tqHex(tq) {
@@ -883,6 +910,7 @@ function eventBadge(kind) {
     node_down: ['Node down', 'bad'], node_up: ['Node up', 'ok'],
     backhaul_degraded: ['Backhaul degraded', 'warn'], backhaul_recovered: ['Backhaul recovered', 'ok'],
     node_joined: ['Node joined', 'accent'], node_removed: ['Node removed', ''], primary_changed: ['Primary changed', 'accent'],
+    upgrade_started: ['Upgrade started', 'accent'], node_upgraded: ['Node upgraded', 'ok'], upgrade_failed: ['Upgrade failed', 'bad'],
   }[kind] || [kind, ''];
   return h('span', { class: 'badge ' + m[1] }, m[0]);
 }
@@ -900,7 +928,7 @@ function overviewTab() {
   const v = state.view;
   const st = (n) => (n.report && n.report.status) || {};
   const online = v.nodes.filter((n) => n.online).length;
-  const allClients = v.nodes.flatMap((n) => (n.online ? st(n).clients || [] : []));
+  const allClients = v.nodes.flatMap((n) => (n.online ? liveClients(st(n).clients) : []));
   const pairs = linkPairs(v);
   const worst = pairs.slice().sort((a, b) => a.tq - b.tq)[0];
   const day = (state.events || []).filter((e) => Date.now() - new Date(e.at) < 86400000);
@@ -923,13 +951,15 @@ function overviewTab() {
 function nodeDetail(n) {
   const st = (n.report && n.report.status) || {};
   const cl = st.clients || [];
+  const idle = (c) => (c.idle ? h('span', { class: 'badge' }, 'idle') : null);
   return h('div', { class: 'panel' },
     h('h3', {}, n.name, n.online ? h('span', { class: 'badge ok' }, 'online') : h('span', { class: 'badge bad' }, 'offline')),
     h('div', { class: 'scroll' }, cl.length ? h('table', {},
       h('thead', {}, h('tr', {}, ['Client', 'IP', 'Wi-Fi', 'Signal', 'Rate', 'Connected'].map((x) => h('th', {}, x)))),
       h('tbody', {}, cl.map((c) => h('tr', {},
-        h('td', {}, c.hostname || c.mac), h('td', {}, c.ip || '-'), h('td', {}, `${c.ssid || ''} · ${bandName(c.band)}`),
-        h('td', {}, sigBar(c.signal), `${c.signal || '-'} dBm`), h('td', {}, c.tx_rate ? `${Math.round(c.tx_rate)} Mb/s` : '-'),
+        h('td', {}, c.hostname || c.mac, idle(c)), h('td', {}, c.ip || '-'),
+        h('td', {}, c.wired ? `Wired · ${c.ifname}${c.speed ? ' · ' + fmtSpeed(c.speed) : ''}` : `${c.ssid || ''} · ${bandName(c.band)}`),
+        h('td', {}, c.wired ? '-' : [sigBar(c.signal), `${c.signal || '-'} dBm`]), h('td', {}, c.tx_rate ? `${Math.round(c.tx_rate)} Mb/s` : '-'),
         h('td', {}, fmtDur(c.connected)))))) : h('p', { class: 'muted small' }, 'No clients on this node.')),
     h('div', { class: 'btns' },
       h('button', { onclick: () => { state.graph.node = n.id; openTab('graphs'); } }, 'Graphs'),
@@ -946,7 +976,7 @@ function clientsTab() {
     ['name', 'Client', (c) => (c.hostname || c.mac).toLowerCase()],
     ['ip', 'IP', (c) => (c.ip || '').split('.').map((x) => x.padStart(3, '0')).join('.')],
     ['node', 'Node', (c) => c.node_name],
-    ['ssid', 'Wi-Fi', (c) => `${c.ssid} ${c.band}`],
+    ['ssid', 'Connection', (c) => (c.wired ? `~wired ${c.ifname}` : `${c.ssid} ${c.band}`)],
     ['signal', 'Signal', (c) => c.signal || -999],
     ['rate', 'PHY rate', (c) => c.tx_rate || 0],
     ['traffic', 'Traffic now', (c) => (c.tx_bps || 0) + (c.rx_bps || 0)],
@@ -954,7 +984,9 @@ function clientsTab() {
     ['roams', 'Roams (24 h)', (c) => c.roams || 0],
   ];
   const f = state.clientFilter.toLowerCase();
-  let rows = data.clients.filter((c) => !f || [c.mac, c.ip, c.hostname, c.node_name, c.ssid].some((x) => (x || '').toLowerCase().includes(f)));
+  const kind = state.clientKind;
+  let rows = data.clients.filter((c) => (kind === 'all' || (kind === 'wired') === !!c.wired)
+    && (!f || [c.mac, c.ip, c.hostname, c.node_name, c.ssid, c.ifname].some((x) => (x || '').toLowerCase().includes(f))));
   const col = cols.find((c) => c[0] === sort.key) || cols[2];
   rows = rows.slice().sort((a, b) => {
     const x = col[2](a), y = col[2](b);
@@ -971,19 +1003,22 @@ function clientsTab() {
     h('td', {}, c.hostname ? [c.hostname, h('div', { class: 'small muted mono' }, c.mac)] : h('span', { class: 'mono' }, c.mac)),
     h('td', {}, c.ip || h('span', { class: 'muted' }, '-')),
     h('td', {}, c.node_name),
-    h('td', {}, c.ssid || '', h('div', { class: 'small muted' }, bandName(c.band))),
-    h('td', {}, sigBar(c.signal), `${c.signal || '-'} dBm`),
-    h('td', {}, c.tx_rate ? `${Math.round(c.tx_rate)} / ${Math.round(c.rx_rate || 0)} Mb/s` : '-'),
-    h('td', {}, `↓ ${fmtBps(c.tx_bps)}`, h('div', { class: 'small muted' }, `↑ ${fmtBps(c.rx_bps)}`)),
-    h('td', {}, fmtDur(c.connected)),
+    h('td', {}, connCell(c)),
+    h('td', {}, c.wired ? h('span', { class: 'muted' }, '-') : [sigBar(c.signal), `${c.signal || '-'} dBm`]),
+    h('td', {}, c.tx_rate ? `${Math.round(c.tx_rate)} / ${Math.round(c.rx_rate || 0)} Mb/s` : h('span', { class: 'muted' }, '-')),
+    h('td', {}, c.wired ? h('span', { class: 'muted' }, 'n/a') : [`↓ ${fmtBps(c.tx_bps)}`, h('div', { class: 'small muted' }, `↑ ${fmtBps(c.rx_bps)}`)]),
+    h('td', {}, c.idle ? h('span', { class: 'badge' }, `idle ${fmtAgoMs(c.inactive)}`) : fmtDur(c.connected)),
     h('td', {}, String(c.roams || 0))));
   const roams = (data.roams || []).slice(0, 30);
   const who = (mac) => { const c = data.clients.find((x) => x.mac === mac); return c && c.hostname ? `${c.hostname} (${mac})` : mac; };
   return h('div', {},
-    h('div', { class: 'toolbar' }, filter, h('span', { class: 'muted small' }, `${rows.length} of ${data.clients.length} clients`)),
+    h('div', { class: 'toolbar' }, filter,
+      h('span', { class: 'seg' }, [['all', 'All'], ['wifi', 'Wi-Fi'], ['wired', 'Wired']].map(([k, label]) =>
+        h('button', { class: kind === k ? 'on' : '', onclick: () => { state.clientKind = k; renderPrimary(); } }, label))),
+      h('span', { class: 'muted small' }, `${rows.length} of ${data.clients.length} clients`)),
     h('div', { class: 'panel scroll' }, h('table', { class: 'data' }, h('thead', {}, head), h('tbody', {}, body)),
       rows.length ? null : h('p', { class: 'muted small' }, 'No clients.')),
-    h('p', { class: 'muted small' }, 'IP addresses and names are learned from each client\'s own ARP and DHCP traffic, so a client may show no IP until it renews or talks to the network. PHY rate is towards / from the client.'),
+    h('p', { class: 'muted small' }, 'IP addresses and names are learned from each client\'s own ARP and DHCP traffic, so a client may show no IP until it renews or talks to the network. PHY rate is towards / from the client. Wired devices are those on a node\'s edge ports (ports leading to neither your router nor another node); a device behind a switch shared with another node is not listed. Wired traffic is not counted per device; see the node\'s graphs for port totals.'),
     h('div', { class: 'panel' }, h('h3', {}, 'Recent roams'),
       roams.length ? h('table', {}, h('tbody', {}, roams.map((r) => h('tr', {},
         h('td', { class: 'small muted' }, new Date(r.at).toLocaleString()), h('td', {}, who(r.mac)),
@@ -1121,6 +1156,144 @@ function snmpTab() {
       h('a', { class: 'button', href: '/TRELLIS-MIB.txt' }, 'Download TRELLIS-MIB'),
       h('button', { onclick: () => { state.dirty = false; renderPrimary(); } }, 'Discard changes')),
     testOut);
+}
+
+
+function fmtAgoMs(ms) {
+  const s = Math.round((ms || 0) / 1000);
+  if (s < 5400) return `${Math.max(1, Math.round(s / 60))}m`;
+  return `${Math.round(s / 3600)}h`;
+}
+
+// ------------------------------------------------------------------ firmware
+
+function selfUpgrading() {
+  const f = state.firmware;
+  if (!f) return false;
+  const me = (f.nodes || []).find((n) => n.node === f.self);
+  return !!me && (me.state === 'installing' || me.state === 'rebooting');
+}
+
+// awaitReturn polls until the primary answers again after flashing itself.
+function awaitReturn() {
+  if (state.awaiting) return;
+  state.awaiting = true;
+  clearInterval(state.timer);
+  setMain(h('div', { class: 'panel narrow' },
+    h('h3', {}, 'This node is installing the new firmware'),
+    h('p', {}, 'It reboots on its own. This page reloads when it is back, usually within three to five minutes.'),
+    h('div', { class: 'progress' }, h('span', { style: 'width:100%' }))));
+  let seenDown = false;
+  const tick = setInterval(async () => {
+    try {
+      await fetch('/api/info', { cache: 'no-store' }).then((r) => { if (!r.ok) throw new Error(); });
+      if (seenDown) { clearInterval(tick); location.reload(); }
+    } catch (_) { seenDown = true; }
+  }, 5000);
+}
+
+function upgradeBadge(st) {
+  const cls = { done: 'ok', failed: 'bad', cancelled: '', skipped: 'warn', queued: '' }[st] ?? 'accent';
+  return h('span', { class: 'badge ' + cls }, st);
+}
+
+function uploadFirmware(file) {
+  state.upload = { name: file.name, loaded: 0, total: file.size, error: '' };
+  renderPrimary();
+  const xhr = new XMLHttpRequest();
+  xhr.open('PUT', '/api/firmware?name=' + encodeURIComponent(file.name));
+  xhr.setRequestHeader('X-Trellis', '1');
+  xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+  xhr.upload.onprogress = (e) => {
+    if (!e.lengthComputable || !state.upload) return;
+    state.upload.loaded = e.loaded;
+    const bar = $('#upbar');
+    if (bar) bar.style.width = `${Math.round(e.loaded / e.total * 100)}%`;
+  };
+  xhr.onload = async () => {
+    let msg = '';
+    try { msg = JSON.parse(xhr.responseText).error || ''; } catch (_) { /* not JSON */ }
+    state.upload = xhr.status === 200 ? null : { ...state.upload, error: msg || xhr.statusText };
+    state.firmware = await api('GET', '/api/firmware');
+    renderPrimary();
+  };
+  xhr.onerror = () => { state.upload = { ...state.upload, error: 'upload failed (connection lost)' }; renderPrimary(); };
+  xhr.send(file);
+}
+
+function firmwareTab() {
+  const v = state.view;
+  const f = state.firmware;
+  if (!f) return h('p', { class: 'muted' }, 'Loading…');
+  if (selfUpgrading()) { setTimeout(awaitReturn, 0); }
+
+  const versions = h('div', { class: 'panel scroll' },
+    h('h3', {}, 'Installed'),
+    h('table', {},
+      h('thead', {}, h('tr', {}, ['Node', 'Trellis', 'OpenWrt', 'Status'].map((x) => h('th', {}, x)))),
+      h('tbody', {}, v.nodes.map((n) => {
+        const rep = n.report || {};
+        const st = rep.status || {};
+        return h('tr', {}, h('td', {}, n.name, n.primary ? h('span', { class: 'badge accent' }, 'primary') : null),
+          h('td', { class: 'mono' }, rep.firmware || h('span', { class: 'muted' }, 'unknown')),
+          h('td', { class: 'small' }, st.release || '-'),
+          h('td', {}, n.online ? h('span', { class: 'badge ok' }, 'online') : h('span', { class: 'badge bad' }, 'offline')));
+      }))),
+    h('p', { class: 'muted small' }, 'Nodes on 0.2.0 or older show "unknown" and cannot be upgraded from here: upgrade those once by hand.'));
+
+  const up = state.upload;
+  const picker = h('input', { type: 'file', accept: '.bin', onchange: (e) => { if (e.target.files[0]) uploadFirmware(e.target.files[0]); } });
+  const uploadPanel = h('div', { class: 'panel' },
+    h('h3', {}, 'Upload firmware'),
+    h('p', { class: 'muted small' }, 'Use the *-squashfs-sysupgrade.bin file from a Trellis release. The image is checked by this node\'s own sysupgrade before anything is installed.'),
+    up ? [h('p', {}, `Uploading ${up.name}`),
+      h('div', { class: 'progress' }, h('span', { id: 'upbar', style: `width:${up.total ? Math.round(up.loaded / up.total * 100) : 0}%` })),
+      up.error ? [h('p', { class: 'error' }, up.error), h('button', { onclick: () => { state.upload = null; renderPrimary(); } }, 'OK')] : null]
+      : (f.running ? h('p', { class: 'muted' }, 'An upgrade is running.') : picker));
+
+  const img = f.image;
+  let imagePanel = null;
+  if (img) {
+    const i = img.info || {};
+    const self = h('input', { type: 'checkbox', checked: true });
+    imagePanel = h('div', { class: 'panel' },
+      h('h3', {}, img.name, i.valid ? h('span', { class: 'badge ok' }, 'accepted for this board') : h('span', { class: 'badge bad' }, 'refused')),
+      h('dl', { class: 'kv' },
+        h('dt', {}, 'Size'), h('dd', {}, fmtBytes(img.size)),
+        h('dt', {}, 'SHA-256'), h('dd', { class: 'mono wrap small' }, img.sha256),
+        h('dt', {}, 'Build'), h('dd', {}, [i.dist, i.version, i.revision].filter(Boolean).join(' ') || '-'),
+        h('dt', {}, 'Boards'), h('dd', {}, (i.devices || []).join(', ') || '-')),
+      i.problem ? h('p', { class: 'error small' }, i.problem) : null,
+      img.warning ? h('p', { class: 'notice small' }, img.warning) : null,
+      f.running ? null : [
+        h('label', { class: 'inline' }, self, 'Upgrade this node (the primary) last'),
+        h('p', { class: 'muted small' }, 'Members go one at a time, furthest from the wired network first, each keeping its settings. The next starts only when the previous one is back on the new firmware; a failure stops the rollout. Each node is offline for a few minutes, and nodes that reach the network through it lose connection meanwhile.'),
+        h('div', { class: 'btns' },
+          h('button', {
+            class: 'primary', disabled: !i.valid,
+            onclick: async () => {
+              if (!confirm('Upgrade the network now? Wi-Fi drops on each node while it installs.')) return;
+              try { state.firmware = await api('POST', '/api/firmware/upgrade', { include_self: self.checked }); renderPrimary(); } catch (e) { toast(e.message); }
+            },
+          }, 'Start upgrade'),
+          h('button', { onclick: async () => { await api('DELETE', '/api/firmware'); state.firmware = await api('GET', '/api/firmware'); renderPrimary(); } }, 'Discard image'))]);
+  }
+
+  let rollout = null;
+  if ((f.nodes || []).length) {
+    rollout = h('div', { class: 'panel scroll' },
+      h('h3', {}, 'Rollout', f.running ? h('span', { class: 'badge accent' }, 'running') : null, f.cancelled ? h('span', { class: 'badge warn' }, 'cancel requested') : null),
+      h('table', {},
+        h('thead', {}, h('tr', {}, ['Node', 'State', 'Version', 'Detail'].map((x) => h('th', {}, x)))),
+        h('tbody', {}, f.nodes.map((n) => h('tr', {},
+          h('td', {}, n.name), h('td', {}, upgradeBadge(n.state)),
+          h('td', { class: 'mono small' }, n.to ? `${n.from || '?'} → ${n.to}` : (n.from || '')),
+          h('td', { class: 'small wrap' }, n.detail || ''))))),
+      f.running ? h('div', { class: 'btns' }, h('button', {
+        onclick: async () => { state.firmware = await api('POST', '/api/firmware/cancel'); renderPrimary(); },
+      }, 'Stop after the current node')) : null);
+  }
+  return h('div', {}, h('h2', {}, 'Firmware'), versions, rollout, imagePanel, uploadPanel);
 }
 
 boot();

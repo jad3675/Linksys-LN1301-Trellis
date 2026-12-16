@@ -66,6 +66,7 @@ func (a *Agent) clusterServer() *http.Server {
 	mux.HandleFunc("POST /v1/join", a.hJoin)
 	mux.HandleFunc("GET /v1/config", a.hConfig)
 	mux.HandleFunc("POST /v1/report", a.hReport)
+	mux.HandleFunc("GET /v1/metrics", a.hMetrics)
 	return &http.Server{
 		Handler: mux,
 		TLSConfig: &tls.Config{
@@ -170,6 +171,7 @@ func (a *Agent) admitLocked(id, name string) error {
 	})
 	if err == nil {
 		delete(a.pending, id)
+		a.eventLocked(Event{Kind: EvNodeJoined, Node: id})
 	}
 	return err
 }
@@ -272,7 +274,11 @@ func (a *Agent) hReport(w http.ResponseWriter, r *http.Request) {
 	if !a.memberGateLocked(w, pid) {
 		return
 	}
-	a.reports[pid] = &MemberReport{Report: rep, At: time.Now(), Addr: r.RemoteAddr}
+	now := time.Now()
+	a.reports[pid] = &MemberReport{Report: rep, At: now, Addr: r.RemoteAddr}
+	if rep.Status != nil {
+		a.observeClientsLocked(pid, now, rep.Status.Clients)
+	}
 	resp := ReportResponse{}
 	if a.reboots[pid] {
 		resp.Reboot = true

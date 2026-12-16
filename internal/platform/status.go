@@ -10,27 +10,60 @@ import (
 	"strings"
 )
 
-// Neighbor is a directly reachable batman-adv peer.
+// Neighbor is a directly reachable batman-adv peer. The radio figures come
+// from the 802.11s peer entry with the same MAC.
 type Neighbor struct {
-	MAC        string `json:"mac"`
-	Iface      string `json:"iface"`
-	LastSeenMs int    `json:"last_seen_ms"`
-	TQ         int    `json:"tq,omitempty"` // 0..255 link quality, from originators
+	MAC        string  `json:"mac"`
+	Iface      string  `json:"iface"`
+	LastSeenMs int     `json:"last_seen_ms"`
+	TQ         int     `json:"tq,omitempty"`      // 0..255 link quality, from originators
+	Signal     int     `json:"signal,omitempty"`  // dBm, averaged
+	TxRate     float64 `json:"tx_rate,omitempty"` // Mbit/s PHY rate towards the peer
+	RxRate     float64 `json:"rx_rate,omitempty"` // Mbit/s PHY rate from the peer
 }
 
 // Client is an associated Wi-Fi station.
 type Client struct {
-	MAC    string `json:"mac"`
-	Ifname string `json:"ifname"`
-	Signal int    `json:"signal,omitempty"`
+	MAC       string  `json:"mac"`
+	Ifname    string  `json:"ifname"`
+	SSID      string  `json:"ssid,omitempty"` // filled in by the agent
+	Band      string  `json:"band,omitempty"` // filled in by the agent
+	Signal    int     `json:"signal,omitempty"`
+	TxRate    float64 `json:"tx_rate,omitempty"` // Mbit/s PHY rate towards the client
+	RxRate    float64 `json:"rx_rate,omitempty"` // Mbit/s PHY rate from the client
+	TxBytes   uint64  `json:"tx_bytes"`          // to the client
+	RxBytes   uint64  `json:"rx_bytes"`          // from the client
+	TxBps     float64 `json:"tx_bps"`            // derived by the sampler
+	RxBps     float64 `json:"rx_bps"`
+	Connected int64   `json:"connected"` // seconds associated
+	Inactive  int     `json:"inactive"`  // ms since last frame
+	IP        string  `json:"ip,omitempty"`
+	Hostname  string  `json:"hostname,omitempty"`
 }
 
 // IfaceRadio is the live channel state of one interface.
 type IfaceRadio struct {
 	Ifname  string `json:"ifname"`
+	IfIndex int    `json:"ifindex,omitempty"`
+	Role    string `json:"role,omitempty"` // "ap" or "mesh", filled in by the agent
+	SSID    string `json:"ssid,omitempty"`
+	Band    string `json:"band,omitempty"`
 	Channel int    `json:"channel,omitempty"`
 	Width   int    `json:"width,omitempty"`
 	Up      bool   `json:"up"`
+	Clients int    `json:"clients"`
+}
+
+// Rate is a derived throughput.
+type Rate struct {
+	RxBps float64 `json:"rx_bps"`
+	TxBps float64 `json:"tx_bps"`
+}
+
+// Counter is a raw byte counter pair.
+type Counter struct {
+	Rx uint64 `json:"rx"`
+	Tx uint64 `json:"tx"`
 }
 
 // Status is a point-in-time health report.
@@ -47,6 +80,15 @@ type Status struct {
 	Neighbors []Neighbor   `json:"neighbors,omitempty"`
 	Clients   []Client     `json:"clients,omitempty"`
 	Ifaces    []IfaceRadio `json:"ifaces,omitempty"`
+
+	// Raw counters, used locally to derive rates.
+	CPUBusy  uint64             `json:"-"`
+	CPUTotal uint64             `json:"-"`
+	Counters map[string]Counter `json:"counters,omitempty"`
+
+	// Derived by the sampler from two consecutive collections.
+	CPUPct float64         `json:"cpu_pct"`
+	Rates  map[string]Rate `json:"rates,omitempty"`
 }
 
 // CollectStatus gathers a status report. Failures in individual probes are
@@ -84,6 +126,9 @@ func (p *Platform) CollectStatus(ports, ifnames []string, meshIf string) *Status
 			}
 		}
 	}
+	if b, err := p.readFile("proc/stat"); err == nil {
+		st.CPUBusy, st.CPUTotal = parseCPU(string(b))
+	}
 	if ifc, err := net.InterfaceByName("br-lan"); err == nil {
 		if addrs, err := ifc.Addrs(); err == nil {
 			for _, a := range addrs {
@@ -105,15 +150,80 @@ func (p *Platform) CollectStatus(ports, ifnames []string, meshIf string) *Status
 			}
 		}
 		st.Neighbors = p.neighbors()
+		peers := map[string]Station{}
+		for _, s := range p.stations(meshIf) {
+			peers[s.MAC] = s
+		}
+		for i, n := range st.Neighbors {
+			if s, ok := peers[strings.ToLower(n.MAC)]; ok {
+				st.Neighbors[i].Signal = s.Signal
+				st.Neighbors[i].TxRate = s.TxRate
+				st.Neighbors[i].RxRate = s.RxRate
+			}
+		}
 	}
 	for _, ifn := range ifnames {
-		st.Clients = append(st.Clients, p.clients(ifn)...)
-		st.Ifaces = append(st.Ifaces, p.ifaceRadio(ifn))
+		cs := p.clients(ifn)
+		ir := p.ifaceRadio(ifn)
+		ir.Clients = len(cs)
+		st.Clients = append(st.Clients, cs...)
+		st.Ifaces = append(st.Ifaces, ir)
 	}
 	if meshIf != "" {
 		st.Ifaces = append(st.Ifaces, p.ifaceRadio(meshIf))
 	}
+	st.Counters = map[string]Counter{}
+	devs := append(append([]string{}, ifnames...), ports...)
+	if meshIf != "" {
+		devs = append(devs, meshIf)
+	}
+	for _, d := range devs {
+		if c, ok := p.counter(d); ok {
+			st.Counters[d] = c
+		}
+	}
+	if p.hosts != nil {
+		for i := range st.Clients {
+			if h, ok := p.hosts.Lookup(st.Clients[i].MAC); ok {
+				st.Clients[i].IP, st.Clients[i].Hostname = h.IP, h.Hostname
+			}
+		}
+	}
 	return st
+}
+
+func (p *Platform) counter(dev string) (Counter, bool) {
+	rx, err1 := p.readFile("sys/class/net/" + dev + "/statistics/rx_bytes")
+	tx, err2 := p.readFile("sys/class/net/" + dev + "/statistics/tx_bytes")
+	if err1 != nil || err2 != nil {
+		return Counter{}, false
+	}
+	r, _ := strconv.ParseUint(strings.TrimSpace(string(rx)), 10, 64)
+	t, _ := strconv.ParseUint(strings.TrimSpace(string(tx)), 10, 64)
+	return Counter{Rx: r, Tx: t}, true
+}
+
+// parseCPU returns busy and total jiffies from the aggregate cpu line of
+// /proc/stat. iowait counts as idle.
+func parseCPU(stat string) (busy, total uint64) {
+	for _, line := range strings.Split(stat, "\n") {
+		f := strings.Fields(line)
+		if len(f) < 5 || f[0] != "cpu" {
+			continue
+		}
+		for i, v := range f[1:] {
+			if i >= 8 { // guest time is already included in user
+				break
+			}
+			n, _ := strconv.ParseUint(v, 10, 64)
+			total += n
+			if i != 3 && i != 4 { // idle, iowait
+				busy += n
+			}
+		}
+		return busy, total
+	}
+	return 0, 0
 }
 
 func (p *Platform) release() string {
@@ -174,24 +284,28 @@ func (p *Platform) neighbors() []Neighbor {
 }
 
 func (p *Platform) clients(ifname string) []Client {
-	out, err := p.run("", "ubus", "call", "hostapd."+ifname, "get_clients")
+	sts := p.stations(ifname)
+	res := make([]Client, 0, len(sts))
+	for _, st := range sts {
+		if !st.Authorized {
+			continue // still in the 4-way handshake
+		}
+		res = append(res, Client{
+			MAC: st.MAC, Ifname: ifname, Signal: st.Signal,
+			TxRate: st.TxRate, RxRate: st.RxRate,
+			TxBytes: st.TxBytes, RxBytes: st.RxBytes,
+			Connected: st.Connected, Inactive: st.Inactive,
+		})
+	}
+	return res
+}
+
+func (p *Platform) stations(ifname string) []Station {
+	out, err := p.run("", "iw", "dev", ifname, "station", "dump")
 	if err != nil {
 		return nil
 	}
-	var resp struct {
-		Clients map[string]struct {
-			Signal int `json:"signal"`
-		} `json:"clients"`
-	}
-	if json.Unmarshal([]byte(out), &resp) != nil {
-		return nil
-	}
-	res := make([]Client, 0, len(resp.Clients))
-	for mac, c := range resp.Clients {
-		res = append(res, Client{MAC: mac, Ifname: ifname, Signal: c.Signal})
-	}
-	sort.Slice(res, func(i, j int) bool { return res[i].MAC < res[j].MAC })
-	return res
+	return ParseStationDump(out)
 }
 
 var (
@@ -201,6 +315,9 @@ var (
 
 func (p *Platform) ifaceRadio(ifname string) IfaceRadio {
 	ir := IfaceRadio{Ifname: ifname}
+	if b, err := p.readFile("sys/class/net/" + ifname + "/ifindex"); err == nil {
+		ir.IfIndex, _ = strconv.Atoi(strings.TrimSpace(string(b)))
+	}
 	if b, err := p.readFile("sys/class/net/" + ifname + "/operstate"); err == nil {
 		ir.Up = strings.TrimSpace(string(b)) == "up"
 	}

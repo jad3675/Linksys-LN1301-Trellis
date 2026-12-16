@@ -103,6 +103,7 @@ type Cluster struct {
 	Radios    RadioDefaults `json:"radios"`
 	SSIDs     []SSID        `json:"ssids"`
 	Nodes     []Node        `json:"nodes"`
+	SNMP      SNMP          `json:"snmp"`
 }
 
 // Clone returns a deep copy.
@@ -448,6 +449,7 @@ func (c *Cluster) Validate() error {
 		}
 	}
 
+	errs = append(errs, c.SNMP.validate()...)
 	return errors.Join(errs...)
 }
 

@@ -50,6 +50,8 @@ func (ExecRunner) Run(ctx context.Context, stdin string, name string, args ...st
 type Platform struct {
 	R    Runner
 	Root string // "/" on device; a temp dir in tests
+
+	hosts *HostTable // learned client addresses; nil until sniffing starts
 }
 
 // New returns a Platform for the real device.

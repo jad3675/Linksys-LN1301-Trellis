@@ -23,6 +23,17 @@ network. It's a single Go daemon plus a few small scripts. Everything else
 - **Staged changes.** Changing the mesh channel or key updates the members
   first and the primary last. A member that can't reach the primary after a
   backhaul change falls back to the previous one.
+- **Visibility.** The admin UI shows a live topology map, every client with
+  the node it's on (IP and name learned passively from its own ARP and
+  DHCP traffic), roams, an event log, and per-node graphs: clients, client
+  traffic, backhaul and wired throughput, CPU and memory, and each mesh
+  link's quality, signal and PHY rate (last hour at 10 s, last day at 1 min).
+- **SNMP.** Every node runs net-snmp with the standard MIBs plus
+  [TRELLIS-MIB](mibs/TRELLIS-MIB.txt) (radios, mesh links, clients and, on
+  the primary, every node). SNMPv3 authPriv by default, v2c optional and
+  limited to listed sources. The primary sends traps for node down/up,
+  backhaul degraded/recovered, joins, removals and primary changes. A
+  Zabbix template is in [zabbix/](zabbix/).
 
 Trellis assumes there's a real router upstream (a MikroTik, pfSense or
 similar) that handles DHCP, DNS and the firewall. Trellis nodes are access
@@ -30,7 +41,8 @@ points: they bridge everything and get their own address by DHCP.
 
 ## Status
 
-> **Not yet tested on hardware.** Here is what has been tested:
+> **Running on real MX4300s** (two nodes, wired and wireless adoption,
+> 802.11s backhaul). Beyond that, here is what the test suite covers:
 >
 > - **In-process integration tests** cover the control plane: adoption,
 >   approval, sync, rename, promotion and step-down, removal, the staged
@@ -45,10 +57,16 @@ points: they bridge everything and get their own address by DHCP.
 >   member was promoted and the old primary stepped down, and removal sent
 >   the node back to seeking.
 >
-> What has *not* happened is a boot on a real MX4300 with real radios, so
-> the 802.11s link, hostapd behaviour and LEDs are unverified. Read
-> [docs/FLASHING.md](docs/FLASHING.md) before flashing. The MX4300's A/B
-> partitions make recovery easy.
+> - **SNMP** was checked end to end with the real OpenWrt `snmpd` and init
+>   script: the rendered UCI produces the intended `snmpd.conf`, an SNMPv3
+>   walk returns TRELLIS-MIB through `trellis snmp-pass`, and wrong keys,
+>   unlisted v2c sources, wrong communities and SNMPv1 are all refused.
+>   Traps were decoded by an independent v2c and v3 (SHA-256/AES) receiver.
+> - **The Zabbix template** passes Zabbix 7.0's own import validator and
+>   trigger expression parser.
+>
+> Read [docs/FLASHING.md](docs/FLASHING.md) before flashing. The MX4300's
+> A/B partitions make recovery easy.
 
 Target hardware: Linksys MX4300 (LN1301). Any OpenWrt device with a 5 GHz
 radio should work. Tri-band devices get a dedicated backhaul radio; on
@@ -100,12 +118,28 @@ trellis promote         # make this member the primary
 trellis leave           # forget the network, wait to be adopted again
 trellis passwd          # reset the admin password (on the primary)
 trellis render          # show the uci batch this node would apply
+trellis clients         # every Wi-Fi client and its node (on the primary)
+trellis events          # node down/up, backhaul health, joins (on the primary)
 logread -e trellis      # daemon log
 ```
 
 SSH: before a node joins a network it behaves like stock OpenWrt (root, no
 password, LAN only). After it joins, password login is turned off. Add your
 public key under **Settings → SSH access** and it goes to every node.
+
+## SNMP and Zabbix
+
+1. In the admin UI, open **SNMP**, enable it, set an SNMPv3 user and two
+   passphrases, and optionally add trap receivers. Every node gets the
+   same settings.
+2. Poll each node at its own address with SNMPv3 (SHA-256, AES-128). The
+   MIB is at `https://<node>/TRELLIS-MIB.txt` and in [mibs/](mibs/).
+3. For Zabbix, import [zabbix/trellis_snmp.yaml](zabbix/trellis_snmp.yaml)
+   and see [zabbix/README.md](zabbix/README.md).
+
+The stock snmpd configuration (a `public` community for everyone, a
+`private` write community on localhost) is removed on first boot, and
+snmpd stays off until you enable it.
 
 ## How it works
 

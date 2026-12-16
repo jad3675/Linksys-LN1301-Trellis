@@ -1,0 +1,3 @@
+#!/bin/sh
+# net-snmp pass_persist helper for TRELLIS-MIB (see /etc/config/snmpd).
+exec /usr/bin/trellis snmp-pass

@@ -24,4 +24,15 @@ if [ "$(uci -q get network.lan.proto)" = "static" ]; then
 	uci commit network
 fi
 
+# Stock snmpd ships a "public" community readable from anywhere and a
+# "private" read-write one. Keep it off until the network's SNMP settings
+# are rendered (Trellis then owns /etc/config/snmpd entirely).
+if uci -q get snmpd.general >/dev/null; then
+	for sec in public public6 private private6; do
+		uci -q delete snmpd.$sec
+	done
+	uci set snmpd.general.enabled='0'
+	uci commit snmpd
+fi
+
 exit 0

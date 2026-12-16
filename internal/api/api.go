@@ -34,6 +34,8 @@ const (
 // Server is the admin API.
 type Server struct {
 	a *node.Agent
+	// Firmware is reported over SNMP.
+	Firmware string
 
 	mu        sync.Mutex
 	sessions  map[string]time.Time
@@ -75,7 +77,14 @@ func (s *Server) routes(local bool) http.Handler {
 	mux.HandleFunc("POST /api/password", s.auth(s.password))
 	mux.HandleFunc("POST /api/promote", s.auth(s.promote))
 	mux.HandleFunc("POST /api/leave", s.auth(s.leave))
+	mux.HandleFunc("GET /api/clients", s.auth(s.clients))
+	mux.HandleFunc("GET /api/events", s.auth(s.events))
+	mux.HandleFunc("GET /api/metrics", s.auth(s.metrics))
+	mux.HandleFunc("PUT /api/snmp", s.auth(s.snmpSettings))
+	mux.HandleFunc("POST /api/snmp/test", s.auth(s.snmpTest))
+	mux.HandleFunc("GET /TRELLIS-MIB.txt", s.mib)
 	if local {
+		mux.HandleFunc("GET /api/snmp-data", s.snmpData)
 		mux.HandleFunc("POST /api/button", s.button)
 		mux.HandleFunc("POST /api/password-reset", s.passwordReset)
 		mux.HandleFunc("GET /api/render", s.renderPreview)
@@ -181,8 +190,10 @@ func errCode(err error) int {
 	switch {
 	case errors.Is(err, node.ErrNotPrimary), errors.Is(err, node.ErrNotSeeking), errors.Is(err, node.ErrNotMember):
 		return http.StatusConflict
-	case errors.Is(err, node.ErrNoSuchNode):
+	case errors.Is(err, node.ErrNoSuchNode), errors.Is(err, node.ErrNoHistory):
 		return http.StatusNotFound
+	case errors.Is(err, node.ErrUnreachable):
+		return http.StatusBadGateway
 	case errors.Is(err, node.ErrBadAuth):
 		return http.StatusForbidden
 	default:

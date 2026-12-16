@@ -1,0 +1,608 @@
+package node
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/jad3675/Linksys-LN1301-Trellis/internal/config"
+	"github.com/jad3675/Linksys-LN1301-Trellis/internal/platform"
+	"github.com/jad3675/Linksys-LN1301-Trellis/internal/render"
+	"github.com/jad3675/Linksys-LN1301-Trellis/internal/telemetry"
+)
+
+// Errors from the telemetry views.
+var (
+	ErrNoHistory   = errors.New("history is not being recorded on this node")
+	ErrBadRange    = errors.New("range must be 1h or 24h")
+	ErrUnreachable = errors.New("node is not reachable")
+)
+
+// Event kinds. These are also the SNMP notifications.
+const (
+	EvNodeDown          = "node_down"
+	EvNodeUp            = "node_up"
+	EvBackhaulDegraded  = "backhaul_degraded"
+	EvBackhaulRecovered = "backhaul_recovered"
+	EvNodeJoined        = "node_joined"
+	EvNodeRemoved       = "node_removed"
+	EvPrimaryChanged    = "primary_changed"
+)
+
+// Event is something an operator wants to hear about.
+type Event struct {
+	At       time.Time `json:"at"`
+	Kind     string    `json:"kind"`
+	Node     string    `json:"node,omitempty"`
+	NodeName string    `json:"node_name,omitempty"`
+	Peer     string    `json:"peer,omitempty"` // the other end of a backhaul link
+	PeerName string    `json:"peer_name,omitempty"`
+	Detail   string    `json:"detail,omitempty"`
+}
+
+// RoamEvent records a client moving between nodes.
+type RoamEvent struct {
+	At       time.Time `json:"at"`
+	MAC      string    `json:"mac"`
+	From     string    `json:"from"`
+	To       string    `json:"to"`
+	FromName string    `json:"from_name,omitempty"`
+	ToName   string    `json:"to_name,omitempty"`
+}
+
+const (
+	maxEvents = 200
+	maxRoams  = 200
+	clientTTL = 24 * time.Hour
+)
+
+type clientTrack struct {
+	node  string
+	assoc time.Time // when the current association started
+	seen  time.Time
+}
+
+type hostInfo struct {
+	ip, hostname string
+	seen         time.Time
+}
+
+type linkHealth struct {
+	bad     bool
+	pending time.Time // when the opposite condition was first seen
+	detail  string
+}
+
+// telemetryState is the primary's view across nodes.
+type telemetryState struct {
+	since   time.Time // became primary; node-down needs a grace period
+	clients map[string]*clientTrack
+	hosts   map[string]hostInfo
+	roams   []RoamEvent
+	events  []Event
+	nodeUp  map[string]bool
+	links   map[string]*linkHealth
+}
+
+func (t *telemetryState) reset() {
+	*t = telemetryState{
+		since:   time.Now(),
+		clients: map[string]*clientTrack{},
+		hosts:   map[string]hostInfo{},
+		nodeUp:  map[string]bool{},
+		links:   map[string]*linkHealth{},
+		events:  t.events, // the log survives a role change
+		roams:   t.roams,
+	}
+}
+
+// APIfnames lists the client access point interfaces currently configured.
+func (a *Agent) APIfnames() []string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.lastOut == nil {
+		return nil
+	}
+	var out []string
+	for _, ap := range a.lastOut.APs {
+		out = append(out, ap.Ifname)
+	}
+	return out
+}
+
+// collectStatus runs the platform probes and labels interfaces and clients
+// with the SSID and band they belong to.
+func (a *Agent) collectStatus() *platform.Status {
+	a.mu.Lock()
+	out := a.lastOut
+	seeking := a.st.Role == RoleSeeking
+	a.mu.Unlock()
+	aps := map[string]render.AP{}
+	var ifnames []string
+	if out != nil {
+		for _, ap := range out.APs {
+			aps[ap.Ifname] = ap
+			ifnames = append(ifnames, ap.Ifname)
+		}
+	}
+	meshIf := ""
+	if !seeking {
+		meshIf = render.MeshIfname
+	}
+	ports, _ := a.sys.EthernetPorts()
+	st := a.sys.CollectStatus(ports, ifnames, meshIf)
+	if st == nil {
+		st = &platform.Status{}
+	}
+	for i, ir := range st.Ifaces {
+		if ap, ok := aps[ir.Ifname]; ok {
+			st.Ifaces[i].Role, st.Ifaces[i].SSID, st.Ifaces[i].Band = "ap", ap.SSID, ap.Band
+		} else if ir.Ifname == meshIf {
+			st.Ifaces[i].Role, st.Ifaces[i].Band = "mesh", config.Band5G
+		}
+	}
+	for i, c := range st.Clients {
+		if ap, ok := aps[c.Ifname]; ok {
+			st.Clients[i].SSID, st.Clients[i].Band = ap.SSID, ap.Band
+		}
+	}
+	if len(st.MeshMACs) > 0 {
+		a.mu.Lock()
+		a.meshMAC = strings.ToLower(st.MeshMACs[0])
+		a.mu.Unlock()
+	}
+	return st
+}
+
+// MeshPeer names a mesh MAC heard in a beacon.
+type MeshPeer struct {
+	MAC  string `json:"mac"`
+	Node string `json:"node"`
+	Name string `json:"name"`
+}
+
+// meshPeersLocked maps the mesh MACs other roster nodes announce.
+func (a *Agent) meshPeersLocked() []MeshPeer {
+	c := a.st.Cluster
+	if c == nil {
+		return nil
+	}
+	var out []MeshPeer
+	for id, fams := range a.heard {
+		n, ok := c.Node(id)
+		if !ok {
+			continue
+		}
+		for _, h := range fams {
+			if h.MeshMAC != "" {
+				out = append(out, MeshPeer{MAC: strings.ToLower(h.MeshMAC), Node: id, Name: n.Name})
+				break
+			}
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].MAC < out[j].MAC })
+	return out
+}
+
+// status returns the newest sample, collecting one if sampling is off or
+// has stalled.
+func (a *Agent) status() *platform.Status {
+	if a.sampler != nil {
+		if st := a.sampler.Latest(2 * a.t.Sample); st != nil {
+			return st
+		}
+	}
+	return a.collectStatus()
+}
+
+// ---------------------------------------------------------------- events
+
+func (a *Agent) nodeNameLocked(id string) string {
+	if c := a.st.Cluster; c != nil {
+		if n, ok := c.Node(id); ok {
+			return n.Name
+		}
+	}
+	return short(id)
+}
+
+// eventLocked records an event and hands it to the notifier.
+func (a *Agent) eventLocked(ev Event) {
+	if ev.At.IsZero() {
+		ev.At = time.Now()
+	}
+	if ev.Node != "" && ev.NodeName == "" {
+		ev.NodeName = a.nodeNameLocked(ev.Node)
+	}
+	if ev.Peer != "" && ev.PeerName == "" {
+		ev.PeerName = a.nodeNameLocked(ev.Peer)
+	}
+	a.tel.events = append(a.tel.events, ev)
+	if len(a.tel.events) > maxEvents {
+		a.tel.events = a.tel.events[len(a.tel.events)-maxEvents:]
+	}
+	who := ev.NodeName
+	if ev.PeerName != "" {
+		who += " <-> " + ev.PeerName
+	}
+	a.logf("event %s: %s %s", ev.Kind, who, ev.Detail)
+	if a.opt.Notify != nil && a.st.Cluster != nil {
+		snmp := a.st.Cluster.SNMP
+		snmp.Sources = append([]string(nil), snmp.Sources...)
+		snmp.Traps = append([]config.TrapTarget(nil), snmp.Traps...)
+		go a.opt.Notify(ev, snmp)
+	}
+}
+
+// Events returns the event log, newest first.
+func (a *Agent) Events() []Event {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	out := make([]Event, len(a.tel.events))
+	for i, e := range a.tel.events {
+		out[len(out)-1-i] = e
+	}
+	return out
+}
+
+// ---------------------------------------------------------------- health
+
+func (a *Agent) healthLoop(ctx context.Context) {
+	period := a.t.Health
+	if period == 0 {
+		period = a.t.Report
+	}
+	for ctx.Err() == nil {
+		a.healthOnce(time.Now())
+		sleep(ctx, period)
+	}
+}
+
+func pairKey(x, y string) string {
+	if x > y {
+		x, y = y, x
+	}
+	return x + "|" + y
+}
+
+func (a *Agent) healthOnce(now time.Time) {
+	if a.role() != RolePrimary {
+		return
+	}
+	self := a.status()
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.st.Role != RolePrimary {
+		return
+	}
+	c := a.st.Cluster
+	a.observeClientsLocked(a.id.ID, now, self.Clients)
+	a.pruneClientsLocked(now)
+
+	statuses := map[string]*platform.Status{a.id.ID: self}
+	for _, n := range c.Nodes {
+		if n.ID == a.id.ID {
+			continue
+		}
+		r := a.reports[n.ID]
+		online := r != nil && now.Sub(r.At) < a.t.Online
+		if online && r.Status != nil {
+			statuses[n.ID] = r.Status
+		}
+		was, known := a.tel.nodeUp[n.ID]
+		switch {
+		case !known && online:
+			a.tel.nodeUp[n.ID] = true
+		case !known && now.Sub(a.tel.since) > a.t.Online:
+			a.tel.nodeUp[n.ID] = false
+			a.eventLocked(Event{Kind: EvNodeDown, Node: n.ID, Detail: "not heard from since this node became primary"})
+		case known && was && !online:
+			a.tel.nodeUp[n.ID] = false
+			detail := "no report"
+			if r != nil {
+				detail = fmt.Sprintf("last report %s ago", now.Sub(r.At).Round(time.Second))
+			}
+			a.eventLocked(Event{Kind: EvNodeDown, Node: n.ID, Detail: detail})
+		case known && !was && online:
+			a.tel.nodeUp[n.ID] = true
+			a.eventLocked(Event{Kind: EvNodeUp, Node: n.ID})
+		}
+	}
+	for id := range a.tel.nodeUp {
+		if !c.IsMember(id) {
+			delete(a.tel.nodeUp, id)
+		}
+	}
+
+	// Backhaul: judge each node pair by the worse of its two directions.
+	minTQ, minSig := c.SNMP.TQThreshold(), c.SNMP.SignalThreshold()
+	macNode := map[string]string{}
+	for id, st := range statuses {
+		for _, m := range st.MeshMACs {
+			macNode[strings.ToLower(m)] = id
+		}
+	}
+	type obs struct {
+		bad    bool
+		detail string
+	}
+	cur := map[string]*obs{}
+	keyNodes := map[string][2]string{}
+	for id, st := range statuses {
+		for _, nb := range st.Neighbors {
+			peer := macNode[strings.ToLower(nb.MAC)]
+			if peer == "" || peer == id {
+				continue
+			}
+			k := pairKey(id, peer)
+			keyNodes[k] = [2]string{id, peer}
+			o := cur[k]
+			if o == nil {
+				o = &obs{}
+				cur[k] = o
+			}
+			var why []string
+			if nb.TQ > 0 && nb.TQ < minTQ {
+				why = append(why, fmt.Sprintf("TQ %d < %d", nb.TQ, minTQ))
+			}
+			if nb.Signal != 0 && nb.Signal < minSig {
+				why = append(why, fmt.Sprintf("signal %d dBm < %d", nb.Signal, minSig))
+			}
+			if len(why) > 0 && !o.bad {
+				o.bad = true
+				o.detail = a.nodeNameLocked(id) + ": " + strings.Join(why, ", ")
+			}
+			if !o.bad && o.detail == "" {
+				o.detail = fmt.Sprintf("TQ %d, signal %d dBm", nb.TQ, nb.Signal)
+			}
+		}
+	}
+	persist := a.t.Persist
+	if persist == 0 {
+		persist = a.t.Online
+	}
+	for k, o := range cur {
+		h := a.tel.links[k]
+		if h == nil {
+			h = &linkHealth{}
+			a.tel.links[k] = h
+		}
+		if o.bad == h.bad {
+			h.pending = time.Time{}
+			continue
+		}
+		if h.pending.IsZero() {
+			h.pending = now
+		}
+		if now.Sub(h.pending) < persist {
+			continue
+		}
+		h.bad, h.pending = o.bad, time.Time{}
+		kind := EvBackhaulRecovered
+		if o.bad {
+			kind = EvBackhaulDegraded
+		}
+		n := keyNodes[k]
+		a.eventLocked(Event{Kind: kind, Node: n[0], Peer: n[1], Detail: o.detail})
+	}
+	for k := range a.tel.links {
+		if cur[k] == nil {
+			delete(a.tel.links, k) // link gone: node down covers it
+		}
+	}
+}
+
+// ---------------------------------------------------------------- clients
+
+// observeClientsLocked updates where each client is. A client listed by two
+// nodes (one report is stale) belongs to the newer association.
+func (a *Agent) observeClientsLocked(node string, at time.Time, cs []platform.Client) {
+	for _, c := range cs {
+		mac := strings.ToLower(c.MAC)
+		assoc := at.Add(-time.Duration(c.Connected) * time.Second)
+		tr := a.tel.clients[mac]
+		switch {
+		case tr == nil:
+			a.tel.clients[mac] = &clientTrack{node: node, assoc: assoc, seen: at}
+		case tr.node != node:
+			// Connected-time granularity is a second and reports are
+			// collected at different moments: allow some slack.
+			if assoc.After(tr.assoc.Add(5 * time.Second)) {
+				a.tel.roams = append(a.tel.roams, RoamEvent{
+					At: assoc, MAC: mac, From: tr.node, To: node,
+					FromName: a.nodeNameLocked(tr.node), ToName: a.nodeNameLocked(node),
+				})
+				if len(a.tel.roams) > maxRoams {
+					a.tel.roams = a.tel.roams[len(a.tel.roams)-maxRoams:]
+				}
+				tr.node, tr.assoc = node, assoc
+			}
+			tr.seen = at
+		default:
+			tr.assoc, tr.seen = assoc, at
+		}
+		if c.IP != "" || c.Hostname != "" {
+			h := a.tel.hosts[mac]
+			if c.IP != "" {
+				h.ip = c.IP
+			}
+			if c.Hostname != "" {
+				h.hostname = c.Hostname
+			}
+			h.seen = at
+			a.tel.hosts[mac] = h
+		}
+	}
+}
+
+func (a *Agent) pruneClientsLocked(now time.Time) {
+	for mac, tr := range a.tel.clients {
+		if now.Sub(tr.seen) > clientTTL {
+			delete(a.tel.clients, mac)
+		}
+	}
+	for mac, h := range a.tel.hosts {
+		if now.Sub(h.seen) > clientTTL {
+			delete(a.tel.hosts, mac)
+		}
+	}
+}
+
+// ClientView is a client as the admin UI sees it.
+type ClientView struct {
+	platform.Client
+	Node     string `json:"node"`
+	NodeName string `json:"node_name"`
+	Roams    int    `json:"roams"` // node changes in the last 24 h
+}
+
+// ClientList is the cluster-wide client table.
+type ClientList struct {
+	Clients []ClientView `json:"clients"`
+	Roams   []RoamEvent  `json:"roams"` // newest first
+}
+
+// Clients lists every client of every online node (primary only).
+func (a *Agent) Clients() (*ClientList, error) {
+	if a.role() != RolePrimary {
+		return nil, ErrNotPrimary
+	}
+	self := a.status()
+	now := time.Now()
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.st.Role != RolePrimary {
+		return nil, ErrNotPrimary
+	}
+	a.observeClientsLocked(a.id.ID, now, self.Clients)
+	type src struct {
+		node string
+		at   time.Time
+		cs   []platform.Client
+	}
+	srcs := []src{{a.id.ID, now, self.Clients}}
+	for id, r := range a.reports {
+		if now.Sub(r.At) < a.t.Online && r.Status != nil && a.st.Cluster.IsMember(id) {
+			srcs = append(srcs, src{id, r.At, r.Status.Clients})
+		}
+	}
+	best := map[string]ClientView{}
+	assocOf := map[string]time.Time{}
+	for _, s := range srcs {
+		for _, c := range s.cs {
+			mac := strings.ToLower(c.MAC)
+			assoc := s.at.Add(-time.Duration(c.Connected) * time.Second)
+			if old, ok := assocOf[mac]; ok && !assoc.After(old) {
+				continue
+			}
+			assocOf[mac] = assoc
+			c.MAC = mac
+			best[mac] = ClientView{Client: c, Node: s.node, NodeName: a.nodeNameLocked(s.node)}
+		}
+	}
+	roams := map[string]int{}
+	for _, r := range a.tel.roams {
+		if now.Sub(r.At) < 24*time.Hour {
+			roams[r.MAC]++
+		}
+	}
+	out := &ClientList{Clients: []ClientView{}, Roams: []RoamEvent{}}
+	for mac, cv := range best {
+		if h, ok := a.tel.hosts[mac]; ok {
+			if cv.IP == "" {
+				cv.IP = h.ip
+			}
+			if cv.Hostname == "" {
+				cv.Hostname = h.hostname
+			}
+		}
+		cv.Roams = roams[mac]
+		out.Clients = append(out.Clients, cv)
+	}
+	sort.Slice(out.Clients, func(i, j int) bool {
+		x, y := out.Clients[i], out.Clients[j]
+		if x.NodeName != y.NodeName {
+			return x.NodeName < y.NodeName
+		}
+		return x.MAC < y.MAC
+	})
+	for i := len(a.tel.roams) - 1; i >= 0; i-- {
+		out.Roams = append(out.Roams, a.tel.roams[i])
+	}
+	return out, nil
+}
+
+// ---------------------------------------------------------------- metrics
+
+// Metrics returns a node's history. Other nodes are asked over the cluster
+// API, which only the primary may do.
+func (a *Agent) Metrics(ctx context.Context, node, rng string) (*telemetry.Metrics, error) {
+	if rng != "1h" && rng != "24h" {
+		return nil, ErrBadRange
+	}
+	if node == "" || node == a.id.ID {
+		if a.sampler == nil {
+			return nil, ErrNoHistory
+		}
+		m, _ := a.sampler.Query(rng)
+		return m, nil
+	}
+	a.mu.Lock()
+	if a.st.Role != RolePrimary {
+		a.mu.Unlock()
+		return nil, ErrNotPrimary
+	}
+	if !a.st.Cluster.IsMember(node) {
+		a.mu.Unlock()
+		return nil, ErrNoSuchNode
+	}
+	addr := a.addrLocked(node)
+	a.mu.Unlock()
+	if addr == "" {
+		return nil, ErrUnreachable
+	}
+	cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	var m telemetry.Metrics
+	if _, err := a.call(cctx, node, addr, "GET", "/v1/metrics?range="+url.QueryEscape(rng), nil, &m); err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrUnreachable, err)
+	}
+	return &m, nil
+}
+
+// hMetrics serves this node's history to another member of the roster.
+func (a *Agent) hMetrics(w http.ResponseWriter, r *http.Request) {
+	pid := peer(r)
+	a.mu.Lock()
+	ok := a.st.Cluster != nil && a.st.Cluster.IsMember(pid)
+	a.mu.Unlock()
+	if !ok {
+		http.Error(w, "not a member", http.StatusForbidden)
+		return
+	}
+	if a.sampler == nil {
+		http.Error(w, ErrNoHistory.Error(), http.StatusNotFound)
+		return
+	}
+	m, ok := a.sampler.Query(r.URL.Query().Get("range"))
+	if !ok {
+		http.Error(w, ErrBadRange.Error(), http.StatusBadRequest)
+		return
+	}
+	writeJSON(w, http.StatusOK, m)
+}
+
+// SNMPConfig returns the SNMP settings with secrets (primary only).
+func (a *Agent) SNMPConfig() (config.SNMP, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.st.Role != RolePrimary {
+		return config.SNMP{}, ErrNotPrimary
+	}
+	return a.st.Cluster.SNMP, nil
+}

@@ -181,6 +181,9 @@ func (a *Agent) apply(in *render.Input, keys []string) error {
 	if in.Dropbear, err = a.sys.ShowConfig("dropbear"); err != nil {
 		return err
 	}
+	if in.Snmpd, err = a.sys.ShowConfig("snmpd"); err != nil {
+		return err
+	}
 	if in.Radios, err = a.sys.Radios(in.Wireless); err != nil {
 		return err
 	}
@@ -241,6 +244,9 @@ func (a *Agent) RenderPreview() (string, error) {
 		return "", err
 	}
 	if in.Dropbear, err = a.sys.ShowConfig("dropbear"); err != nil {
+		return "", err
+	}
+	if in.Snmpd, err = a.sys.ShowConfig("snmpd"); err != nil {
 		return "", err
 	}
 	if in.Radios, err = a.sys.Radios(in.Wireless); err != nil {

@@ -101,3 +101,48 @@ func TestMobilityDomainStable(t *testing.T) {
 		t.Fatalf("mobility domain %q not stable/distinct", md)
 	}
 }
+
+func TestSNMPValidation(t *testing.T) {
+	ok := SNMP{Enabled: true, User: "zabbix", AuthPass: "authpass1", PrivPass: "privpass1", EngineID: NewEngineID()}
+	if errs := ok.validate(); len(errs) != 0 {
+		t.Fatalf("valid rejected: %v", errs)
+	}
+	bad := []func(s *SNMP){
+		func(s *SNMP) { s.AuthPass = "short" },
+		func(s *SNMP) { s.PrivPass = `has"quote` },
+		func(s *SNMP) { s.PrivPass = s.AuthPass },
+		func(s *SNMP) { s.User = "bad user" },
+		func(s *SNMP) { s.V2c, s.Community = true, "secret" },                                    // no sources
+		func(s *SNMP) { s.V2c, s.Community, s.Sources = true, "public", []string{"10.0.0.0/8"} }, // public
+		func(s *SNMP) { s.V2c, s.Community, s.Sources = true, "secret", []string{"10.0.0.0/33"} },
+		func(s *SNMP) { s.Traps = []TrapTarget{{Host: "zbx", Version: "v1"}} },
+		func(s *SNMP) { s.Traps = []TrapTarget{{Host: "zbx", Version: "v2c"}} }, // v2c trap without community
+		func(s *SNMP) { s.Traps = []TrapTarget{{Host: "bad host!", Version: "v3"}} },
+		func(s *SNMP) { s.EngineID = "xyz" },
+		func(s *SNMP) { s.Location = "a\nb" },
+		func(s *SNMP) { s.MinSignal = -5 },
+	}
+	for i, f := range bad {
+		s := ok
+		f(&s)
+		if len(s.validate()) == 0 {
+			t.Errorf("case %d accepted: %+v", i, s)
+		}
+	}
+	good := ok
+	good.V2c, good.Community, good.Sources = true, "s3cret", []string{"192.168.1.10", "10.0.0.0/8", "fd00::/8"}
+	good.Traps = []TrapTarget{{Host: "zabbix.lan", Version: "v3"}, {Host: "192.168.1.10", Port: 1162, Version: "v2c"}}
+	if errs := good.validate(); len(errs) != 0 {
+		t.Fatalf("valid rejected: %v", errs)
+	}
+	// Disabled SNMP needs no credentials.
+	if errs := (SNMP{}).validate(); len(errs) != 0 {
+		t.Fatalf("disabled: %v", errs)
+	}
+	if p, _ := ParseSource("192.168.1.77/24"); p.String() != "192.168.1.0/24" {
+		t.Fatalf("prefix not masked: %v", p)
+	}
+	if (SNMP{}).TQThreshold() != DefaultMinTQ || (SNMP{MinSignal: -70}).SignalThreshold() != -70 {
+		t.Fatal("thresholds")
+	}
+}

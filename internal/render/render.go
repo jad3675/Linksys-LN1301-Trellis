@@ -55,6 +55,8 @@ type Input struct {
 	Wireless *uci.Config
 	System   *uci.Config
 	Dropbear *uci.Config
+	// Snmpd is nil (or empty) when the snmpd package is not installed.
+	Snmpd *uci.Config
 }
 
 // AP describes one client access point interface.
@@ -110,6 +112,7 @@ func Render(in *Input) (*Output, error) {
 		return nil, err
 	}
 	r.system()
+	r.snmp()
 	script, err := r.b.Script()
 	if err != nil {
 		return nil, err

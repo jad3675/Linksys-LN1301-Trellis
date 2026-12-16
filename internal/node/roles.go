@@ -10,7 +10,6 @@ import (
 
 	"github.com/jad3675/Linksys-LN1301-Trellis/internal/config"
 	"github.com/jad3675/Linksys-LN1301-Trellis/internal/discovery"
-	"github.com/jad3675/Linksys-LN1301-Trellis/internal/render"
 )
 
 func (a *Agent) role() string {
@@ -300,24 +299,13 @@ func (a *Agent) buildReport() Report {
 		Verifying:      a.verify != nil,
 		ApplyError:     a.applyErr,
 	}
-	seeking := a.st.Role == RoleSeeking
 	a.mu.Unlock()
-
-	var ifnames []string
-	meshIf := ""
 	if out != nil {
 		rep.Warnings = out.Warnings
 		rep.BackhaulRadio = out.BackhaulRadio
 		rep.SharedRadio = out.SharedRadio
-		for _, ap := range out.APs {
-			ifnames = append(ifnames, ap.Ifname)
-		}
 	}
-	if !seeking {
-		meshIf = render.MeshIfname
-	}
-	ports, _ := a.sys.EthernetPorts()
-	rep.Status = a.sys.CollectStatus(ports, ifnames, meshIf)
+	rep.Status = a.status()
 	return rep
 }
 

@@ -128,6 +128,7 @@ func (a *Agent) CreateCluster(p SetupParams) error {
 		return err
 	}
 	a.logf("created network %q as primary", doc.Name)
+	a.tel.reset()
 	a.docChangedLocked()
 	a.kickReconcile()
 	return nil
@@ -188,6 +189,7 @@ func (a *Agent) Forget(id string) error {
 	if id == a.id.ID {
 		return errors.New("the primary cannot remove itself; promote another node first")
 	}
+	name := a.nodeNameLocked(id)
 	_, err := a.mutateLocked(func(c *config.Cluster) error {
 		if !c.RemoveNode(id) {
 			return ErrNoSuchNode
@@ -197,6 +199,7 @@ func (a *Agent) Forget(id string) error {
 	if err == nil {
 		delete(a.reports, id)
 		delete(a.fetched, id)
+		a.eventLocked(Event{Kind: EvNodeRemoved, Node: id, NodeName: name})
 	}
 	return err
 }
@@ -311,6 +314,8 @@ func (a *Agent) Promote() error {
 	a.reports = map[string]*MemberReport{}
 	a.fetched = map[string]uint64{}
 	a.logf("promoted to primary at epoch %d", next.Epoch)
+	a.tel.reset()
+	a.eventLocked(Event{Kind: EvPrimaryChanged, Node: a.id.ID, Detail: fmt.Sprintf("promoted at epoch %d", next.Epoch)})
 	a.docChangedLocked()
 	a.kickReconcile()
 	return nil
@@ -368,12 +373,16 @@ func (a *Agent) Info() Info {
 	return in
 }
 
-// NeighborView is a mesh neighbour resolved to a node name where possible.
+// NeighborView is a mesh neighbour resolved to a node where possible.
 type NeighborView struct {
-	MAC   string `json:"mac"`
-	Name  string `json:"name,omitempty"`
-	TQ    int    `json:"tq,omitempty"`
-	Iface string `json:"iface"`
+	MAC    string  `json:"mac"`
+	Node   string  `json:"node,omitempty"`
+	Name   string  `json:"name,omitempty"`
+	TQ     int     `json:"tq,omitempty"`
+	Signal int     `json:"signal,omitempty"`
+	TxRate float64 `json:"tx_rate,omitempty"`
+	RxRate float64 `json:"rx_rate,omitempty"`
+	Iface  string  `json:"iface"`
 }
 
 // NodeView is one node as the admin UI sees it.
@@ -413,6 +422,8 @@ func (a *Agent) View() (*View, error) {
 	}
 	c := a.st.Cluster.Clone()
 	c.AdminHash = "" // never leaves the node through the UI
+	// SNMP secrets are write-only from the UI: blank means "keep".
+	c.SNMP.AuthPass, c.SNMP.PrivPass, c.SNMP.Community = "", "", ""
 	// Empty lists, not null, so strict JSON clients need no special case.
 	v := &View{Self: a.id.ID, Cluster: c, Nodes: []NodeView{}, Pending: []Pending{}}
 	if left := time.Until(a.adoptEnd); left > 0 {
@@ -422,6 +433,7 @@ func (a *Agent) View() (*View, error) {
 
 	// MAC -> node name, from every node's reported mesh MACs.
 	macName := map[string]string{}
+	macNode := map[string]string{}
 	reports := map[string]*Report{a.id.ID: &selfRep}
 	seen := map[string]time.Time{a.id.ID: time.Now()}
 	addrs := map[string]string{}
@@ -438,6 +450,7 @@ func (a *Agent) View() (*View, error) {
 		if n, ok := c.Node(id); ok {
 			for _, m := range r.Status.MeshMACs {
 				macName[strings.ToLower(m)] = n.Name
+				macNode[strings.ToLower(m)] = id
 			}
 		}
 	}
@@ -450,7 +463,11 @@ func (a *Agent) View() (*View, error) {
 			nv.Addr = addrs[n.ID]
 			if r.Status != nil {
 				for _, nb := range r.Status.Neighbors {
-					nv.Neighbors = append(nv.Neighbors, NeighborView{MAC: nb.MAC, Name: macName[strings.ToLower(nb.MAC)], TQ: nb.TQ, Iface: nb.Iface})
+					m := strings.ToLower(nb.MAC)
+					nv.Neighbors = append(nv.Neighbors, NeighborView{
+						MAC: nb.MAC, Node: macNode[m], Name: macName[m], TQ: nb.TQ,
+						Signal: nb.Signal, TxRate: nb.TxRate, RxRate: nb.RxRate, Iface: nb.Iface,
+					})
 				}
 			}
 		}
@@ -467,9 +484,10 @@ func (a *Agent) View() (*View, error) {
 // LocalStatus is what a member (or any node) shows about itself.
 type LocalStatus struct {
 	Info
-	Report      Report    `json:"report"`
-	LastContact time.Time `json:"last_contact,omitempty"`
-	Heard       []string  `json:"heard,omitempty"`
+	Report      Report     `json:"report"`
+	LastContact time.Time  `json:"last_contact,omitempty"`
+	Heard       []string   `json:"heard,omitempty"`
+	MeshPeers   []MeshPeer `json:"mesh_peers,omitempty"`
 }
 
 // Local returns this node's own status.
@@ -478,7 +496,7 @@ func (a *Agent) Local() LocalStatus {
 	info := a.Info()
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	ls := LocalStatus{Info: info, Report: rep, LastContact: a.contact}
+	ls := LocalStatus{Info: info, Report: rep, LastContact: a.contact, MeshPeers: a.meshPeersLocked()}
 	for id, fams := range a.heard {
 		for _, h := range fams {
 			ls.Heard = append(ls.Heard, fmt.Sprintf("%s %s %s (%s)", short(id), h.Kind, h.HostPort(), time.Since(h.At).Round(time.Second)))

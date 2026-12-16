@@ -263,6 +263,35 @@ wired = lld('Wired client discovery', 'trellis.wired.discovery', 'trellis.client
     'Devices on this node\'s edge Ethernet ports (ports leading to neither the gateway nor another Trellis node). Disabled by default, like client discovery.',
     lifetime='1d', status='DISABLED', filt=conn_filter(2))
 
+# ------------------------------------------------------------------ graphs
+
+COLORS = ['1A7C11', 'F63100', '2774A4', 'A54F10', 'FC6EA3', '6C59DC', 'AC8C14', '611F27']
+
+def gitem(key, i=0, side=None, drawtype=None):
+    g = {'color': COLORS[i % len(COLORS)], 'item': {'host': T, 'key': key}}
+    if i: g = {'sortorder': str(i), **g}
+    if drawtype: g['drawtype'] = drawtype
+    if side: g['yaxisside'] = side
+    return g
+
+def graph(kind, name, keys, ymin0=False, ymax100=False, sides=None, gtype=None):
+    g = {'uuid': uid(kind, name), 'name': name}
+    if gtype: g['type'] = gtype
+    if ymin0: g['ymin_type_1'] = 'FIXED'
+    if ymax100: g['ymax_type_1'] = 'FIXED'
+    g['graph_items'] = [gitem(k, i, side=(sides or {}).get(k), drawtype='BOLD_LINE') for i, k in enumerate(keys)]
+    return g
+
+radio['graph_prototypes'] = [
+    graph('gproto', 'Radio {#IFNAME} ({#SSID}): Clients', ['trellis.radio.clients[{#IFNAME}]'], ymin0=True),
+]
+link['graph_prototypes'] = [
+    graph('gproto', 'Mesh link {#PEERNAME} ({#PEERMAC}): Quality and signal',
+          ['trellis.link.tq[{#SNMPINDEX}]', 'trellis.link.signal[{#SNMPINDEX}]'], sides={'trellis.link.signal[{#SNMPINDEX}]': 'RIGHT'}),
+    graph('gproto', 'Mesh link {#PEERNAME} ({#PEERMAC}): PHY rate',
+          ['trellis.link.txrate[{#SNMPINDEX}]', 'trellis.link.rxrate[{#SNMPINDEX}]'], ymin0=True),
+]
+
 cluster = lld('Cluster node discovery', 'trellis.cluster.discovery', 'trellis.cluster.walk',
     [('{#NODEID}', '1.5.1.2', '0'), ('{#NODENAME}', '1.5.1.3', '0')],
     [
@@ -284,6 +313,11 @@ cluster = lld('Cluster node discovery', 'trellis.cluster.discovery', 'trellis.cl
     ],
     'Every node of the network, as the primary sees it. Empty on members.', lifetime='7d')
 
+cluster['graph_prototypes'] = [
+    graph('gproto', 'Node {#NODENAME}: Clients', ['trellis.cluster.clients[{#NODEID}]'], ymin0=True),
+    graph('gproto', 'Node {#NODENAME}: Time since last report', ['trellis.cluster.lastseen[{#NODEID}]'], ymin0=True),
+]
+
 # A member running an old configuration while online.
 cluster['trigger_prototypes'] = [{
     'uuid': uid('tproto', 'node-firmware'),
@@ -303,6 +337,63 @@ cluster['trigger_prototypes'] = [{
     'tags': tags(scope='notice'),
 }]
 
+graphs = [
+    graph('graph', 'Trellis: Clients', ['trellis.clients', 'trellis.clients.wired'], ymin0=True),
+    graph('graph', 'Trellis: CPU busy', ['trellis.cpu'], ymin0=True, ymax100=True),
+    graph('graph', 'Trellis: Mesh neighbours', ['trellis.mesh.neighbors'], ymin0=True),
+]
+
+# ------------------------------------------------------------------ dashboard
+# Widgets on a 72-column grid. Only widget types Zabbix allows on template
+# dashboards: item value, graph (classic) and graph prototype.
+
+_refs = iter(f'TR{i:03d}' for i in range(1000))
+
+def w_item(key, x, y, w=12, h=3):
+    return {'type': 'item', 'x': str(x), 'y': str(y), 'width': str(w), 'height': str(h), 'fields': [
+        {'type': 'ITEM', 'name': 'itemid.0', 'value': {'host': T, 'key': key}},
+        {'type': 'STRING', 'name': 'reference', 'value': next(_refs)},
+    ]}
+
+def w_graph(name, x, y, w=24, h=5):
+    return {'type': 'graph', 'x': str(x), 'y': str(y), 'width': str(w), 'height': str(h), 'fields': [
+        {'type': 'GRAPH', 'name': 'graphid.0', 'value': {'host': T, 'name': name}},
+        {'type': 'STRING', 'name': 'reference', 'value': next(_refs)},
+    ]}
+
+def w_proto(name, x, y, w=72, h=5, columns=2, rows=1):
+    f = [{'type': 'GRAPH_PROTOTYPE', 'name': 'graphid.0', 'value': {'host': T, 'name': name}}]
+    if columns != 2: f.insert(0, {'type': 'INTEGER', 'name': 'columns', 'value': str(columns)})
+    if rows != 1: f.insert(0, {'type': 'INTEGER', 'name': 'rows', 'value': str(rows)})
+    f.append({'type': 'STRING', 'name': 'reference', 'value': next(_refs)})
+    return {'type': 'graphprototype', 'x': str(x), 'y': str(y), 'width': str(w), 'height': str(h), 'fields': f}
+
+def page(name, widgets):
+    for wd in widgets:  # Zabbix omits zero coordinates in its own exports
+        if wd.get('x') == '0': del wd['x']
+        if wd.get('y') == '0': del wd['y']
+    return {'name': name, 'widgets': widgets}
+
+dashboard = {'uuid': uid('dashboard', 'Trellis node'), 'name': 'Trellis node', 'pages': [
+    page('Overview', [
+        w_item('trellis.node.role', 0, 0), w_item('trellis.node.firmware', 12, 0), w_item('trellis.config.state', 24, 0),
+        w_item('trellis.primary.name', 36, 0), w_item('trellis.clients', 48, 0), w_item('trellis.mesh.neighbors', 60, 0),
+        w_graph('Trellis: Clients', 0, 3), w_graph('Trellis: CPU busy', 24, 3), w_graph('Trellis: Mesh neighbours', 48, 3),
+        w_proto('Mesh link {#PEERNAME} ({#PEERMAC}): Quality and signal', 0, 8, columns=3),
+    ]),
+    page('Mesh links', [
+        w_proto('Mesh link {#PEERNAME} ({#PEERMAC}): Quality and signal', 0, 0, h=10, columns=2, rows=2),
+        w_proto('Mesh link {#PEERNAME} ({#PEERMAC}): PHY rate', 0, 10, h=10, columns=2, rows=2),
+    ]),
+    page('Radios', [
+        w_proto('Radio {#IFNAME} ({#SSID}): Clients', 0, 0, h=10, columns=3, rows=2),
+    ]),
+    page('Network (primary only)', [
+        w_proto('Node {#NODENAME}: Clients', 0, 0, h=10, columns=3, rows=2),
+        w_proto('Node {#NODENAME}: Time since last report', 0, 10, h=10, columns=3, rows=2),
+    ]),
+]}
+
 template = {
     'uuid': uid('template', T), 'template': T, 'name': T,
     'description': (
@@ -311,7 +402,7 @@ template = {
         'Link this template to every node, polled at its own address. Also link "Linux by SNMP" for CPU, memory, '
         'storage and interface counters. The primary additionally reports every node (cluster node discovery) and '
         'sends notifications (Trellis notifications item); configure snmptrapd as shown in the Trellis SNMP settings.'),
-    'vendor': {'name': 'Trellis', 'version': '7.0-1'},
+    'vendor': {'name': 'Trellis', 'version': '7.0-2'},
     'groups': [{'name': 'Templates/Network devices'}],
     'items': items,
     'discovery_rules': [radio, link, client, wired, cluster],
@@ -323,6 +414,7 @@ template = {
         {'macro': '{$TRELLIS.MESH.TQ.MIN}', 'value': '150', 'description': 'Mesh TQ (0-255) below which a link is degraded. Same scale as the Trellis SNMP settings.'},
         {'macro': '{$TRELLIS.PRIMARY.CONTACT.MAX}', 'value': '180', 'description': 'Seconds a member may go without reaching the primary.'},
     ],
+    'dashboards': [dashboard],
     'valuemaps': [
         {'uuid': uid('vm', 'truth'), 'name': 'SNMPv2-TC::TruthValue', 'mappings': [{'value': '1', 'newvalue': 'true'}, {'value': '2', 'newvalue': 'false'}]},
         {'uuid': uid('vm', 'state'), 'name': 'TRELLIS-MIB::trellisConfigState', 'mappings': [{'value': '1', 'newvalue': 'ok'}, {'value': '2', 'newvalue': 'verifying'}, {'value': '3', 'newvalue': 'failed'}]},
@@ -341,6 +433,7 @@ doc = {'zabbix_export': {
              'HIGH', opdata='Last contact: {ITEM.LASTVALUE1} ago',
              desc='This member cannot reach the primary. It keeps serving clients with its current configuration, but changes no longer reach it. If the primary is gone for good, promote a member.'),
     ],
+    'graphs': graphs,
 }}
 
 # Zabbix matches the group by name; the official templates use this one.

@@ -15,7 +15,7 @@ zabbix_export:
       Link this template to every node, polled at its own address. Also link "Linux by SNMP" for CPU, memory, storage and interface counters. The primary additionally reports every node (cluster node discovery) and sends notifications (Trellis notifications item); configure snmptrapd as shown in the Trellis SNMP settings.
     vendor:
       name: Trellis
-      version: 7.0-1
+      version: 7.0-2
     groups:
     - name: Templates/Network devices
     items:
@@ -507,6 +507,16 @@ zabbix_export:
       - type: DISCARD_UNCHANGED_HEARTBEAT
         parameters:
         - 1h
+      graph_prototypes:
+      - uuid: c93115d676574194bc671fc3eb7bcbbb
+        name: 'Radio {#IFNAME} ({#SSID}): Clients'
+        ymin_type_1: FIXED
+        graph_items:
+        - color: 1A7C11
+          item:
+            host: Trellis mesh node by SNMP
+            key: trellis.radio.clients[{#IFNAME}]
+          drawtype: BOLD_LINE
     - uuid: 35e436f4276644a1bbbf50f8a3b9c614
       name: Mesh link discovery
       type: DEPENDENT
@@ -646,6 +656,37 @@ zabbix_export:
       - type: DISCARD_UNCHANGED_HEARTBEAT
         parameters:
         - 1h
+      graph_prototypes:
+      - uuid: b1b70dbc183548368afa14b4771c51ff
+        name: 'Mesh link {#PEERNAME} ({#PEERMAC}): Quality and signal'
+        graph_items:
+        - color: 1A7C11
+          item:
+            host: Trellis mesh node by SNMP
+            key: trellis.link.tq[{#SNMPINDEX}]
+          drawtype: BOLD_LINE
+        - sortorder: '1'
+          color: F63100
+          item:
+            host: Trellis mesh node by SNMP
+            key: trellis.link.signal[{#SNMPINDEX}]
+          drawtype: BOLD_LINE
+          yaxisside: RIGHT
+      - uuid: 3e08f1807b9344a684907d4fd79dbc8b
+        name: 'Mesh link {#PEERNAME} ({#PEERMAC}): PHY rate'
+        ymin_type_1: FIXED
+        graph_items:
+        - color: 1A7C11
+          item:
+            host: Trellis mesh node by SNMP
+            key: trellis.link.txrate[{#SNMPINDEX}]
+          drawtype: BOLD_LINE
+        - sortorder: '1'
+          color: F63100
+          item:
+            host: Trellis mesh node by SNMP
+            key: trellis.link.rxrate[{#SNMPINDEX}]
+          drawtype: BOLD_LINE
     - uuid: 76cd0dc4384144738d7d8dc8b7ea9260
       name: Client discovery
       type: DEPENDENT
@@ -1014,6 +1055,25 @@ zabbix_export:
       - type: DISCARD_UNCHANGED_HEARTBEAT
         parameters:
         - 1h
+      graph_prototypes:
+      - uuid: 456caff22bdc45b686ae097c73e2c218
+        name: 'Node {#NODENAME}: Clients'
+        ymin_type_1: FIXED
+        graph_items:
+        - color: 1A7C11
+          item:
+            host: Trellis mesh node by SNMP
+            key: trellis.cluster.clients[{#NODEID}]
+          drawtype: BOLD_LINE
+      - uuid: ca36d51dc7f5442792e6d3794250ed91
+        name: 'Node {#NODENAME}: Time since last report'
+        ymin_type_1: FIXED
+        graph_items:
+        - color: 1A7C11
+          item:
+            host: Trellis mesh node by SNMP
+            key: trellis.cluster.lastseen[{#NODEID}]
+          drawtype: BOLD_LINE
       trigger_prototypes:
       - uuid: a6e10c30062046f7bca46a80026dd2f4
         expression: last(/Trellis mesh node by SNMP/trellis.cluster.firmware[{#NODEID}])<>last(/Trellis mesh node by SNMP/trellis.node.firmware) and length(last(/Trellis mesh node by SNMP/trellis.cluster.firmware[{#NODEID}]))>0
@@ -1054,6 +1114,238 @@ zabbix_export:
     - macro: '{$TRELLIS.PRIMARY.CONTACT.MAX}'
       value: '180'
       description: Seconds a member may go without reaching the primary.
+    dashboards:
+    - uuid: 39a3f7723e214be5a89bf7fb8b10dd47
+      name: Trellis node
+      pages:
+      - name: Overview
+        widgets:
+        - type: item
+          width: '12'
+          height: '3'
+          fields:
+          - type: ITEM
+            name: itemid.0
+            value:
+              host: Trellis mesh node by SNMP
+              key: trellis.node.role
+          - type: STRING
+            name: reference
+            value: TR000
+        - type: item
+          x: '12'
+          width: '12'
+          height: '3'
+          fields:
+          - type: ITEM
+            name: itemid.0
+            value:
+              host: Trellis mesh node by SNMP
+              key: trellis.node.firmware
+          - type: STRING
+            name: reference
+            value: TR001
+        - type: item
+          x: '24'
+          width: '12'
+          height: '3'
+          fields:
+          - type: ITEM
+            name: itemid.0
+            value:
+              host: Trellis mesh node by SNMP
+              key: trellis.config.state
+          - type: STRING
+            name: reference
+            value: TR002
+        - type: item
+          x: '36'
+          width: '12'
+          height: '3'
+          fields:
+          - type: ITEM
+            name: itemid.0
+            value:
+              host: Trellis mesh node by SNMP
+              key: trellis.primary.name
+          - type: STRING
+            name: reference
+            value: TR003
+        - type: item
+          x: '48'
+          width: '12'
+          height: '3'
+          fields:
+          - type: ITEM
+            name: itemid.0
+            value:
+              host: Trellis mesh node by SNMP
+              key: trellis.clients
+          - type: STRING
+            name: reference
+            value: TR004
+        - type: item
+          x: '60'
+          width: '12'
+          height: '3'
+          fields:
+          - type: ITEM
+            name: itemid.0
+            value:
+              host: Trellis mesh node by SNMP
+              key: trellis.mesh.neighbors
+          - type: STRING
+            name: reference
+            value: TR005
+        - type: graph
+          y: '3'
+          width: '24'
+          height: '5'
+          fields:
+          - type: GRAPH
+            name: graphid.0
+            value:
+              host: Trellis mesh node by SNMP
+              name: 'Trellis: Clients'
+          - type: STRING
+            name: reference
+            value: TR006
+        - type: graph
+          x: '24'
+          y: '3'
+          width: '24'
+          height: '5'
+          fields:
+          - type: GRAPH
+            name: graphid.0
+            value:
+              host: Trellis mesh node by SNMP
+              name: 'Trellis: CPU busy'
+          - type: STRING
+            name: reference
+            value: TR007
+        - type: graph
+          x: '48'
+          y: '3'
+          width: '24'
+          height: '5'
+          fields:
+          - type: GRAPH
+            name: graphid.0
+            value:
+              host: Trellis mesh node by SNMP
+              name: 'Trellis: Mesh neighbours'
+          - type: STRING
+            name: reference
+            value: TR008
+        - type: graphprototype
+          y: '8'
+          width: '72'
+          height: '5'
+          fields:
+          - type: INTEGER
+            name: columns
+            value: '3'
+          - type: GRAPH_PROTOTYPE
+            name: graphid.0
+            value:
+              host: Trellis mesh node by SNMP
+              name: 'Mesh link {#PEERNAME} ({#PEERMAC}): Quality and signal'
+          - type: STRING
+            name: reference
+            value: TR009
+      - name: Mesh links
+        widgets:
+        - type: graphprototype
+          width: '72'
+          height: '10'
+          fields:
+          - type: INTEGER
+            name: rows
+            value: '2'
+          - type: GRAPH_PROTOTYPE
+            name: graphid.0
+            value:
+              host: Trellis mesh node by SNMP
+              name: 'Mesh link {#PEERNAME} ({#PEERMAC}): Quality and signal'
+          - type: STRING
+            name: reference
+            value: TR010
+        - type: graphprototype
+          y: '10'
+          width: '72'
+          height: '10'
+          fields:
+          - type: INTEGER
+            name: rows
+            value: '2'
+          - type: GRAPH_PROTOTYPE
+            name: graphid.0
+            value:
+              host: Trellis mesh node by SNMP
+              name: 'Mesh link {#PEERNAME} ({#PEERMAC}): PHY rate'
+          - type: STRING
+            name: reference
+            value: TR011
+      - name: Radios
+        widgets:
+        - type: graphprototype
+          width: '72'
+          height: '10'
+          fields:
+          - type: INTEGER
+            name: rows
+            value: '2'
+          - type: INTEGER
+            name: columns
+            value: '3'
+          - type: GRAPH_PROTOTYPE
+            name: graphid.0
+            value:
+              host: Trellis mesh node by SNMP
+              name: 'Radio {#IFNAME} ({#SSID}): Clients'
+          - type: STRING
+            name: reference
+            value: TR012
+      - name: Network (primary only)
+        widgets:
+        - type: graphprototype
+          width: '72'
+          height: '10'
+          fields:
+          - type: INTEGER
+            name: rows
+            value: '2'
+          - type: INTEGER
+            name: columns
+            value: '3'
+          - type: GRAPH_PROTOTYPE
+            name: graphid.0
+            value:
+              host: Trellis mesh node by SNMP
+              name: 'Node {#NODENAME}: Clients'
+          - type: STRING
+            name: reference
+            value: TR013
+        - type: graphprototype
+          y: '10'
+          width: '72'
+          height: '10'
+          fields:
+          - type: INTEGER
+            name: rows
+            value: '2'
+          - type: INTEGER
+            name: columns
+            value: '3'
+          - type: GRAPH_PROTOTYPE
+            name: graphid.0
+            value:
+              host: Trellis mesh node by SNMP
+              name: 'Node {#NODENAME}: Time since last report'
+          - type: STRING
+            name: reference
+            value: TR014
     valuemaps:
     - uuid: 44dc99efa2144ed7b1fdb6248805213f
       name: SNMPv2-TC::TruthValue
@@ -1097,3 +1389,38 @@ zabbix_export:
     tags:
     - tag: scope
       value: availability
+  graphs:
+  - uuid: daff4be59111415ebb92f4269b9c9e3b
+    name: 'Trellis: Clients'
+    ymin_type_1: FIXED
+    graph_items:
+    - color: 1A7C11
+      item:
+        host: Trellis mesh node by SNMP
+        key: trellis.clients
+      drawtype: BOLD_LINE
+    - sortorder: '1'
+      color: F63100
+      item:
+        host: Trellis mesh node by SNMP
+        key: trellis.clients.wired
+      drawtype: BOLD_LINE
+  - uuid: 95ef7b3765c6405793b04b33d786803f
+    name: 'Trellis: CPU busy'
+    ymin_type_1: FIXED
+    ymax_type_1: FIXED
+    graph_items:
+    - color: 1A7C11
+      item:
+        host: Trellis mesh node by SNMP
+        key: trellis.cpu
+      drawtype: BOLD_LINE
+  - uuid: 531306e0184e4ec8b167dd0e3a017893
+    name: 'Trellis: Mesh neighbours'
+    ymin_type_1: FIXED
+    graph_items:
+    - color: 1A7C11
+      item:
+        host: Trellis mesh node by SNMP
+        key: trellis.mesh.neighbors
+      drawtype: BOLD_LINE

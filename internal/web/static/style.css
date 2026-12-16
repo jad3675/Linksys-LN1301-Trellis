@@ -85,7 +85,7 @@ td, th { text-align: left; padding: .25rem .4rem; border-bottom: 1px solid var(-
 .topo .node circle.body { fill: var(--panel); stroke-width: 3; }
 .topo .node { cursor: pointer; }
 .topo .node.sel circle.body { stroke-width: 5; }
-.topo .node text { fill: var(--text); font-size: 12px; text-anchor: middle; }
+.topo .node text { fill: var(--text); font-size: 12px; text-anchor: middle; paint-order: stroke; stroke: var(--panel); stroke-width: 4px; stroke-linejoin: round; }
 .topo .node text.count { font-size: 13px; font-weight: 600; }
 .topo text.lbl { fill: var(--muted); font-size: 10.5px; text-anchor: middle; }
 .topo rect.lblbg { fill: var(--panel); }

@@ -910,22 +910,49 @@ function topology(v) {
       g.append(s('line', { x1: ux, y1: 38, x2: pos[n.id].x, y2: pos[n.id].y - 26, stroke: 'currentColor', 'stroke-opacity': 0.35, 'stroke-width': 2, 'stroke-dasharray': '6 4' }));
     }
   }
+  // Lines first, labels on top, so no line is drawn across a label.
   for (const p of pairs) {
     const A = pos[p.a], Bp = pos[p.b];
     if (!A || !Bp) continue;
     const width = p.rate === Infinity ? 2 : Math.max(2, Math.min(7, p.rate / 200));
     g.append(s('line', { x1: A.x, y1: A.y, x2: Bp.x, y2: Bp.y, stroke: tqHex(p.tq), 'stroke-width': width, 'stroke-linecap': 'round' }));
-    // Label 58% of the way from the upper node: links fanning out of one
-    // node then put their labels further apart than at the midpoints.
-    const [U, D] = A.y <= Bp.y ? [A, Bp] : [Bp, A];
-    const t = U.y === D.y ? 0.5 : 0.58;
+  }
+  // Labels slide along their link to the first spot that covers no node,
+  // node name or other label; where nothing fits, only the quality is
+  // shown (the Nodes tab has the rest). Same rule as the Android map.
+  const taken = [];
+  const hit = (r) => taken.some((o) => r.x < o.x + o.w && o.x < r.x + r.w && r.y < o.y + o.h && o.y < r.y + r.h);
+  for (const n of nodes) {
+    const P = pos[n.id];
+    taken.push({ x: P.x - 30, y: P.y - 30, w: 60, h: 60 });
+    const nw = n.name.length * 7.2 + 6;
+    taken.push({ x: P.x - nw / 2, y: P.y + 30, w: nw, h: 18 });
+  }
+  const box = (U, D, t, lines) => {
+    const w = Math.max(...lines.map((l) => l.length)) * 6.1 + 8, hgt = lines.length * 12 + 4;
     const mx = U.x + (D.x - U.x) * t, my = U.y + (D.y - U.y) * t;
-    const l1 = `${Math.round(p.tq / 255 * 100)}%${p.signal ? ` · ${p.signal} dBm` : ''}`;
-    const l2 = p.rate !== Infinity ? `${Math.round(p.rate)} Mb/s` : '';
-    const wd = Math.max(l1.length, l2.length) * 6.1 + 8;
-    g.append(s('rect', { class: 'lblbg', x: mx - wd / 2, y: my - 12, width: wd, height: l2 ? 28 : 16, rx: 4 }));
-    g.append(s('text', { class: 'lbl', x: mx, y: my }, l1));
-    if (l2) g.append(s('text', { class: 'lbl', x: mx, y: my + 12 }, l2));
+    return { x: mx - w / 2, y: my - hgt / 2, w, h: hgt, mx, my };
+  };
+  for (const p of pairs) {
+    const A = pos[p.a], Bp = pos[p.b];
+    if (!A || !Bp) continue;
+    const [U, D] = A.y <= Bp.y ? [A, Bp] : [Bp, A];
+    const q = `${Math.round(p.tq / 255 * 100)}%`;
+    const full = [q + (p.signal ? ` · ${p.signal} dBm` : '')];
+    if (p.rate !== Infinity) full.push(`${Math.round(p.rate)} Mb/s`);
+    let pick = null;
+    for (const lines of [full, [q]]) {
+      for (const t of [0.5, 0.38, 0.62, 0.28, 0.72, 0.2, 0.8]) {
+        const r = box(U, D, t, lines);
+        if (!hit(r)) { pick = { r, lines }; break; }
+      }
+      if (pick) break;
+    }
+    if (!pick) pick = { r: box(U, D, 0.5, [q]), lines: [q] };
+    const { r, lines } = pick;
+    taken.push(r);
+    g.append(s('rect', { class: 'lblbg', x: r.x, y: r.y, width: r.w, height: r.h, rx: 4 }));
+    lines.forEach((l, i) => g.append(s('text', { class: 'lbl', x: r.mx, y: r.y + 12 + i * 12 }, l)));
   }
   for (const n of nodes) {
     const P = pos[n.id];

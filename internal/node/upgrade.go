@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -83,7 +84,7 @@ var minSaneClock = time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
 // Errors.
 var (
 	ErrNoImage          = errors.New("no firmware image uploaded")
-	ErrImageInvalid     = errors.New("this firmware image was refused by sysupgrade")
+	ErrImageInvalid     = errors.New("this firmware image was refused; see the problem shown with it")
 	ErrUpgradeRunning   = errors.New("an upgrade is in progress")
 	ErrUpgradeScheduled = errors.New("an upgrade is scheduled; cancel it first")
 )
@@ -103,7 +104,8 @@ type FirmwareImage struct {
 	SHA256   string                 `json:"sha256"`
 	Uploaded time.Time              `json:"uploaded"`
 	Info     *platform.FirmwareInfo `json:"info"`
-	// Warning is set when nothing suggests this is a Trellis image.
+	// Warning is set for an image that is valid but worth a second look,
+	// such as an older Trellis version than the primary runs.
 	Warning string `json:"warning,omitempty"`
 }
 
@@ -183,9 +185,10 @@ func (a *Agent) UploadFirmware(name string, r io.Reader) (*FirmwareImage, error)
 		os.Remove(a.imagePath())
 		return nil, err
 	}
+	requireTrellis(info)
 	img := &FirmwareImage{Name: filepath.Base(name), Size: size, SHA256: sum, Uploaded: time.Now(), Info: info}
-	if !strings.Contains(strings.ToLower(img.Name), "trellis") {
-		img.Warning = "The file name does not mention Trellis. A node flashed with plain OpenWrt leaves the network and has to be set up by hand."
+	if info.Valid && olderVersion(info.Trellis, a.opt.Version) {
+		img.Warning = fmt.Sprintf("This image is Trellis %s, older than the %s this node runs. Nodes are downgraded; a configuration written by a newer version may not be understood.", info.Trellis, a.opt.Version)
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -731,6 +734,7 @@ func (a *Agent) memberUpgrade(ctx context.Context, primary string, req UpgradeRe
 		fail(err.Error())
 		return
 	}
+	requireTrellis(info) // checked on the primary too; a member does not trust that
 	if !info.Valid {
 		fail(info.Problem)
 		return
@@ -739,6 +743,64 @@ func (a *Agent) memberUpgrade(ctx context.Context, primary string, req UpgradeRe
 	if err := a.sys.Flash(path); err != nil {
 		fail("sysupgrade: " + err.Error())
 	}
+}
+
+// notTrellis explains a refused image. Leaving Trellis is still possible,
+// on purpose, over SSH.
+const notTrellis = "not a Trellis image: it carries no Trellis marker in its metadata, so a node that installs it leaves the network and has to be set up by hand. Use the *-sysupgrade.bin from a Trellis release. To go back to plain OpenWrt on purpose, run sysupgrade on the node over SSH."
+
+// requireTrellis marks an image without the Trellis build's metadata
+// marker as invalid, whatever sysupgrade thought of it.
+func requireTrellis(fi *platform.FirmwareInfo) {
+	if fi.Trellis != "" {
+		return
+	}
+	fi.Valid = false
+	if fi.Problem == "" {
+		fi.Problem = notTrellis
+	} else {
+		fi.Problem = notTrellis + " Also: " + fi.Problem
+	}
+}
+
+// olderVersion reports whether Trellis version a is older than b. Versions
+// look like 0.5.0-r1; anything unparseable compares as not older.
+func olderVersion(a, b string) bool {
+	pa, oka := parseVersion(a)
+	pb, okb := parseVersion(b)
+	if !oka || !okb {
+		return false
+	}
+	for i := range pa {
+		if pa[i] != pb[i] {
+			return pa[i] < pb[i]
+		}
+	}
+	return false
+}
+
+func parseVersion(v string) ([4]int, bool) {
+	var out [4]int
+	main, rel, _ := strings.Cut(strings.TrimPrefix(v, "v"), "-r")
+	parts := strings.Split(main, ".")
+	if len(parts) != 3 {
+		return out, false
+	}
+	for i, p := range parts {
+		n, err := strconv.Atoi(p)
+		if err != nil {
+			return out, false
+		}
+		out[i] = n
+	}
+	if rel != "" {
+		n, err := strconv.Atoi(rel)
+		if err != nil {
+			return out, false
+		}
+		out[3] = n
+	}
+	return out, true
 }
 
 // download fetches path from a peer into file.

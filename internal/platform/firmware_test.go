@@ -9,12 +9,15 @@ import (
 	"testing"
 )
 
-type fwRunner struct{ fail bool }
+type fwRunner struct{ fail, trellis bool }
 
 func (r fwRunner) Run(ctx context.Context, stdin, name string, args ...string) (string, string, error) {
 	switch name {
 	case "fwtool":
 		meta := `{ "metadata_version": "1.1", "compat_version": "1.0", "supported_devices":["linksys,mx4300"], "version": { "dist": "OpenWrt", "version": "25.12.6", "revision": "r33311-981c978eff", "target": "qualcommax/ipq807x", "board": "linksys_mx4300" } }`
+		if r.trellis { // as the Trellis build stamps it
+			meta = strings.TrimSuffix(meta, " }") + `, "trellis": { "version": "0.6.0-r1", "openwrt": "25.12.6" } }`
+		}
 		return "", "", os.WriteFile(args[2], []byte(meta), 0o644)
 	case "sysupgrade":
 		if r.fail {
@@ -33,6 +36,12 @@ func TestFirmwareCheck(t *testing.T) {
 	fi, err := (&Platform{R: fwRunner{}, Root: "/"}).FirmwareCheck(img)
 	if err != nil || !fi.Valid || fi.Version != "25.12.6" || fi.Devices[0] != "linksys,mx4300" || fi.Target != "qualcommax/ipq807x" {
 		t.Fatalf("%+v %v", fi, err)
+	}
+	if fi.Trellis != "" {
+		t.Errorf("plain OpenWrt image read as Trellis %q", fi.Trellis)
+	}
+	if fi, _ := (&Platform{R: fwRunner{trellis: true}, Root: "/"}).FirmwareCheck(img); fi.Trellis != "0.6.0-r1" {
+		t.Errorf("trellis marker: %+v", fi)
 	}
 	fi, err = (&Platform{R: fwRunner{fail: true}, Root: "/"}).FirmwareCheck(img)
 	if err != nil || fi.Valid || !strings.HasPrefix(fi.Problem, "Device linksys,mx5300 not supported by this image; Supported devices") {

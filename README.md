@@ -150,6 +150,20 @@ another is downloading through it. A member counts as done when it reports
 from a new boot; a failure or a 15-minute timeout stops the rollout. The
 primary goes last if you ask it to. Settings are kept everywhere.
 
+**Only Trellis images (0.6.0 on).** The build marks each sysupgrade image
+in its metadata, and a node refuses one without the mark, so a stock
+OpenWrt image can't take nodes out of the network by accident. The image
+card shows the Trellis version; an older one than the primary runs gets a
+downgrade warning. To leave Trellis on purpose, run `sysupgrade` over SSH.
+Releases up to 0.5.0 aren't marked, so 0.6.0 nodes won't take them.
+
+**New OpenWrt point releases** come to you: every Monday a workflow checks
+downloads.openwrt.org and, when a newer 25.12.x is fully published for this
+board, opens a pull request bumping `openwrt/release` and builds it. Try its
+image on one node, merge, then release. For the pull request to be opened,
+enable *Settings → Actions → General → Allow GitHub Actions to create and
+approve pull requests* on the repository.
+
 Nodes running 0.2.0 or older can't take remote upgrades: upgrade those
 once by hand (`scp -O` the image, `sysupgrade -v` it).
 

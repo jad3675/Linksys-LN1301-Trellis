@@ -228,6 +228,7 @@ fun FirmwareTab(view: DashboardView, state: UiState, vm: AppViewModel) {
                 Text(img.name, style = MaterialTheme.typography.titleSmall)
                 Row { if (i?.valid == true) Pill("accepted for this board", Ok) else Pill("refused", Bad) }
                 KeyValue("Size", fmtBytes(img.size))
+                KeyValue("Trellis", i?.trellis?.ifBlank { null } ?: "none: not a Trellis build")
                 KeyValue("Build", listOfNotNull(i?.dist, i?.version, i?.revision).filter { it.isNotBlank() }.joinToString(" ").ifBlank { "-" })
                 KeyValue("Boards", i?.devices?.joinToString(", ").orEmpty().ifBlank { "-" })
                 Text("SHA-256 ${img.sha256}", fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.labelSmall)
@@ -243,8 +244,8 @@ fun FirmwareTab(view: DashboardView, state: UiState, vm: AppViewModel) {
         }
         Section("Upload firmware") {
             Text(
-                "Pick the *-squashfs-sysupgrade.bin from a Trellis release. The primary checks it with its own sysupgrade " +
-                    "before anything is installed.",
+                "Pick the *-squashfs-sysupgrade.bin from a Trellis release. The primary checks for the Trellis build mark and " +
+                    "runs its own sysupgrade check before anything is installed.",
                 style = MaterialTheme.typography.bodySmall,
             )
             val up = state.upload

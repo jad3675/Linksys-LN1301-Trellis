@@ -42,7 +42,7 @@ func (sys) CollectStatus([]string, []string, string) *platform.Status { return &
 func (sys) SetLED(platform.LEDState)                                  {}
 func (sys) Reboot()                                                   {}
 func (sys) FirmwareCheck(string) (*platform.FirmwareInfo, error) {
-	return &platform.FirmwareInfo{Valid: true}, nil
+	return &platform.FirmwareInfo{Valid: true, Trellis: "9.9.9-r1"}, nil
 }
 func (sys) Flash(string) error { return nil }
 func (sys) ClockSynced() bool  { return true }

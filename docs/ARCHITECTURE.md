@@ -333,9 +333,26 @@ the release, and the Firmware page shows the primary's clock and whether
 the kernel reports it synchronised (`adjtimex`, `STA_UNSYNC`). The image
 can't be replaced or discarded while a rollout is scheduled.
 
-Nothing marks an image as Trellis in its metadata, so a plain OpenWrt image
-passes `sysupgrade -T`; the UI warns when the file name doesn't say
-Trellis, because a node flashed with stock firmware leaves the network.
+A plain OpenWrt image for the board passes `sysupgrade -T`, and a node
+flashed with it leaves the network. So the build marks its images:
+`scripts/stamp-image.sh` adds `"trellis": {"version", "openwrt"}` to the
+fwtool metadata trailer (the JSON sysupgrade reads for board matching;
+unknown keys are ignored, and the image body is untouched). From 0.6.0 the
+primary refuses an image without the mark at upload, and each member
+checks again before it flashes. An older Trellis version is accepted with
+a downgrade warning. Leaving Trellis on purpose is still possible with
+`sysupgrade` over SSH. Releases up to 0.5.0 carry no mark, so 0.6.0 nodes
+refuse them.
+
+### OpenWrt releases
+
+`openwrt/release` names the OpenWrt release the build uses; the build
+script, the download cache and the release notes all read it. Every Monday
+`.github/workflows/openwrt-bump.yml` runs `scripts/openwrt-bump.py`: when a
+newer point release of the same series lists an ImageBuilder, an SDK and a
+linksys_mx4300 image for qualcommax/ipq807x, it opens a pull request
+bumping the file and dispatches a build of that branch. Release candidates
+and new series (26.x) are ignored; a new series is a port, not a bump.
 
 ## Diagnostics
 

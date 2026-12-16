@@ -108,3 +108,4 @@ pre.copy { background: var(--bg); border: 1px solid var(--line); border-radius: 
 .when { display: flex; flex-wrap: wrap; gap: .5rem .9rem; align-items: center; margin: .6rem 0; }
 .when p { flex-basis: 100%; margin: 0; }
 .when input[type=datetime-local] { font: inherit; padding: .3rem .4rem; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--text); }
+dd.bad { color: var(--bad); }

@@ -325,6 +325,8 @@ data class FirmwareInfo(
     val revision: String = "",
     val target: String = "",
     val devices: List<String> = emptyList(),
+    /** Trellis version marked into the image by the Trellis build; empty for anything else. */
+    val trellis: String = "",
     val valid: Boolean = false,
     val problem: String = "",
 )

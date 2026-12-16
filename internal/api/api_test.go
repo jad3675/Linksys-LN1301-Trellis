@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -44,6 +45,9 @@ func (sys) FirmwareCheck(string) (*platform.FirmwareInfo, error) {
 	return &platform.FirmwareInfo{Valid: true}, nil
 }
 func (sys) Flash(string) error { return nil }
+func (sys) Diag(context.Context) []platform.DiagFile {
+	return []platform.DiagFile{{Name: "logs/logread.txt", Data: []byte("fake log\n")}}
+}
 
 func TestAuthFlow(t *testing.T) {
 	dir := t.TempDir()
@@ -120,6 +124,52 @@ func TestAuthFlow(t *testing.T) {
 	if r, _ := do("PUT", "/api/ssids", `[{"id":"","name":"Guest","security":"open","bands":["2g"],"vlan":30}]`, true); r.StatusCode != 200 {
 		t.Fatalf("ssids: %d", r.StatusCode)
 	}
+	// Diagnostics: this node's bundle and the all-nodes bundle download as
+	// gzipped tars with no secrets in them; without a session, nothing.
+	getDiag := func(q string) (*http.Response, []platform.DiagFile) {
+		t.Helper()
+		resp, err := c.Get(ts.URL + "/api/diag" + q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != 200 {
+			return resp, nil
+		}
+		files, err := platform.ReadDiagArchive(resp.Body, 64<<20)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resp, files
+	}
+	for _, q := range []string{"", "?node=all"} {
+		r, files := getDiag(q)
+		if r.StatusCode != 200 || r.Header.Get("Content-Type") != "application/gzip" ||
+			!strings.HasPrefix(r.Header.Get("Content-Disposition"), `attachment; filename="trellis-`) {
+			t.Fatalf("diag%s: %d %v", q, r.StatusCode, r.Header)
+		}
+		var state bool
+		for _, f := range files {
+			if strings.HasSuffix(f.Name, "/trellis/state.json") {
+				state = true
+			}
+			if bytes.Contains(f.Data, []byte("hunter2hunter2")) {
+				t.Errorf("diag%s: %s leaks the Wi-Fi key", q, f.Name)
+			}
+		}
+		if !state {
+			t.Errorf("diag%s: no trellis/state.json in %d files", q, len(files))
+		}
+	}
+	if r, _ := getDiag("?node=nosuch"); r.StatusCode != 404 {
+		t.Fatalf("diag unknown node: %d", r.StatusCode)
+	}
+	saved := c.Jar
+	c.Jar, _ = cookiejar.New(nil)
+	if r, _ := getDiag(""); r.StatusCode != 401 {
+		t.Fatalf("diag without session: %d", r.StatusCode)
+	}
+	c.Jar = saved
 	if r, m := do("PUT", "/api/ssids", `[{"id":"","name":"Bad","security":"wpa3","key":"short","bands":["2g"]}]`, true); r.StatusCode != 400 || !strings.Contains(m["error"].(string), "passphrase") {
 		t.Fatalf("invalid ssid accepted: %d %v", r.StatusCode, m)
 	}

@@ -48,12 +48,53 @@ async function api(method, path, body) {
   return data;
 }
 
+// Download a diagnostic bundle. Collecting from every node takes a while,
+// so the button says so; the page re-renders during that time and reads
+// state.diag to keep showing it.
+async function downloadDiag(target, rerender) {
+  if (state.diag) return;
+  state.diag = target;
+  rerender();
+  try {
+    const q = target === 'self' ? '' : `?node=${encodeURIComponent(target)}`;
+    const res = await fetch('/api/diag' + q, { credentials: 'same-origin', cache: 'no-store' });
+    if (!res.ok) {
+      let msg = res.statusText;
+      try { msg = (await res.json()).error || msg; } catch (_) { /* not JSON */ }
+      throw new Error(msg);
+    }
+    const blob = await res.blob();
+    const m = /filename="([^"]+)"/.exec(res.headers.get('Content-Disposition') || '');
+    const a = h('a', { href: URL.createObjectURL(blob), download: m ? m[1] : 'trellis-diag.tar.gz' });
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+    toast(`Saved ${a.download}`);
+  } catch (e) {
+    toast('Diagnostics: ' + e.message);
+  } finally {
+    state.diag = null;
+    rerender();
+  }
+}
+
+function diagButton(target, label, rerender) {
+  const busy = state.diag === target;
+  return h('button', {
+    disabled: !!state.diag,
+    title: 'A .tar.gz of logs, system and network state and configuration, with passwords and keys removed',
+    onclick: () => downloadDiag(target, rerender),
+  }, busy ? 'Collecting…' : label);
+}
+
 const state = {
   info: null, view: null, tab: 'overview', timer: null, dirty: false, tick: 0,
   clients: null, events: null, selNode: null,
   clientSort: { key: 'node', dir: 1 }, clientFilter: '',
   graph: { node: '', range: '1h' }, metrics: {},
   clientKind: 'all', firmware: null, upload: null,
+  diag: null, // node ID, 'all' or 'self' while a bundle is being collected
 };
 
 function setMain(...kids) {
@@ -234,7 +275,7 @@ async function showMember() {
         h('dt', {}, 'Node ID'), h('dd', { class: 'small' }, i.node)),
       rep.apply_error ? h('p', { class: 'error' }, 'Apply error: ' + rep.apply_error) : null,
       (rep.warnings || []).map((w) => h('p', { class: 'notice small' }, w)),
-      h('div', { class: 'btns' }, promote, leave)),
+      h('div', { class: 'btns' }, promote, leave, diagButton('self', 'Download logs', showMember))),
     h('div', { class: 'panel' }, h('h3', {}, 'Heard on the network'),
       h('pre', { class: 'small' }, (i.heard || []).join('\n') || 'nothing yet')),
     h('h2', {}, 'History'), memberHistory);
@@ -338,6 +379,7 @@ function nodeCard(n) {
   const actions = [
     h('button', { onclick: () => editNode(n) }, 'Edit'),
     h('button', { onclick: () => { state.graph.node = n.id; openTab('graphs'); } }, 'Graphs'),
+    diagButton(n.id, 'Download logs', renderPrimary),
     h('button', {
       onclick: async () => {
         if (!confirm(`Reboot ${n.name}?`)) return;
@@ -385,7 +427,9 @@ function nodesTab() {
       h('button', { onclick: async () => { await api('DELETE', `/api/pending/${p.id}`); refreshNow(); } }, 'Dismiss'))));
   return h('div', {},
     pending.length ? h('h2', {}, 'Waiting for approval') : null, pending,
-    h('h2', {}, `Nodes (${v.nodes.length})`, h('span', { class: 'muted small' }, ` · config v${v.cluster.version}`)),
+    h('div', { class: 'heading' },
+      h('h2', {}, `Nodes (${v.nodes.length})`, h('span', { class: 'muted small' }, ` · config v${v.cluster.version}`)),
+      diagButton('all', 'Download logs from all nodes', renderPrimary)),
     h('div', { class: 'grid' }, v.nodes.map(nodeCard)));
 }
 
@@ -1058,7 +1102,13 @@ function eventsTab() {
   return h('div', {},
     h('h2', {}, 'Events'),
     h('p', { class: 'muted small' }, 'Kept on the primary (last 200). With SNMP traps configured, each one is also sent as a notification.'),
-    h('div', { class: 'panel scroll' }, ev.length ? eventRows(ev) : h('p', { class: 'muted small' }, 'Nothing has happened yet.')));
+    h('div', { class: 'panel scroll' }, ev.length ? eventRows(ev) : h('p', { class: 'muted small' }, 'Nothing has happened yet.')),
+    h('div', { class: 'panel' },
+      h('h3', {}, 'Troubleshooting'),
+      h('p', { class: 'small' }, 'Download a bundle of every node\'s logs, system, network, Wi-Fi and mesh state and configuration, plus this network\'s events and clients, to read offline or send to someone. ',
+        'Wi-Fi and mesh keys, passwords, SNMP passphrases and communities and private keys are replaced with <redacted> on each node before anything is sent. ',
+        'Logs live in memory and start over when a node reboots.'),
+      h('div', { class: 'btns' }, diagButton('all', 'Download logs from all nodes', renderPrimary))));
 }
 
 // ------------------------------------------------------------------ snmp

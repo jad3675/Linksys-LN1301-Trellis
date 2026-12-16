@@ -87,6 +87,8 @@ class ScreenshotTest {
     @Test fun firmwareDark() = primary(Tab.Firmware, "d13-firmware", view2(),
         UiState(tab = Tab.Firmware, firmware = TrellisJson.decodeFromString(UpgradeStatus.serializer(), res("firmware.json"))), dark = true)
     @Test fun eventsDark() = primary(Tab.Events, "d10-events", view2(), UiState(tab = Tab.Events, events = eventList()), dark = true)
+    @Test fun diagnostics() = primary(Tab.Diagnostics, "15-diagnostics", view2(), UiState(tab = Tab.Diagnostics, diag = DIAG_ALL))
+    @Test fun diagnosticsDark() = primary(Tab.Diagnostics, "d15-diagnostics", view2(), UiState(tab = Tab.Diagnostics), dark = true)
     @Test fun accountDark() = primary(Tab.Account, "d14-account", view2(), UiState(tab = Tab.Account, theme = ThemeMode.Dark), dark = true)
 
     @Test

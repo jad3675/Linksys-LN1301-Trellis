@@ -107,6 +107,31 @@ class ApiTest {
     }
 
     @Test
+    fun diagDownload() = runBlocking {
+        val id = nodeIdOf(cert.certificate)
+        val api = TrellisApi(host()) { it == id }
+        val gz = ByteArray(200_000) { (it % 253).toByte() }
+        server.enqueue(MockResponse().setHeader("Content-Type", "application/gzip").setBody(okio.Buffer().write(gz)))
+        server.enqueue(MockResponse().setBody("tiny"))
+        server.enqueue(MockResponse().setResponseCode(429).setBody("""{"error":"a diagnostic bundle is already being collected"}"""))
+
+        val out = java.io.ByteArrayOutputStream()
+        assertEquals(gz.size.toLong(), api.downloadDiag("all", out))
+        assert(out.toByteArray().contentEquals(gz))
+        api.downloadDiag(null, java.io.ByteArrayOutputStream())
+        try {
+            api.downloadDiag("f803b6da", java.io.ByteArrayOutputStream())
+            fail("expected ApiException")
+        } catch (e: ApiException) {
+            assertEquals(429, e.status)
+            assertEquals("a diagnostic bundle is already being collected", e.message)
+        }
+        assertEquals("/api/diag?node=all", server.takeRequest().path)
+        assertEquals("/api/diag", server.takeRequest().path)
+        assertEquals("/api/diag?node=f803b6da", server.takeRequest().path)
+    }
+
+    @Test
     fun normalizesAddresses() {
         assertEquals("https://10.0.0.5/", TrellisApi.normalize("10.0.0.5").toString())
         assertEquals("https://node.lan:8443/", TrellisApi.normalize(" http://node.lan:8443/x ").toString())

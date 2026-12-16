@@ -119,6 +119,7 @@ func TestSeeking(t *testing.T) {
 		"set wireless.tr_setup.mode='sta'",
 		"set wireless.tr_setup.ssid='trellis-setup'",
 		"set system.cfg01e48a.hostname='trellis-01234567'",
+		"set system.cfg01e48a.log_size='1024'",
 	)
 	mustNot(t, s, "delete network.loopback", "delete network.globals", "bat0", "PasswordAuth", "delete wireless.radio")
 }

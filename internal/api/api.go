@@ -88,6 +88,7 @@ func (s *Server) routes(local bool) http.Handler {
 	mux.HandleFunc("DELETE /api/firmware", s.auth(s.firmwareDiscard))
 	mux.HandleFunc("POST /api/firmware/upgrade", s.auth(s.firmwareStart))
 	mux.HandleFunc("POST /api/firmware/cancel", s.auth(s.firmwareCancel))
+	mux.HandleFunc("GET /api/diag", s.auth(s.diag))
 	if local {
 		mux.HandleFunc("GET /api/snmp-data", s.snmpData)
 		mux.HandleFunc("POST /api/button", s.button)

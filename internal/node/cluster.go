@@ -73,6 +73,7 @@ func (a *Agent) clusterServer() *http.Server {
 	mux.HandleFunc("GET /v1/metrics", a.hMetrics)
 	mux.HandleFunc("POST /v1/upgrade", a.hUpgrade)
 	mux.HandleFunc("GET /v1/firmware", a.hFirmware)
+	mux.HandleFunc("GET /v1/diag", a.hDiag)
 	return &http.Server{
 		Handler: mux,
 		TLSConfig: &tls.Config{

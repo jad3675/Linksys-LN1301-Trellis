@@ -17,6 +17,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import okio.BufferedSink
 import java.io.IOException
 import java.io.InputStream
+import java.io.OutputStream
 import java.util.concurrent.TimeUnit
 import javax.net.ssl.SSLContext
 
@@ -80,6 +81,12 @@ class TrellisApi(host: String, isTrusted: (String) -> Boolean) {
     // Same client, with room for a 20 MB upload over Wi-Fi.
     private val uploadClient: OkHttpClient by lazy {
         client.newBuilder().writeTimeout(10, TimeUnit.MINUTES).readTimeout(2, TimeUnit.MINUTES).callTimeout(15, TimeUnit.MINUTES).build()
+    }
+
+    // Collecting diagnostics from every node can take a minute or two before
+    // the first byte arrives.
+    private val diagClient: OkHttpClient by lazy {
+        client.newBuilder().readTimeout(4, TimeUnit.MINUTES).callTimeout(5, TimeUnit.MINUTES).build()
     }
 
     private suspend fun <T> call(method: String, path: String, body: String?, out: KSerializer<T>?): T? =
@@ -178,6 +185,25 @@ class TrellisApi(host: String, isTrusted: (String) -> Boolean) {
                 TrellisJson.decodeFromString(FirmwareImage.serializer(), text)
             }
         }
+
+    /**
+     * Writes a diagnostic bundle (.tar.gz) to [out]: [node] is a node ID,
+     * "all" for every node (primary only), or null for the node answering.
+     * Returns the bytes written.
+     */
+    suspend fun downloadDiag(node: String?, out: OutputStream): Long = withContext(Dispatchers.IO) {
+        val url = base.newBuilder().encodedPath("/api/diag").apply { if (node != null) addQueryParameter("node", node) }.build()
+        val req = Request.Builder().url(url).get().header("X-Trellis", "1").build()
+        diagClient.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) {
+                val text = resp.body?.string().orEmpty()
+                val msg = runCatching { TrellisJson.decodeFromString(ErrorBody.serializer(), text).error }
+                    .getOrNull().takeUnless { it.isNullOrBlank() } ?: "HTTP ${resp.code}"
+                throw ApiException(resp.code, msg)
+            }
+            resp.body!!.byteStream().use { it.copyTo(out) }
+        }
+    }
 
     suspend fun promote(): Info = call("POST", "/api/promote", null, Info.serializer())!!
     suspend fun leave(): Info = call("POST", "/api/leave", null, Info.serializer())!!

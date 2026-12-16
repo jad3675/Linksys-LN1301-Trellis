@@ -43,6 +43,7 @@ type System interface {
 	Reboot()
 	FirmwareCheck(path string) (*platform.FirmwareInfo, error)
 	Flash(path string) error
+	Diag(ctx context.Context) []platform.DiagFile
 }
 
 // Discovery is the beacon transport.
@@ -194,6 +195,10 @@ type Agent struct {
 	runCtx context.Context
 	fw     fwState          // primary: uploaded image and rollout
 	memUp  *UpgradeProgress // member: upgrade in progress
+
+	// diagMu allows one diagnostic collection at a time; each runs a few
+	// dozen commands and there is no reason to run two.
+	diagMu sync.Mutex
 }
 
 // New loads state and identity. It does not start anything.

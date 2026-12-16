@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"mime"
 	"net"
 	"net/http"
 	"net/url"
@@ -53,6 +54,8 @@ Usage:
   trellis upgrade FILE [--no-self]  upgrade every node to FILE, this node last (primary only)
   trellis upgrade status        show the rollout
   trellis upgrade cancel        stop after the node being upgraded now
+  trellis diag [all|NODE] [-o FILE]  save a diagnostic bundle (.tar.gz) for this node,
+                                one node (name or ID) or every node; secrets are redacted
   trellis snmp-pass             net-snmp pass_persist helper (run by snmpd)
   trellis version
 `, version)
@@ -90,6 +93,8 @@ func main() {
 		err = clients()
 	case "events":
 		err = events()
+	case "diag":
+		err = diag(os.Args[2:])
 	case "snmp-pass":
 		err = snmpPass()
 	case "upgrade":
@@ -443,6 +448,83 @@ func events() error {
 		}
 		fmt.Printf("%s  %-19s %s  %s\n", e.At.Local().Format("Jan 02 15:04:05"), e.Kind, who, e.Detail)
 	}
+	return nil
+}
+
+// diag saves a diagnostic bundle. Without -o it goes to /tmp, which is RAM
+// on OpenWrt, so collecting does not wear the flash.
+func diag(args []string) error {
+	target, out := "", ""
+	for i := 0; i < len(args); i++ {
+		switch a := args[i]; {
+		case a == "-o" && i+1 < len(args):
+			out = args[i+1]
+			i++
+		case strings.HasPrefix(a, "-"):
+			return fmt.Errorf("unknown flag %s", a)
+		case target == "":
+			target = a
+		default:
+			return errors.New("usage: trellis diag [all|NODE] [-o FILE]")
+		}
+	}
+	// A node may be given by name; the API wants an ID.
+	if target != "" && target != node.DiagAll {
+		var v node.View
+		if err := call("GET", "/api/view", nil, &v); err != nil {
+			return err
+		}
+		id := ""
+		for _, n := range v.Nodes {
+			if n.ID == target || strings.EqualFold(n.Name, target) || (len(target) >= 8 && strings.HasPrefix(n.ID, target)) {
+				if id != "" && id != n.ID {
+					return fmt.Errorf("%q matches more than one node; use its ID", target)
+				}
+				id = n.ID
+			}
+		}
+		if id == "" {
+			return fmt.Errorf("no node %q", target)
+		}
+		target = id
+	}
+	path := "/api/diag"
+	if target != "" {
+		path += "?node=" + url.QueryEscape(target)
+	}
+	fmt.Fprintln(os.Stderr, "collecting...")
+	cli := &http.Client{Timeout: 4 * time.Minute, Transport: local.Transport}
+	resp, err := cli.Get("http://trellis" + path)
+	if err != nil {
+		return fmt.Errorf("is the daemon running? %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		var e struct {
+			Error string `json:"error"`
+		}
+		_ = json.NewDecoder(io.LimitReader(resp.Body, 4096)).Decode(&e)
+		return fmt.Errorf("%s: %s", resp.Status, e.Error)
+	}
+	if out == "" {
+		name := "trellis-diag.tar.gz"
+		if _, params, err := mime.ParseMediaType(resp.Header.Get("Content-Disposition")); err == nil && params["filename"] != "" {
+			name = filepath.Base(params["filename"])
+		}
+		out = filepath.Join("/tmp", name)
+	}
+	f, err := os.OpenFile(out, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	if err != nil {
+		return err
+	}
+	n, err := io.Copy(f, resp.Body)
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		return err
+	}
+	fmt.Printf("%s (%d KB)\n", out, (n+1023)/1024)
 	return nil
 }
 

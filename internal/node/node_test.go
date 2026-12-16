@@ -86,6 +86,10 @@ func (f *fakeSys) FirmwareCheck(path string) (*platform.FirmwareInfo, error) {
 	return fi, nil
 }
 
+func (f *fakeSys) Diag(context.Context) []platform.DiagFile {
+	return []platform.DiagFile{{Name: "logs/logread.txt", Data: []byte("fake log\n")}}
+}
+
 func (f *fakeSys) Flash(path string) error {
 	f.mu.Lock()
 	h := f.onFlash

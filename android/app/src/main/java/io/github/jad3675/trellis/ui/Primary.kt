@@ -4,6 +4,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -124,7 +126,7 @@ fun PrimaryScreen(view: DashboardView, state: UiState, vm: AppViewModel, snackba
             when (state.tab) {
                 Tab.Overview -> OverviewTab(view, state.events, vm)
                 Tab.Clients -> ClientsTab(state.clients)
-                Tab.Nodes -> NodesTab(view, vm)
+                Tab.Nodes -> NodesTab(view, vm, state.diag)
                 Tab.Graphs -> GraphsTab(view, state, vm)
                 Tab.More -> MoreTab(vm)
                 Tab.Events -> EventsTab(state.events)
@@ -132,6 +134,7 @@ fun PrimaryScreen(view: DashboardView, state: UiState, vm: AppViewModel, snackba
                 Tab.Settings -> SettingsTab(view, vm)
                 Tab.Snmp -> SnmpTab(view, state.trapTest, vm)
                 Tab.Firmware -> FirmwareTab(view, state, vm)
+                Tab.Diagnostics -> DiagnosticsTab(view, state.diag, vm::saveDiag)
                 Tab.Account -> AccountTab(vm, state.theme)
             }
         }
@@ -141,7 +144,7 @@ fun PrimaryScreen(view: DashboardView, state: UiState, vm: AppViewModel, snackba
 // ------------------------------------------------------------------ nodes
 
 @Composable
-private fun NodesTab(view: DashboardView, vm: AppViewModel) {
+private fun NodesTab(view: DashboardView, vm: AppViewModel, diagBusy: String?) {
     var editing by remember { mutableStateOf<NodeView?>(null) }
     var confirm by remember { mutableStateOf<Pair<String, () -> Unit>?>(null) }
     LazyColumn(contentPadding = PaddingValues(12.dp)) {
@@ -178,6 +181,7 @@ private fun NodesTab(view: DashboardView, vm: AppViewModel) {
                 onGraphs = { vm.showGraphs(n.id) },
                 onReboot = { confirm = "Reboot ${n.name}?" to { vm.reboot(n.id) } },
                 onRemove = { confirm = "Remove ${n.name}? It resets itself and waits to be adopted again." to { vm.forget(n.id) } },
+                logs = { DiagButton(n.id, n.name, "Logs", diagBusy, vm::saveDiag) },
             )
         }
     }
@@ -186,7 +190,11 @@ private fun NodesTab(view: DashboardView, vm: AppViewModel) {
 }
 
 @Composable
-private fun NodeCard(n: NodeView, version: Long, onEdit: () -> Unit, onGraphs: () -> Unit, onReboot: () -> Unit, onRemove: () -> Unit) {
+@OptIn(ExperimentalLayoutApi::class)
+private fun NodeCard(
+    n: NodeView, version: Long, onEdit: () -> Unit, onGraphs: () -> Unit, onReboot: () -> Unit, onRemove: () -> Unit,
+    logs: @Composable () -> Unit = {},
+) {
     val r = n.report
     val st = r?.status
     Section {
@@ -231,9 +239,11 @@ private fun NodeCard(n: NodeView, version: Long, onEdit: () -> Unit, onGraphs: (
         KeyValue("Node ID", groupId(n.id), mono = true)
         if (r?.applyError?.isNotBlank() == true) Text(r.applyError, color = Bad, style = MaterialTheme.typography.bodySmall)
         r?.warnings?.forEach { Text(it, color = Warn, style = MaterialTheme.typography.bodySmall) }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        // Five buttons do not fit one row on a phone; wrap them.
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = onEdit) { Text("Edit") }
             OutlinedButton(onClick = onGraphs) { Text("Graphs") }
+            logs()
             OutlinedButton(onClick = onReboot) { Text("Reboot") }
             if (!n.self) OutlinedButton(onClick = onRemove) { Text("Remove", color = Bad) }
         }

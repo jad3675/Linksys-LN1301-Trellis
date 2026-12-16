@@ -16,6 +16,9 @@ import io.github.jad3675.trellis.net.Snmp
 import io.github.jad3675.trellis.net.UpgradeStatus
 import android.net.Uri
 import android.provider.OpenableColumns
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
+import android.provider.DocumentsContract
 import io.github.jad3675.trellis.net.BeaconListener
 import io.github.jad3675.trellis.net.FoundNode
 import io.github.jad3675.trellis.net.DashboardView
@@ -50,7 +53,7 @@ sealed interface Screen {
 enum class Tab(val label: String, val inMore: Boolean = false) {
     Overview("Overview"), Clients("Clients"), Nodes("Nodes"), Graphs("Graphs"), More("More"),
     Events("Events", true), Wifi("Wi-Fi", true), Settings("Settings", true), Snmp("SNMP", true),
-    Firmware("Firmware", true), Account("Account", true),
+    Firmware("Firmware", true), Diagnostics("Diagnostics", true), Account("Account", true),
 }
 
 data class Upload(val name: String, val sent: Long, val total: Long, val error: String? = null)
@@ -62,6 +65,8 @@ data class UiState(
     val message: String? = null,
     val tab: Tab = Tab.Overview,
     val theme: ThemeMode = ThemeMode.System,
+    /** While a diagnostic bundle downloads: the node ID, [DIAG_ALL] or [DIAG_SELF]. */
+    val diag: String? = null,
     val clients: ClientList? = null,
     val events: List<Event>? = null,
     val graphNode: String = "",
@@ -79,6 +84,9 @@ data class UiState(
 )
 
 private const val KEY_THEME = "theme"
+
+const val DIAG_ALL = "all"
+const val DIAG_SELF = "self"
 
 class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val store = Store(app)
@@ -423,6 +431,33 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun clearUpload() = _state.update { it.copy(upload = null) }
+
+    /**
+     * Downloads a diagnostic bundle into [uri], a document the user just
+     * created with the system's save dialog. If collecting fails the empty
+     * document is deleted again rather than left behind.
+     */
+    fun saveDiag(target: String, uri: Uri) {
+        val a = api ?: return
+        if (_state.value.diag != null) return
+        val app = getApplication<Application>()
+        _state.update { it.copy(diag = target) }
+        viewModelScope.launch {
+            try {
+                val n = withContext(Dispatchers.IO) {
+                    app.contentResolver.openOutputStream(uri, "wt")?.use { out ->
+                        a.downloadDiag(if (target == DIAG_SELF) null else target, out)
+                    } ?: error("cannot write to that location")
+                }
+                say("Saved diagnostics (${fmtBytes(n)})")
+            } catch (e: Exception) {
+                withContext(Dispatchers.IO) { runCatching { DocumentsContract.deleteDocument(app.contentResolver, uri) } }
+                say("Diagnostics: ${errorText(e)}")
+            } finally {
+                _state.update { it.copy(diag = null) }
+            }
+        }
+    }
 
     fun startUpgrade(includeSelf: Boolean) = work {
         val a = api ?: return@work

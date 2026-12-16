@@ -13,7 +13,8 @@ the web UI does:
   CPU/memory, mesh TQ, signal and PHY rate). Tap or drag for values.
 - **More**: Events, Wi-Fi networks, network settings, SNMP (v3, v2c, trap
   targets and a test trap), Firmware (upload an image, roll it out across the
-  mesh, watch progress, stop after the current node) and the password.
+  mesh, watch progress, stop after the current node), Diagnostics (download
+  a log bundle for one node or all of them, secrets redacted) and the password.
 
 The theme follows the system by default; Light or Dark can be forced from
 the ⋮ menu or More → Account. It is a setting on the phone, not the network.

@@ -518,12 +518,19 @@ func (r *renderer) iface(sec, device, mode, ifname, network string) {
 
 // ---------------------------------------------------------------- system
 
+// LogSizeKiB is the syslog ring buffer size Trellis sets on every node.
+const LogSizeKiB = "1024"
+
 func (r *renderer) system() {
 	in := r.in
 	b := &r.b
 	if in.System != nil {
 		if sys := in.System.ByType("system"); len(sys) > 0 {
 			b.Set("system", sys[0].Name, "hostname", in.Hostname)
+			// The syslog ring buffer is the only log a node keeps. The stock
+			// 64 KiB holds little on a busy node; 1 MiB of 512 MiB RAM gives
+			// a diagnostic bundle enough history to be useful.
+			b.Set("system", sys[0].Name, "log_size", LogSizeKiB)
 		}
 	}
 	// Once a node belongs to a cluster, SSH is key-only. Keys come from the

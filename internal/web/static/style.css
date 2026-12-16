@@ -48,6 +48,8 @@ textarea { min-height: 6rem; font-family: ui-monospace, monospace; font-size: .8
 dl.kv { display: grid; grid-template-columns: max-content 1fr; gap: .2rem .9rem; margin: .5rem 0; }
 dl.kv dt { color: var(--muted); }
 dl.kv dd { margin: 0; overflow-wrap: anywhere; }
+.heading { display: flex; align-items: center; justify-content: space-between; gap: .8rem; flex-wrap: wrap; }
+.heading h2 { margin-right: auto; }
 .btns { display: flex; gap: .5rem; flex-wrap: wrap; margin-top: .8rem; }
 .notice { border-left: 3px solid var(--warn); padding: .4rem .8rem; background: var(--bg); margin: .6rem 0; }
 .error { color: var(--bad); }

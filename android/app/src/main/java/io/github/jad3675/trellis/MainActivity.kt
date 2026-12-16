@@ -83,6 +83,8 @@ class MainActivity : ComponentActivity() {
                                     onLeave = vm::leave,
                                     onLogout = vm::logout,
                                     metrics = state.memberMetrics,
+                                    diagBusy = state.diag,
+                                    onDiag = vm::saveDiag,
                                 )
                                 is Screen.Primary -> Unit
                             }

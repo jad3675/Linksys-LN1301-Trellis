@@ -24,6 +24,7 @@ import androidx.compose.material.icons.filled.MonitorHeart
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.Card
 import androidx.compose.material3.DropdownMenu
@@ -344,6 +345,7 @@ fun MoreTab(vm: AppViewModel) {
         Triple(Tab.Settings, Icons.Filled.Settings, "Network, radios, mesh backhaul, SSH"),
         Triple(Tab.Snmp, Icons.Filled.MonitorHeart, "Polling, traps, MIB"),
         Triple(Tab.Firmware, Icons.Filled.SystemUpdate, "Upgrade every node from the primary"),
+        Triple(Tab.Diagnostics, Icons.Filled.BugReport, "Download logs for offline troubleshooting"),
         Triple(Tab.Account, Icons.Filled.AccountCircle, "Admin password, theme, this phone"),
     )
     LazyColumn(contentPadding = PaddingValues(vertical = 8.dp)) {

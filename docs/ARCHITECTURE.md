@@ -316,6 +316,40 @@ Nothing marks an image as Trellis in its metadata, so a plain OpenWrt image
 passes `sysupgrade -T`; the UI warns when the file name doesn't say
 Trellis, because a node flashed with stock firmware leaves the network.
 
+## Diagnostics
+
+`platform.Diag` runs a fixed table of commands and reads a list of files
+(see `internal/platform/diag.go`); each command has its own 15 s timeout
+and a failure is written into its file rather than dropping it. The image
+has busybox `ip` and no `bridge` or `nft`, so interface counters come from
+`/proc/net/dev` and bridge ports and the forwarding table from sysfs and
+the same netlink dump wired-client attribution uses.
+
+Redaction happens on the node that collects, before anything is sent:
+
+- `uci show` and uci batch lines whose option name looks secret (`key`,
+  `key1`-`key4`, `*pass*`, `psk`, `secret`, `token`, `community`, `hash`,
+  `private*`, 802.11r `r0kh`/`r1kh`) get `<redacted>`.
+- JSON (ubus output and Trellis's own state) is redacted by field name at
+  any depth, so a secret added to a struct later is caught without being
+  listed. Output that should be JSON but doesn't parse is withheld, not
+  passed through.
+- Raw hostapd, wpa_supplicant and snmpd runtime files are never collected.
+
+Tests put known secrets into a cluster and check that no file in the
+all-nodes bundle contains them.
+
+The primary gathers a member's bundle with `GET /v1/diag` (mutual TLS;
+answered only to the primary the member follows), in parallel across
+members, under a 2-minute limit, with a 5-second connect timeout so a node
+that is powered off costs seconds, not minutes. Each node collects one
+bundle at a time. The admin API (`GET /api/diag?node=ID|all`) builds the
+archive in memory before sending, so a failure is reported as an error
+rather than a truncated download.
+
+Trellis sets `system.log_size` to 1024 KiB so the ring buffer holds enough
+history to be worth collecting.
+
 ## SNMP
 
 Trellis owns `/etc/config/snmpd` the same way it owns the network config:

@@ -39,6 +39,11 @@ network. It's a single Go daemon plus a few small scripts. Everything else
   limited to listed sources. The primary sends traps for node down/up,
   backhaul degraded/recovered, joins, removals and primary changes. A
   Zabbix template is in [zabbix/](zabbix/).
+- **Diagnostics.** Download a bundle (.tar.gz) of logs, system, network,
+  Wi-Fi and mesh state and configuration for one node or every node, from
+  the web UI, the app or `trellis diag`. Keys, passwords, SNMP secrets and
+  password hashes are replaced with `<redacted>` on each node before
+  anything leaves it, so a bundle can be shared.
 
 Trellis assumes there's a real router upstream (a MikroTik, pfSense or
 similar) that handles DHCP, DNS and the firewall. Trellis nodes are access
@@ -127,6 +132,7 @@ trellis clients         # every client (Wi-Fi and wired) and its node (on the pr
 trellis upgrade FILE    # upgrade every node to FILE, the primary last (on the primary)
 trellis upgrade status  # rollout progress; `trellis upgrade cancel` stops after the current node
 trellis events          # node down/up, backhaul health, joins (on the primary)
+trellis diag [all|NODE] # save a diagnostic bundle to /tmp (secrets redacted)
 logread -e trellis      # daemon log
 ```
 
@@ -146,6 +152,33 @@ primary goes last if you ask it to. Settings are kept everywhere.
 
 Nodes running 0.2.0 or older can't take remote upgrades: upgrade those
 once by hand (`scp -O` the image, `sysupgrade -v` it).
+
+## Troubleshooting
+
+**Download logs** is on every node card, on **Events** (all nodes at once)
+and on a member's own page; in the app it's **More → Diagnostics**. From a
+shell, `trellis diag all` writes the same bundle to `/tmp`.
+
+A bundle has one folder per node:
+
+| Folder | What's in it |
+|---|---|
+| `logs/` | `logread` (syslog: Trellis, hostapd, netifd, kernel), `dmesg`, and any kernel crash record kept in pstore |
+| `system/` | release, uptime, load, memory, processes, disk, installed packages, U-Boot environment (A/B slot) |
+| `config/` | `uci show`, secrets redacted |
+| `network/` | addresses, links and counters, routes, neighbours, bridge ports and the forwarding table (which MAC is on which port) |
+| `wireless/` | `iw` interfaces, stations per interface, regulatory domain, radio capabilities |
+| `mesh/` | batman-adv interfaces, neighbours, originators, translation tables |
+| `trellis/` | role, applied/failed version, cluster document (redacted), last report, last-hour and last-day metrics, the uci batch it would apply now |
+
+An all-nodes bundle adds `cluster/` (the dashboard view, events, clients
+and upgrade state) and a `README.txt` saying which nodes were collected.
+A node that can't be reached gets an `ERROR.txt` instead; the rest still
+arrive. Nodes on 0.3.x can't send a bundle; upgrade them first.
+
+Logs are kept in RAM (1 MiB per node from 0.4.0, up from OpenWrt's
+64 KiB) and start over when a node reboots, so collect before rebooting
+a misbehaving node.
 
 ## SNMP and Zabbix
 

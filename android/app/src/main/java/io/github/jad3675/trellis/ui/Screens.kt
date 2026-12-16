@@ -212,6 +212,8 @@ fun MemberScreen(
     onLeave: () -> Unit,
     onLogout: () -> Unit,
     metrics: io.github.jad3675.trellis.net.Metrics? = null,
+    diagBusy: String? = null,
+    onDiag: (String, android.net.Uri) -> Unit = { _, _ -> },
 ) {
     var confirmPromote by remember { mutableStateOf(false) }
     var confirmLeave by remember { mutableStateOf(false) }
@@ -253,6 +255,7 @@ fun MemberScreen(
             OutlinedButton(onClick = { confirmPromote = true }, enabled = !busy) { Text("Promote") }
             OutlinedButton(onClick = { confirmLeave = true }, enabled = !busy) { Text("Leave", color = Bad) }
         }
+        DiagButton(DIAG_SELF, local.name, "Download logs", diagBusy, onDiag, modifier = Modifier.fillMaxWidth())
         TextButton(onClick = onLogout) { Text("Sign out") }
     }
     if (confirmPromote) Confirm(

@@ -73,6 +73,7 @@ fun TopologyMap(v: DashboardView, selected: String?, onSelect: (String?) -> Unit
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     val panel = MaterialTheme.colorScheme.surface
     val accent = MaterialTheme.colorScheme.primary
+    val status = LocalStatus.current
     // Heights in units of the map's width: room for the upstream box, one
     // band per layer, a margin for the bottom names.
     val topPad = if (wired.isNotEmpty()) 0.17f else 0.04f
@@ -118,7 +119,7 @@ fun TopologyMap(v: DashboardView, selected: String?, onSelect: (String?) -> Unit
             val a = pos[p.a] ?: continue
             val b = pos[p.b] ?: continue
             val width = ((p.rate ?: 400.0) / 200).toFloat().coerceIn(2f, 7f).dp.toPx()
-            drawLine(tqColor(p.tq), Offset(a.x, a.y), Offset(b.x, b.y), width)
+            drawLine(tqColor(p.tq, status), Offset(a.x, a.y), Offset(b.x, b.y), width)
         }
         // Labels after all lines so none is drawn over. Each slides along
         // its link until it clears the nodes and the labels already placed;
@@ -168,7 +169,7 @@ fun TopologyMap(v: DashboardView, selected: String?, onSelect: (String?) -> Unit
             val c = Offset(pl.x, pl.y)
             if (n.primary) drawCircle(accent, r + 6.dp.toPx(), c, style = Stroke(1.5.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 8f))))
             drawCircle(panel, r, c)
-            drawCircle(if (n.online) Ok else Bad, r, c, style = Stroke((if (n.id == selected) 5 else 3).dp.toPx()))
+            drawCircle(if (n.online) status.ok else status.bad, r, c, style = Stroke((if (n.id == selected) 5 else 3).dp.toPx()))
             val cnt = measurer.measure(liveClientCount(n).toString(), TextStyle(fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = text))
             drawText(cnt, topLeft = Offset(c.x - cnt.size.width / 2, c.y - cnt.size.height / 2))
             val name = measurer.measure(n.name, TextStyle(fontSize = 12.sp, color = text))

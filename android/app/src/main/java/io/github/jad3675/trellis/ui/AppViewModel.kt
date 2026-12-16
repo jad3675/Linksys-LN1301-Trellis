@@ -1,6 +1,8 @@
 package io.github.jad3675.trellis.ui
 
 import android.app.Application
+import android.app.UiModeManager
+import android.os.Build
 import android.content.Context
 import android.net.wifi.WifiManager
 import androidx.lifecycle.AndroidViewModel
@@ -59,6 +61,7 @@ data class UiState(
     val busy: Boolean = false,
     val message: String? = null,
     val tab: Tab = Tab.Overview,
+    val theme: ThemeMode = ThemeMode.System,
     val clients: ClientList? = null,
     val events: List<Event>? = null,
     val graphNode: String = "",
@@ -74,6 +77,8 @@ data class UiState(
     /** History of the node a member screen shows. */
     val memberMetrics: Metrics? = null,
 )
+
+private const val KEY_THEME = "theme"
 
 class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val store = Store(app)
@@ -101,7 +106,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         listener.stop()
     }
 
-    private val _state = MutableStateFlow(UiState(host = store.host))
+    // Appearance is a phone setting, kept apart from the network state that
+    // "Forget this network" clears.
+    private val uiPrefs = app.getSharedPreferences("ui", Context.MODE_PRIVATE)
+
+    private val _state = MutableStateFlow(
+        UiState(host = store.host, theme = ThemeMode.parse(uiPrefs.getString(KEY_THEME, null))),
+    )
     val state: StateFlow<UiState> = _state.asStateFlow()
 
     init {
@@ -109,6 +120,21 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun dismissMessage() = _state.update { it.copy(message = null) }
+
+    fun setTheme(m: ThemeMode) {
+        uiPrefs.edit().putString(KEY_THEME, m.name).apply()
+        _state.update { it.copy(theme = m) }
+        // On Android 12+ also tell the system, so the launch screen and the
+        // window behind the app match on the next cold start.
+        if (Build.VERSION.SDK_INT >= 31) {
+            val mode = when (m) {
+                ThemeMode.System -> UiModeManager.MODE_NIGHT_AUTO
+                ThemeMode.Light -> UiModeManager.MODE_NIGHT_NO
+                ThemeMode.Dark -> UiModeManager.MODE_NIGHT_YES
+            }
+            runCatching { getApplication<Application>().getSystemService(UiModeManager::class.java)?.setApplicationNightMode(mode) }
+        }
+    }
     fun selectTab(t: Tab) {
         _state.update { it.copy(tab = t) }
         viewModelScope.launch { runCatching { loadTab(t) } }

@@ -22,6 +22,14 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.material3.RadioButton
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -34,21 +42,105 @@ import androidx.compose.ui.unit.dp
 import java.time.Duration
 import java.time.Instant
 
+/** How the app picks light or dark. Stored on the phone, not the network. */
+enum class ThemeMode(val label: String) {
+    System("Follow system"), Light("Light"), Dark("Dark");
+
+    companion object {
+        fun parse(s: String?) = entries.firstOrNull { it.name == s } ?: System
+    }
+}
+
 @Composable
-fun TrellisTheme(content: @Composable () -> Unit) {
-    val dark = isSystemInDarkTheme()
+@ReadOnlyComposable
+fun ThemeMode.isDark(): Boolean = when (this) {
+    ThemeMode.System -> isSystemInDarkTheme()
+    ThemeMode.Light -> false
+    ThemeMode.Dark -> true
+}
+
+/**
+ * Colours that carry meaning (good / warning / bad / informational / idle)
+ * and the chart series palette. Each has a light and a dark set: the light
+ * set is dark enough to read on light surfaces, the dark set is lifted so it
+ * keeps its contrast on dark ones.
+ */
+@Immutable
+class StatusColors(
+    val ok: Color,
+    val warn: Color,
+    val bad: Color,
+    val info: Color,
+    val idle: Color,
+    val palette: List<Color>,
+)
+
+val LightStatus = StatusColors(
+    ok = Color(0xFF1F9D55), warn = Color(0xFFC27C0E), bad = Color(0xFFD1343E),
+    info = Color(0xFF2F6FDE), idle = Color(0xFF6B7280),
+    palette = listOf(
+        Color(0xFF2F6FDE), Color(0xFF1F9D55), Color(0xFFC27C0E), Color(0xFFD1343E),
+        Color(0xFF7B4FD6), Color(0xFF0E9AA7), Color(0xFFB84D8F), Color(0xFF6B7A35),
+    ),
+)
+
+val DarkStatus = StatusColors(
+    ok = Color(0xFF4CC38A), warn = Color(0xFFE5A83E), bad = Color(0xFFF26D75),
+    info = Color(0xFF79A6F6), idle = Color(0xFF9CA3AF),
+    palette = listOf(
+        Color(0xFF79A6F6), Color(0xFF4CC38A), Color(0xFFE5A83E), Color(0xFFF26D75),
+        Color(0xFFAB8DF2), Color(0xFF3FC1CB), Color(0xFFE07BB9), Color(0xFFB3C266),
+    ),
+)
+
+val LocalStatus = staticCompositionLocalOf { LightStatus }
+
+val Ok: Color @Composable @ReadOnlyComposable get() = LocalStatus.current.ok
+val Warn: Color @Composable @ReadOnlyComposable get() = LocalStatus.current.warn
+val Bad: Color @Composable @ReadOnlyComposable get() = LocalStatus.current.bad
+val Info: Color @Composable @ReadOnlyComposable get() = LocalStatus.current.info
+val Idle: Color @Composable @ReadOnlyComposable get() = LocalStatus.current.idle
+
+@Composable
+fun TrellisTheme(dark: Boolean = isSystemInDarkTheme(), content: @Composable () -> Unit) {
     val ctx = LocalContext.current
     val scheme = when {
         Build.VERSION.SDK_INT >= 31 -> if (dark) dynamicDarkColorScheme(ctx) else dynamicLightColorScheme(ctx)
-        dark -> darkColorScheme(primary = Color(0xFF5B8FF0))
+        dark -> darkColorScheme(primary = Color(0xFF79A6F6))
         else -> lightColorScheme(primary = Color(0xFF2F6FDE))
     }
-    MaterialTheme(colorScheme = scheme, content = content)
+    CompositionLocalProvider(LocalStatus provides if (dark) DarkStatus else LightStatus) {
+        MaterialTheme(colorScheme = scheme, content = content)
+    }
 }
 
-val Ok = Color(0xFF1F9D55)
-val Warn = Color(0xFFC27C0E)
-val Bad = Color(0xFFD1343E)
+/** Follow system / Light / Dark as a radio list. */
+@Composable
+fun ThemeChoices(mode: ThemeMode, onPick: (ThemeMode) -> Unit) {
+    Column(Modifier.selectableGroup()) {
+        ThemeMode.entries.forEach { m ->
+            Row(
+                Modifier.fillMaxWidth()
+                    .selectable(selected = m == mode, onClick = { onPick(m) }, role = Role.RadioButton)
+                    .padding(vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                RadioButton(selected = m == mode, onClick = null)
+                Text(m.label, Modifier.padding(start = 12.dp))
+            }
+        }
+    }
+}
+
+@Composable
+fun ThemeDialog(mode: ThemeMode, onPick: (ThemeMode) -> Unit, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Theme") },
+        text = { ThemeChoices(mode) { onPick(it); onDismiss() } },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } },
+    )
+}
 
 @Composable
 fun Pill(text: String, color: Color) {

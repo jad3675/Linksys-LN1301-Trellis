@@ -43,10 +43,10 @@ class ScreenshotTest {
         return v.copy(pending = listOf(Pending(id = "4a6e86f51b830b024207446ddbe24cab", name = "trellis-4a6e86f5", addr = "10.9.0.2:42530")))
     }
 
-    private fun primary(tab: Tab, file: String, view: DashboardView = dashboard(), state: UiState = UiState(tab = tab)) {
+    private fun primary(tab: Tab, file: String, view: DashboardView = dashboard(), state: UiState = UiState(tab = tab), dark: Boolean = false) {
         val vm = AppViewModel(ApplicationProvider.getApplicationContext<Application>())
         rule.setContent {
-            TrellisTheme {
+            TrellisTheme(dark) {
                 PrimaryScreen(view, state, vm, remember { SnackbarHostState() })
             }
         }
@@ -73,6 +73,21 @@ class ScreenshotTest {
     @Test fun snmp() = primary(Tab.Snmp, "12-snmp", view2())
     @Test fun firmware() = primary(Tab.Firmware, "13-firmware", view2(),
         UiState(tab = Tab.Firmware, firmware = TrellisJson.decodeFromString(UpgradeStatus.serializer(), res("firmware.json"))))
+
+    // Dark theme: the screens with the most status colour, charts and canvas drawing.
+    @Test fun overviewDark() = primary(Tab.Overview, "d7-overview", view2(), UiState(tab = Tab.Overview, events = eventList()), dark = true)
+    @Test fun nodesDark() = primary(Tab.Nodes, "d1-nodes", view2(), dark = true)
+    @Test fun clientsDark() = primary(Tab.Clients, "d8-clients", view2(),
+        UiState(tab = Tab.Clients, clients = TrellisJson.decodeFromString(ClientList.serializer(), res("clients.json"))), dark = true)
+    @Test fun graphsDark() {
+        val v = view2()
+        primary(Tab.Graphs, "d9-graphs", v, UiState(tab = Tab.Graphs, graphNode = v.self, metricsKey = "${v.self}|1h",
+            metrics = TrellisJson.decodeFromString(Metrics.serializer(), res("metrics.json"))), dark = true)
+    }
+    @Test fun firmwareDark() = primary(Tab.Firmware, "d13-firmware", view2(),
+        UiState(tab = Tab.Firmware, firmware = TrellisJson.decodeFromString(UpgradeStatus.serializer(), res("firmware.json"))), dark = true)
+    @Test fun eventsDark() = primary(Tab.Events, "d10-events", view2(), UiState(tab = Tab.Events, events = eventList()), dark = true)
+    @Test fun accountDark() = primary(Tab.Account, "d14-account", view2(), UiState(tab = Tab.Account, theme = ThemeMode.Dark), dark = true)
 
     @Test
     fun member() {

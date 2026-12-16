@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Window theme behind Compose: light here, dark in values-night, so the
+         launch screen and window background match the system (or, on
+         Android 12+, the theme chosen in the app). -->
+    <style name="Theme.Trellis" parent="@android:style/Theme.Material.Light.NoActionBar" />
+</resources>

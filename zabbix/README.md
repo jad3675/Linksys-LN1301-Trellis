@@ -48,7 +48,7 @@ raises an informational problem you close by hand.
 | Clients (primary) | `{$TRELLIS.STICKY.MAX}` or more sticky clients for an hour (info) |
 | Mesh links | quality below `{$TRELLIS.MESH.TQ.MIN}` (0-255, default 150), signal below `{$TRELLIS.MESH.SIGNAL.MIN}`, link lost |
 | Cluster (primary) | node offline, node behind on configuration, node on different firmware than the primary (info) |
-| Traps | node down/up, backhaul degraded/recovered, primary changed, test; radar detected, radio changes applied (info) and configuration restored (warning), from 0.8.0 |
+| Traps | node down/up, backhaul degraded/recovered, primary changed, test; radar detected, radio changes applied (info) and configuration restored (warning), from 0.8.0; firmware fell back (high), from 0.9.0 |
 
 "Node X is offline" (polled on the primary) and "Node X is down (trap)"
 report the same thing. Keep both if traps are your fast path and polling

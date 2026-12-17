@@ -28,7 +28,7 @@ h3 { font-size: 1rem; margin: 0 0 .4rem; }
 a.button { display: inline-block; text-decoration: none; }
 button, .button { font: inherit; border: 1px solid var(--line); background: var(--panel); color: var(--text); padding: .38rem .8rem; border-radius: 6px; cursor: pointer; }
 button:hover { border-color: var(--accent); }
-button.primary { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
+button.primary, a.button.primary { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
 button.danger { color: var(--bad); }
 button.tab { border: none; background: none; padding: .4rem .7rem; }
 button.tab.active { background: var(--bg); border-radius: 6px; font-weight: 600; }

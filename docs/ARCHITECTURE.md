@@ -342,6 +342,8 @@ error messages. Outbound HTTPS uses the image's CA bundle.
   - FT key holders auto-derived by OpenWrt from the mobility domain and the
     passphrase.
   - `ft_over_ds=0`, plus 802.11k and 802.11v.
+  - A network with `no_fast_roaming` keeps 802.11k and 802.11v but not
+    802.11r.
 
 ## Changing the backhaul safely
 
@@ -434,13 +436,15 @@ The primary evaluates health every 10 seconds and records events:
 | `survey_done`, `channel_plan_applied`, `backhaul_channel_changed` | radio management |
 | `radar_detected` | a DFS radio was moved off its channel |
 | `config_restored` | an earlier version or an export was restored |
+| `firmware_fallback` | a node's new firmware did not come up and it went back to its previous slot |
 
 Each event is logged, kept (last 200), sent to the alert targets that want
 it (see Alerts below) and, for the kinds that have one, sent as an SNMP
 notification to the configured receivers. Of the radio management events,
 `radar_detected`, `channel_plan_applied` and `config_restored` have
 notifications (trellisRadarDetected, trellisRadioPlanApplied,
-trellisConfigRestored); `survey_done` and `backhaul_channel_changed` are
+trellisConfigRestored), as does `firmware_fallback`
+(trellisFirmwareFallback); `survey_done` and `backhaul_channel_changed` are
 logged and alerted only. SNMPv3 notifications use one engine ID for the
 whole network, stored in the cluster document, so a receiver needs one
 `createUser` line whichever node is primary. Engine time is derived from
@@ -487,6 +491,68 @@ a downgrade warning. Leaving Trellis on purpose is still possible with
 `sysupgrade` over SSH. Releases up to 0.5.0 carry no mark, so 0.6.0 nodes
 refuse them.
 
+### Firmware slots
+
+Linksys's MX units have two firmware slots: `kernel` + `rootfs` (slot 1)
+and `alt_kernel` + `alt_rootfs` (slot 2). U-Boot boots the slot named by
+`boot_part`, counts boots in `s_env`, and with `auto_recovery=yes` switches
+to the other slot after `maxpartialboots` (3) boots that never reset the
+counter (`mtd resetbc s_env`). OpenWrt's `sysupgrade` writes the slot not
+running and points `boot_part` at it. The running slot is the mtd the root
+UBI is attached to (`/sys/class/ubi/ubi0/mtd_num`); each slot has its own
+UBI with its own overlay, so each slot keeps the configuration it last ran
+with.
+
+Trellis keeps a few variables of its own in the U-Boot environment, which
+both slots share: `trellis_v1`/`trellis_v2` (the version last seen running
+in each slot, written by the agent at start when it changed, and by the
+installer for the slot it is about to write), `trellis_trial` and
+`trellis_failed` (`slot:version`).
+
+**Trial boots.** Stock OpenWrt's `/etc/init.d/bootcount` resets the counter
+at the end of every boot, so U-Boot only catches firmware that cannot reach
+the end of boot. The image replaces that script (ImageBuilder `FILES`
+overlay, `openwrt/image-files/`; the build fails if the overlay did not
+take) so that, on Linksys dual-boot boards, it calls
+`/usr/libexec/trellis-slot boot`:
+
+1. Before `sysupgrade`, the agent sets `trellis_trial=<other slot>:<version>`
+   when the new version is 0.9.0 or later (older images would neither
+   confirm nor expire a trial); the trial is cleared if `sysupgrade` fails
+   to start.
+2. At the end of each boot, `trellis-slot boot` resets the counter unless
+   this is the trial slot. If the trial names the *other* slot, the new
+   firmware did not come up (U-Boot went back, or the install never
+   finished): it records `trellis_failed` and clears the trial.
+3. During a trial, procd runs `trellis-slot watch` beside the agent. At 15
+   minutes after boot (counted from `/proc/uptime`, so restarting the
+   service does not move it) it switches `boot_part` back, records the
+   failure and reboots, unless confirmed.
+4. The agent confirms once the node is healthy: a member after a successful
+   exchange with the primary since start and the current document applied;
+   a primary once a member has reported since start (at once if it has no
+   members); a node in no network after a minute. Confirming resets the
+   counter and clears the trial.
+
+The shell side does not depend on the agent, so an agent that crashes or
+never starts cannot keep a node on bad firmware. A kernel or early-boot
+failure never reaches step 4 and is U-Boot's own fallback after three
+boots.
+
+A node reporting a new `trellis_failed` from a recent boot raises
+`firmware_fallback` on the primary. A primary that comes back on an older
+slot starts from the document that slot last saw, while its members keep
+the newer one (they never accept a lower version). For 30 minutes after
+such a start, a member reporting a newer applied version of the same
+network and epoch is asked for its copy (`GET /v1/config/current`, answered
+only to the member's primary); the primary validates it and publishes it
+one version past the member's, recorded in the history as *recovered*.
+Outside that window a member's copy is never taken.
+
+`POST /api/nodes/{id}/slot` switches a node to its other slot. A slot with
+no known Trellis version is refused unless forced. Going back to 0.9.0 or
+later is itself a trial.
+
 ### OpenWrt releases
 
 `openwrt/release` names the OpenWrt release the build uses; the build
@@ -496,6 +562,59 @@ newer point release of the same series lists an ImageBuilder, an SDK and a
 linksys_mx4300 image for qualcommax/ipq807x, it opens a pull request
 bumping the file and dispatches a build of that branch. Release candidates
 and new series (26.x) are ignored; a new series is a port, not a bump.
+
+## Speed tests
+
+**Between nodes.** Every node serves `GET /v1/speed/ping`,
+`GET /v1/speed/source?ms=` (random data for up to 15 s) and
+`POST /v1/speed/sink` on the cluster port, to any node in its roster.
+`POST /api/speedtest {from, to}` on the primary either runs the test itself
+or sends `POST /v1/speed/run` to `from`, which then: times ten requests
+idle; pulls from `to` on four connections for 8 s while timing a request
+every 200 ms on a separate connection; does the same pushing. Throughput is
+bytes over elapsed time; loaded latency is the median after the first half
+second. Payload is a fixed 1 MB random buffer, so nothing compresses it.
+One test at a time per node. The primary keeps the last 30 results with
+the path at the time (direct mesh link with its signal and TQ, through
+other nodes, or both wired).
+
+**From a device.** Every node's plain-HTTP port (the one that otherwise
+redirects to HTTPS) serves `/speedtest` (a self-contained page),
+`/speedtest/ping`, `/speedtest/down` and `/speedtest/up`. Plain HTTP keeps
+TLS out of the measurement, and avoids the browser rejecting a node's
+self-signed certificate. Each request carries a token: 8 bytes of expiry
+and 16 of HMAC-SHA256 over node ID and expiry, keyed by an HMAC of the
+backhaul key (which every node holds), valid 15 minutes on that node only.
+`POST /api/speedtest/device` on the primary finds the asking device by its
+IP (learned from ARP/DHCP), the node it is associated with, and hands out
+a token for every node. At most six bulk streams per node run at once.
+
+## Device history
+
+The primary keeps two weeks per Wi-Fi device (`internal/devhist`), fed from
+the same client listings as the roam log:
+
+- **Events:** connect, disconnect (absent for 45 s from a node that is
+  still reporting), reconnect (back within 2 minutes, or a new association
+  in place), roam (new association on another node; with whether it used
+  802.11r), band change, and steering results.
+- **Hours:** per clock hour, the node it spent most samples on, signal
+  sum/min/max/count, bytes each way, roams and drops.
+
+Associations are told apart by their start time (now minus hostapd's
+connected time), as in the roam log, so a stale listing from the node a
+device just left changes nothing. Devices on a node that stops reporting
+are not judged until it reports again (or 10 minutes pass). Limits: 300
+devices, 400 events each, 14 days, 2 MB compressed; the oldest days go
+first when the budget is tight. The store is written gzipped to
+`devices.json.gz` hourly and when the daemon stops.
+
+A device with three or more reconnects in an hour raises an insight. If its
+network offers 802.11r and the device did not use it, the insight suggests
+turning fast roaming off for that network. 802.11r use is read from
+hostapd's taxonomy signature: the Mobility Domain element (54) among the
+element IDs of the association request, which a client only sends when it
+picked an FT key management suite.
 
 ## Diagnostics
 
@@ -555,6 +674,9 @@ table walk is consistent).
 | `/etc/trellis/state.json` | role and cluster document, mode 0600 |
 | `/etc/trellis/wifi.json` | primary: last survey, channel plan, radar history, measured radio power |
 | `/etc/trellis/history.json` | primary: last 60 configuration versions, mode 0600 |
+| `/etc/trellis/devices.json.gz` | primary: two weeks of device history, mode 0600 |
+| `/usr/libexec/trellis-slot` | trial boots on dual-boot units (see Firmware slots) |
+| `/etc/init.d/bootcount` | OpenWrt's, with the Linksys branch handed to `trellis-slot` (image overlay) |
 | `/etc/rc.wps/10-trellis` | WPS button hook |
 | `/etc/uci-defaults/90-trellis` | first boot: disable router services, LAN to DHCP |
 | `/lib/upgrade/keep.d/trellis` | keeps `/etc/trellis` across sysupgrade |
@@ -568,7 +690,7 @@ table walk is consistent).
 | UDP 4747 | beacons |
 | TCP 4748 | node-to-node API (mutual TLS) |
 | TCP 443 | admin UI |
-| TCP 80 | redirect to 443 |
+| TCP 80 | redirect to 443; device speed test (`/speedtest`) |
 | UDP 161 | SNMP (when enabled) |
 
 ## Known limits

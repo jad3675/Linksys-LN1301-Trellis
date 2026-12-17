@@ -1,5 +1,6 @@
 package io.github.jad3675.trellis.net
 
+import io.github.jad3675.trellis.ui.devEventText
 import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -141,6 +142,31 @@ class ModelsTest {
         assertEquals(2, rich.plan!!.moves.count { it.kind == "channel" })
         assertTrue(rich.plan!!.moves.any { it.dfs && it.to == 52 })
         assertEquals(15.4, rich.nodes.first().radios.first { it.role == "mesh" }.util!!.busy, 0.01)
+    }
+
+    @Test
+    fun decodesSlotsSpeedAndDeviceHistory() {
+        val hd = TrellisJson.decodeFromString(DeviceDetail.serializer(), res("device_history.json"))
+        assertTrue(hd.hours.size > 200)
+        assertEquals("roam", hd.events[0].kind)
+        assertTrue(hd.events[0].ft)
+        assertEquals("office", hd.nodes[hd.events[0].node])
+        assertTrue(devEventText(hd.events[0], hd.nodes).startsWith("Roamed upstairs → office"))
+        assertEquals("Dropped off office and was back after 14 s", devEventText(hd.events[5], hd.nodes))
+        val sp = TrellisJson.decodeFromString(LinkResults.serializer(), res("speed.json"))
+        assertEquals(3, sp.results.size)
+        assertEquals(412.6, sp.results[0].downMbps, 0.01)
+        val dv = TrellisJson.decodeFromString(DevicesView.serializer(), res("devices.json"))
+        assertEquals(23, dv.usage.devices)
+        assertEquals(7, dv.devices.first { it.name == "ring-doorbell" }.drops24h)
+        // Slots as the daemon sends them.
+        val r = TrellisJson.decodeFromString(Report.serializer(),
+            """{"role":"member","applied_version":3,"slots":{"current":2,"next":2,"recovery":true,"trial":"2:0.9.0-r1",""" +
+                """"slots":[{"n":1,"version":"0.8.1-r1","active":false,"next":false},{"n":2,"version":"0.9.0-r1","active":true,"next":true,"trial":true}]}}""")
+        assertEquals(2, r.slots!!.current)
+        assertTrue(r.slots!!.slots[1].trial)
+        val caps = TrellisJson.decodeFromString(ClientCaps.serializer(), """{"btm":true,"ft":true}""")
+        assertTrue(caps.ft)
     }
 
     @Test

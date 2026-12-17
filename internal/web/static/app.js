@@ -16,7 +16,7 @@ function h(tag, attrs, ...kids) {
     else if (k === 'style') el.style.cssText = v; // CSSOM is allowed by the CSP; style="" attributes are not
     else el.setAttribute(k, v === true ? '' : v);
   }
-  for (const kid of kids.flat()) {
+  for (const kid of kids.flat(Infinity)) {
     if (kid === null || kid === undefined || kid === false) continue;
     el.append(kid instanceof Node ? kid : document.createTextNode(String(kid)));
   }
@@ -456,7 +456,7 @@ function slotsView(n, si) {
     notes.push(h('div', { class: 'small muted' }, 'New firmware on probation: it stays once the node rejoins, otherwise the node goes back to the other slot.'));
   }
   if (!si.recovery) notes.push(h('div', { class: 'small notice' }, 'Automatic recovery is off in the bootloader: a firmware that cannot boot will not fall back by itself.'));
-  return [rows, notes];
+  return [...rows, ...notes];
 }
 
 function nodesTab() {
@@ -842,7 +842,7 @@ function s(tag, attrs, ...kids) {
     if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
     else el.setAttribute(k, v);
   }
-  for (const kid of kids.flat()) {
+  for (const kid of kids.flat(Infinity)) {
     if (kid === null || kid === undefined || kid === false) continue;
     el.append(kid instanceof Node ? kid : document.createTextNode(String(kid)));
   }

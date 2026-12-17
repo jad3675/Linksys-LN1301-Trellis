@@ -18,7 +18,8 @@ network. It's a single Go daemon plus a few small scripts. Everything else
   backhaul works too, and several nodes can be wired into the same LAN at
   once (batman-adv bridge loop avoidance).
 - **Roaming:** 802.11r (fast transition), 802.11k and 802.11v on every SSID,
-  with every node's access points advertised as neighbours.
+  with every node's access points advertised as neighbours. Fast transition
+  can be turned off per network, and each client shows whether it uses it.
 - **Radio management.** Airtime per radio, a channel survey of every node
   with a channel and transmit power plan applied live (clients follow the
   channel switch), a backhaul channel suggestion, radar detection,
@@ -30,6 +31,17 @@ network. It's a single Go daemon plus a few small scripts. Everything else
 - **Configuration history.** Every change with who or what made it and
   what it changed; restore any version, export and import. See
   [Configuration history](#configuration-history).
+- **Speed tests.** Throughput and latency (idle and under load) between any
+  two nodes over the mesh, and from any phone or laptop to the node it's
+  on, so you can tell a weak Wi-Fi link from a weak mesh hop from a slow
+  internet line. See [Speed tests](#speed-tests).
+- **Device history.** Two weeks per device: where it was each hour and how
+  well it heard the network, every connect, drop, roam and steering
+  request, in about a hundred kilobytes. See [Device history](#device-history).
+- **Firmware slots.** The node's two firmware slots are shown and can be
+  switched from the UI, and new firmware boots on probation: a node that
+  can't rejoin the mesh goes back to its previous firmware by itself. See
+  [Firmware slots](#firmware-slots-and-automatic-fallback).
 - **VLANs:** each SSID can go to its own VLAN. VLANs are carried tagged on
   every Ethernet port and across the mesh.
 - **Staged changes.** Changing the mesh channel or key updates the members
@@ -50,7 +62,8 @@ network. It's a single Go daemon plus a few small scripts. Everything else
   the primary, every node). SNMPv3 authPriv by default, v2c optional and
   limited to listed sources. The primary sends traps for node down/up,
   backhaul degraded/recovered, joins, removals, primary changes, radar,
-  applied radio plans and configuration restores. A Zabbix template is in
+  applied radio plans, configuration restores and firmware fallbacks. A
+  Zabbix template is in
   [zabbix/](zabbix/).
 - **Diagnostics.** Download a bundle (.tar.gz) of logs, system, network,
   Wi-Fi and mesh state and configuration for one node or every node, from
@@ -184,6 +197,40 @@ approve pull requests* on the repository.
 Nodes running 0.2.0 or older can't take remote upgrades: upgrade those
 once by hand (`scp -O` the image, `sysupgrade -v` it).
 
+### Firmware slots and automatic fallback
+
+The MX4300 (and the rest of Linksys's MX line) has two firmware slots.
+`sysupgrade` always writes the one not running and boots it next, so the
+previous firmware stays in the other slot. Each node card shows both slots,
+the version in each, which one runs and which boots next, and has a **Boot
+slot N** button to switch (the node is offline for about two minutes).
+Trellis refuses to boot a slot that holds no known Trellis firmware unless
+you confirm it: that slot may hold the original Linksys firmware, which
+takes the node out of the mesh.
+
+From 0.9.0 on, new firmware boots **on probation**. The Linksys bootloader
+counts boots and goes back to the other slot after three that don't reset
+the counter; stock OpenWrt resets it at the end of every boot, so that only
+catches firmware too broken to finish booting. Trellis instead leaves the
+counter alone on the first boots of new firmware and resets it once the
+node has proved itself: a member once it has synced with the primary and
+applied the current configuration, the primary once a member reports to
+it. If that hasn't happened within 15 minutes, a small watchdog (shell, so
+it works even if the Trellis daemon itself is what's broken) switches back
+to the previous slot and reboots. A crash or hang before that is left to
+the bootloader's own count. Either way the primary raises a **firmware
+fell back** event, alert and SNMP trap naming both versions, and the slot
+shows *did not come up*. If it was the primary that fell back, it comes up
+with the configuration its old slot last saw; it then takes the newer one
+back from its members, so changes made in between aren't lost.
+
+Booting the other slot from the UI is itself a trial when that firmware is
+0.9.0 or later: if it can't rejoin either, the node comes back.
+
+The first upgrade *to* 0.9.0 isn't protected this way: it's installed by
+the older version, which doesn't set up a trial. Protection starts with
+upgrades from 0.9.0 on.
+
 **Scheduling (0.5.0 on).** Choose **Later** instead of **Now** to run the
 rollout at a set time, such as 3:00 overnight, up to 7 days ahead. From a
 shell: `trellis upgrade FILE --in 7h` or `--at 2026-12-17T03:00:00-05:00`.
@@ -247,6 +294,18 @@ transmit power** can be turned off.
 tells clients about every other node's access points on the same network,
 so clients that roam on their own pick a sensible next node.
 
+**Fast transition (802.11r).** With fast roaming on, every secured network
+also offers 802.11r, which cuts the gap when a device moves between nodes
+from a few hundred milliseconds to tens. The key holders are derived from
+the network's passphrase, so it works across nodes for WPA2 and WPA3
+alike. A client that connected using it gets an **11r** badge (read from
+the Mobility Domain element in its association request); its roams are
+marked *fast roaming* in its history. Some older devices mishandle networks
+that offer it, so each network has a **Fast roaming (802.11r)** switch that
+turns it off there while keeping 802.11k/v. A device that keeps dropping
+and reconnecting raises an insight, which points at this switch when the
+device doesn't use 802.11r on a network that offers it.
+
 **Client steering (802.11v).** Some clients stay connected to a distant node
 at a poor signal when a closer one is available. Trellis flags these as
 **sticky** and can ask them to move:
@@ -276,6 +335,51 @@ can cost twenty times more than a nearby one, and everyone on that radio
 waits for it.
 
 ![Client detail: signal history with the moment it moved, steering record](docs/screenshots/web-client.png)
+
+## Speed tests
+
+**Nodes → Mesh speed** measures the path between two nodes: the first
+pulls from and pushes to the second for 8 seconds each way, on four
+streams over the nodes' own TLS connection, while timing small requests
+alongside. The result is throughput both ways, latency idle and under load,
+and how the two were connected at the time (a direct mesh link with its
+signal and delivery rate, through other nodes, or both wired). **Test every
+node to …** runs each node against the primary in turn. Wi-Fi clients on a
+node share what its path to the wired node can carry, so this is the
+ceiling for everyone on it.
+
+**Clients → Test this device** (app: **Test this phone**) works out which
+node the device you're using is on and opens a test page served by that
+node itself, over plain HTTP, so the browser measures the Wi-Fi link and
+nothing else: no encryption overhead, no mesh, no internet. Compare it with
+the mesh test from that node and an internet speed test:
+
+- Wi-Fi fast, mesh fast, internet slow: the line or the router upstream.
+- Wi-Fi fast, mesh slow: that node's backhaul (move it, or wire it).
+- Wi-Fi slow: distance, walls or a crowded channel (see Radios).
+
+The page needs a pass the primary hands out; it lasts 15 minutes and is
+only good on the node it was issued for. One device at a time per node.
+
+![Mesh speed results between nodes](docs/screenshots/web-mesh-speed.png)
+
+## Device history
+
+Every device's page in **Clients** shows its last two weeks: per hour,
+which node it was on and its weakest, typical and strongest signal (a bar
+per hour, coloured by node), and below that every connect, departure,
+drop, roam (and whether it used fast roaming), band change and steering
+request. Devices not connected right now are listed under **Recently
+seen**, with their history one click away.
+
+It stores events and hourly summaries, not every reading: about 140 KB for
+60 devices over 14 days, saved compressed to the primary's flash once an
+hour and when it stops. It's capped at 300 devices and 2 MB; the oldest
+days go first and devices not seen in two weeks are dropped. The page shows
+how much it takes. History lives on the primary: if another node takes
+over, its history starts from there.
+
+![Two weeks of a phone's signal by hour, and its events](docs/screenshots/web-device-history.png)
 
 ## Alerts
 
@@ -391,7 +495,9 @@ mock API data in a headless browser.
 | ![Client detail](docs/screenshots/web-client.png) | ![Airtime graphs](docs/screenshots/web-airtime.png) |
 | ![Overview insights](docs/screenshots/web-overview-insights.png) | ![Radios on a phone, dark](docs/screenshots/web-radios-phone-dark.png) |
 | ![Alerts](docs/screenshots/web-alerts.png) | ![Editing an alert target](docs/screenshots/web-alert-edit.png) |
-| ![Configuration history](docs/screenshots/web-history.png) | |
+| ![Configuration history](docs/screenshots/web-history.png) | ![Firmware slots](docs/screenshots/web-slots.png) |
+| ![Mesh speed](docs/screenshots/web-mesh-speed.png) | ![Device history](docs/screenshots/web-device-history.png) |
+| ![Test this device](docs/screenshots/web-device-test.png) | ![The test page on a phone](docs/screenshots/web-speedtest-page.png) |
 
 **Android app**
 
@@ -400,7 +506,8 @@ mock API data in a headless browser.
 | ![Overview](docs/screenshots/app-overview.png) | ![Overview, dark](docs/screenshots/app-overview-dark.png) | ![Insights](docs/screenshots/app-overview-insights.png) | ![Radios](docs/screenshots/app-radios.png) |
 | ![Radios, dark](docs/screenshots/app-radios-dark.png) | ![Clients](docs/screenshots/app-clients.png) | ![Client sheet](docs/screenshots/app-client-sheet.png) | ![Nodes](docs/screenshots/app-nodes.png) |
 | ![Graphs](docs/screenshots/app-graphs.png) | ![Scheduled firmware rollout](docs/screenshots/app-firmware-scheduled.png) | ![Diagnostics](docs/screenshots/app-diagnostics.png) | ![More](docs/screenshots/app-more.png) |
-| ![Alerts](docs/screenshots/app-alerts.png) | ![Configuration history](docs/screenshots/app-history.png) | ![Restore preview](docs/screenshots/app-restore.png) | |
+| ![Alerts](docs/screenshots/app-alerts.png) | ![Configuration history](docs/screenshots/app-history.png) | ![Restore preview](docs/screenshots/app-restore.png) | ![Firmware slots](docs/screenshots/app-slots.png) |
+| ![Mesh speed](docs/screenshots/app-mesh-speed.png) | ![Device history](docs/screenshots/app-device-history.png) | ![Recently seen](docs/screenshots/app-recently-seen.png) | |
 
 ## License
 

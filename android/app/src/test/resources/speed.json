@@ -1,0 +1,43 @@
+{
+ "results": [
+  {
+   "at": "2026-12-17T23:28:45.722849+00:00",
+   "from": "af566440bb0499eb2aeb11f6e89a0c22",
+   "to": "f803b6da0499eb2aeb11f6e89a0cf376",
+   "from_name": "garage",
+   "to_name": "office",
+   "down_mbps": 412.6,
+   "up_mbps": 388.1,
+   "idle_ms": 1.9,
+   "down_ms": 6.8,
+   "up_ms": 7.4,
+   "path": "through other nodes"
+  },
+  {
+   "at": "2026-12-17T23:27:45.722849+00:00",
+   "from": "2ef53ee1aa0499eb2aeb11f6e89a0c11",
+   "to": "f803b6da0499eb2aeb11f6e89a0cf376",
+   "from_name": "upstairs",
+   "to_name": "office",
+   "down_mbps": 871.3,
+   "up_mbps": 842.0,
+   "idle_ms": 1.1,
+   "down_ms": 3.2,
+   "up_ms": 3.6,
+   "path": "direct mesh link, -48 dBm, 98% delivery"
+  },
+  {
+   "at": "2026-12-17T23:26:45.722849+00:00",
+   "from": "af566440bb0499eb2aeb11f6e89a0c22",
+   "to": "f803b6da0499eb2aeb11f6e89a0cf376",
+   "from_name": "garage",
+   "to_name": "office",
+   "down_mbps": 238.4,
+   "up_mbps": 201.7,
+   "idle_ms": 2.4,
+   "down_ms": 11.9,
+   "up_ms": 14.2,
+   "path": "direct mesh link, -71 dBm, 82% delivery"
+  }
+ ]
+}

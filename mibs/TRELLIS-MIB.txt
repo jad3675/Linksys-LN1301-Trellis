@@ -24,12 +24,16 @@ IMPORTS
         FROM NET-SNMP-MIB;
 
 trellisMIB MODULE-IDENTITY
-    LAST-UPDATED "202612171900Z"
+    LAST-UPDATED "202612180000Z"
     ORGANIZATION "Trellis"
     CONTACT-INFO "https://github.com/jad3675/Linksys-LN1301-Trellis"
     DESCRIPTION
         "Status of a Trellis mesh node and, on the primary, of the whole
         network."
+    REVISION     "202612180000Z"
+    DESCRIPTION
+        "trellisFirmwareFallback: a node's new firmware did not come up
+        and the node went back to its previous firmware slot."
     REVISION     "202612171900Z"
     DESCRIPTION
         "Radio management: trellisStickyClients, radio airtime and transmit
@@ -824,6 +828,15 @@ trellisConfigRestored NOTIFICATION-TYPE
     DESCRIPTION "An earlier configuration version or an exported one was restored."
     ::= { trellisNotifications 11 }
 
+trellisFirmwareFallback NOTIFICATION-TYPE
+    OBJECTS     { trellisNotifyNodeName, trellisNotifyNodeId, trellisNotifyPeerName, trellisNotifyDetail }
+    STATUS      current
+    DESCRIPTION
+        "A node's new firmware did not come up (it could not rejoin the
+        network in time, or did not boot) and the node went back to its
+        previous firmware slot. trellisNotifyDetail names both versions."
+    ::= { trellisNotifications 12 }
+
 -- Conformance
 
 trellisCompliances OBJECT IDENTIFIER ::= { trellisConformance 1 }
@@ -888,7 +901,8 @@ trellisNotificationGroup NOTIFICATION-GROUP
         trellisNodeDown, trellisNodeUp, trellisBackhaulDegraded,
         trellisBackhaulRecovered, trellisNodeJoined, trellisNodeRemoved,
         trellisPrimaryChanged, trellisTest, trellisRadarDetected,
-        trellisRadioPlanApplied, trellisConfigRestored
+        trellisRadioPlanApplied, trellisConfigRestored,
+        trellisFirmwareFallback
     }
     STATUS      current
     DESCRIPTION "Notifications sent by the primary."

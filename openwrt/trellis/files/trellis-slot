@@ -1,0 +1,107 @@
+#!/bin/sh
+# Trial boots on dual-boot Linksys units (MX4200/MX4300/MX5300/MX8500).
+#
+# U-Boot boots the slot named by boot_part and counts boots; with
+# auto_recovery=yes it switches to the other slot after maxpartialboots
+# boots that never reset the counter. Stock OpenWrt resets it at the end of
+# every boot, so the fallback only catches firmware that cannot finish
+# booting. A firmware that boots but cannot rejoin the mesh would never go
+# back.
+#
+# When Trellis installs firmware it sets trellis_trial=<slot>:<version>.
+# On that slot's boots the counter is left alone until the agent confirms
+# the node is healthy (`confirm`). If it never does, `watch` gives up after
+# the deadline (counted from boot) and boots the previous slot. Crashes and hangs before that
+# are U-Boot's own fallback, since the counter is never reset.
+#
+# Kept in shell, independent of the agent: a broken agent must not be able
+# to stop the fallback.
+
+DEADLINE=${TRELLIS_TRIAL_SECS:-900}
+# Overridable for the tests only.
+OK=${TRELLIS_SLOT_OK:-/tmp/trellis-trial-ok}
+UBI_MTD=${TRELLIS_SLOT_UBI:-/sys/class/ubi/ubi0/mtd_num}
+PROC_MTD=${TRELLIS_SLOT_MTD:-/proc/mtd}
+UPTIME=${TRELLIS_SLOT_UPTIME:-/proc/uptime}
+REBOOT=${TRELLIS_SLOT_REBOOT:-reboot}
+
+cur_slot() {
+	n=$(cat "$UBI_MTD" 2>/dev/null) || return
+	case "$(sed -n "s/^mtd$n: [0-9a-f]* [0-9a-f]* \"\(.*\)\"$/\1/p" "$PROC_MTD")" in
+	rootfs) echo 1 ;;
+	alt_rootfs) echo 2 ;;
+	esac
+}
+
+setenv() {
+	f=$(mktemp "${TMPDIR:-/tmp}/trellis-env.XXXXXX") || return 1
+	printf '%s' "$1" > "$f"
+	fw_setenv -s "$f"
+	rc=$?
+	rm -f "$f"
+	return $rc
+}
+
+trial_here() {
+	t=$(fw_printenv -n trellis_trial 2>/dev/null)
+	[ -n "$t" ] && [ "${t%%:*}" = "$(cur_slot)" ]
+}
+
+case "$1" in
+boot)
+	# Called by /etc/init.d/bootcount at the end of boot.
+	t=$(fw_printenv -n trellis_trial 2>/dev/null)
+	cur=$(cur_slot)
+	if [ -z "$t" ] || [ -z "$cur" ]; then
+		mtd resetbc s_env || true
+		exit 0
+	fi
+	if [ "${t%%:*}" != "$cur" ]; then
+		# The trial slot is not the one running: U-Boot went back after
+		# repeated failed boots, or the install itself did not finish.
+		logger -t trellis "firmware ${t#*:} (slot ${t%%:*}) did not come up; running slot $cur"
+		setenv "trellis_failed $t
+trellis_trial
+"
+		mtd resetbc s_env || true
+		exit 0
+	fi
+	logger -t trellis "trial boot of firmware ${t#*:}: waiting up to ${DEADLINE}s for the node to rejoin"
+	;;
+active)
+	trial_here
+	;;
+watch)
+	# Run by procd (see /etc/init.d/trellis) during a trial boot.
+	trial_here || exit 0
+	# Counted from boot, so restarting the service does not move it.
+	read -r up _ < "$UPTIME"
+	left=$((DEADLINE - ${up%%.*}))
+	[ "$left" -gt 0 ] && sleep "$left"
+	[ -e "$OK" ] && exit 0
+	trial_here || exit 0
+	t=$(fw_printenv -n trellis_trial)
+	other=$((3 - $(cur_slot)))
+	logger -t trellis "firmware ${t#*:} did not become healthy within ${DEADLINE}s; booting slot $other"
+	setenv "boot_part $other
+boot_part_ready 3
+trellis_failed $t
+trellis_trial
+" && { sync; $REBOOT; }
+	;;
+confirm)
+	# Run by the agent once the node is healthy.
+	touch "$OK"
+	trial_here || exit 0
+	mtd resetbc s_env || exit 1
+	setenv "trellis_trial
+trellis_failed
+" || exit 1
+	t=$(fw_printenv -n trellis_v"$(cur_slot)" 2>/dev/null)
+	logger -t trellis "firmware ${t:-on slot $(cur_slot)} confirmed"
+	;;
+*)
+	echo "usage: $0 boot|active|watch|confirm" >&2
+	exit 2
+	;;
+esac

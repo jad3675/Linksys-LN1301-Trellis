@@ -302,6 +302,7 @@ func (a *Agent) healthOnce(now time.Time) {
 	}
 	c := a.st.Cluster
 	a.observeClientsLocked(a.id.ID, now, self.Clients)
+	a.slotReportLocked(a.id.ID, a.slotInfoLocked(), self.Uptime)
 	a.pruneClientsLocked(now)
 
 	statuses := map[string]*platform.Status{a.id.ID: self}

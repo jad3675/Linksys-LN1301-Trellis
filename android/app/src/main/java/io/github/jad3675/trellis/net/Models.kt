@@ -183,7 +183,32 @@ data class Report(
     val status: NodeStatus? = null,
     val firmware: String = "",
     val upgrade: UpgradeProgress? = null,
+    val slots: SlotInfo? = null,
 )
+
+/** Dual-boot firmware slots. */
+@Serializable
+data class SlotInfo(
+    val current: Int = 0,
+    val next: Int = 0,
+    val recovery: Boolean = false,
+    val slots: List<Slot> = emptyList(),
+    val trial: String = "",
+    val failed: String = "",
+)
+
+@Serializable
+data class Slot(
+    val n: Int = 0,
+    val version: String = "",
+    val active: Boolean = false,
+    val next: Boolean = false,
+    val trial: Boolean = false,
+    val failed: Boolean = false,
+)
+
+@Serializable
+data class SlotSwitch(val slot: Int, val force: Boolean = false)
 
 @Serializable
 data class NeighborView(

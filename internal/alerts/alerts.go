@@ -46,6 +46,7 @@ var Titles = map[string]string{
 	"backhaul_degraded": "Backhaul degraded", "backhaul_recovered": "Backhaul recovered",
 	"node_joined": "Node joined", "node_removed": "Node removed", "primary_changed": "Primary changed",
 	"upgrade_started": "Firmware rollout started", "node_upgraded": "Node upgraded", "upgrade_failed": "Firmware upgrade failed",
+	"firmware_fallback":        "Firmware fell back",
 	"backhaul_channel_changed": "Backhaul channel changed",
 	"radar_detected":           "Radar detected", "channel_plan_applied": "Radio changes applied",
 	"survey_done": "Channel survey done", "config_restored": "Configuration restored",
@@ -53,7 +54,7 @@ var Titles = map[string]string{
 }
 
 // urgent kinds get high priority where the service has one.
-var urgent = map[string]bool{"node_down": true, "backhaul_degraded": true, "upgrade_failed": true}
+var urgent = map[string]bool{"node_down": true, "backhaul_degraded": true, "upgrade_failed": true, "firmware_fallback": true}
 
 const (
 	queueMax = 50
@@ -327,7 +328,7 @@ func cleanErr(err error, url string) error {
 
 func tag(kind string) string {
 	switch kind {
-	case "node_down", "backhaul_degraded", "upgrade_failed":
+	case "node_down", "backhaul_degraded", "upgrade_failed", "firmware_fallback":
 		return "warning"
 	case "node_up", "backhaul_recovered", "node_upgraded":
 		return "white_check_mark"

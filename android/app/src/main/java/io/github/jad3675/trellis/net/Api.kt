@@ -131,6 +131,9 @@ class TrellisApi(host: String, isTrusted: (String) -> Boolean) {
     suspend fun updateNode(id: String, u: NodeUpdate) { send("PUT", "/api/nodes/$id", enc(NodeUpdate.serializer(), u)) }
     suspend fun forget(id: String) { send("DELETE", "/api/nodes/$id", null) }
     suspend fun reboot(id: String) { send("POST", "/api/nodes/$id/reboot", null) }
+    suspend fun switchSlot(id: String, slot: Int, force: Boolean) {
+        send("POST", "/api/nodes/$id/slot", enc(SlotSwitch.serializer(), SlotSwitch(slot, force)))
+    }
     suspend fun changePassword(current: String, new: String) {
         send("POST", "/api/password", enc(PasswordChange.serializer(), PasswordChange(current, new)))
     }

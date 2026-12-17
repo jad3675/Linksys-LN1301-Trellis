@@ -58,6 +58,10 @@ type System interface {
 	// ApplyQuiet commits like Apply without restarting the radios, after
 	// they were moved live by SwitchChannel.
 	ApplyQuiet(script string, keys []string) (*platform.ApplyResult, error)
+	// Firmware slots (dual-boot units); Slots returns nil elsewhere.
+	Slots() (*platform.SlotInfo, error)
+	SetEnv(vars map[string]string) error
+	SlotConfirm() error
 }
 
 // Discovery is the beacon transport.
@@ -221,7 +225,12 @@ type Agent struct {
 	alerts   *alerts.Sender // started by Run
 	alertsFP string         // fingerprint of the configured targets
 	hkick    chan struct{}  // wakes the health loop early
-	lastGood *render.Output // last render applied without error
+	started  time.Time      // when Run began
+	slots    slotState
+	// recovering is set while the primary fetches a newer configuration
+	// from a member after its own firmware fell back.
+	recovering bool
+	lastGood   *render.Output // last render applied without error
 }
 
 // New loads state and identity. It does not start anything.
@@ -292,6 +301,7 @@ func (a *Agent) Identity() *identity.Identity { return a.id }
 func (a *Agent) Run(ctx context.Context) error {
 	a.mu.Lock()
 	a.runCtx = ctx
+	a.started = time.Now()
 	a.alerts = alerts.New(ctx, a.logf)
 	a.mu.Unlock()
 	ln, err := net.Listen("tcp", a.opt.ClusterAddr)
@@ -325,6 +335,7 @@ func (a *Agent) Run(ctx context.Context) error {
 		go a.sampler.Run(ctx)
 	}
 	go a.healthLoop(ctx)
+	go a.slotLoop(ctx)
 	a.kickReconcile()
 	<-ctx.Done()
 	return nil

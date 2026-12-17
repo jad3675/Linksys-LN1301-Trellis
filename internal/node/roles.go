@@ -301,6 +301,7 @@ func (a *Agent) buildReport() Report {
 		Verifying:      a.verify != nil,
 		ApplyError:     a.applyErr,
 		Firmware:       a.opt.Version,
+		Slots:          a.slotInfoLocked(),
 	}
 	if a.memUp != nil {
 		u := *a.memUp

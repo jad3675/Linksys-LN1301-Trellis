@@ -417,10 +417,46 @@ function nodeCard(n) {
       h('dt', {}, 'Mesh links'), h('dd', {}, nb.length ? nb : h('span', { class: 'muted' }, 'none')),
       h('dt', {}, 'Last report'), h('dd', {}, n.self ? 'this node' : fmtAgo(n.last_seen)),
       h('dt', {}, 'Firmware'), h('dd', { class: 'small' }, rep.firmware || '-', st.release ? h('span', { class: 'muted' }, ` · ${st.release}`) : null),
+      rep.slots ? [h('dt', {}, 'Slots'), h('dd', {}, slotsView(n, rep.slots))] : null,
       h('dt', {}, 'Node ID'), h('dd', { class: 'small' }, (n.id.match(/.{1,4}/g) || []).join(' '))),
     rep.apply_error ? h('p', { class: 'error small' }, rep.apply_error) : null,
     (rep.warnings || []).map((w) => h('p', { class: 'notice small' }, w)),
     h('div', { class: 'btns' }, actions));
+}
+
+// Dual-boot firmware slots: what each holds, which runs, which boots next,
+// and a way to boot the other one.
+function slotsView(n, si) {
+  const rows = (si.slots || []).map((s) => {
+    const tags = [];
+    if (s.active) tags.push(h('span', { class: 'badge ok' }, 'running'));
+    if (s.next && !s.active) tags.push(h('span', { class: 'badge warn' }, 'boots next'));
+    if (s.trial) tags.push(h('span', { class: 'badge warn' }, s.active ? 'on trial' : 'trial'));
+    if (s.failed) tags.push(h('span', { class: 'badge bad' }, 'did not come up'));
+    let btn = null;
+    if (!s.active && n.online) {
+      btn = h('button', {
+        class: 'small',
+        onclick: async () => {
+          const known = !!s.version;
+          const what = known ? `Trellis ${s.version}` : 'firmware Trellis does not recognise (possibly the original Linksys firmware, which takes the node out of the mesh)';
+          if (!confirm(`Reboot ${n.name} into slot ${s.n} (${what})? It is offline for about two minutes.` +
+            (known ? ' If that firmware cannot rejoin, the node comes back to this slot by itself.' : ''))) return;
+          try {
+            await api('POST', `/api/nodes/${n.id}/slot`, { slot: s.n, force: !known });
+            toast(`${n.name} is rebooting into slot ${s.n}`);
+          } catch (e) { toast(e.message); }
+        },
+      }, `Boot slot ${s.n}`);
+    }
+    return h('div', { class: 'small' }, `Slot ${s.n}: `, s.version || h('span', { class: 'muted' }, 'unknown'), ' ', ...tags, btn ? ' ' : null, btn);
+  });
+  const notes = [];
+  if (si.trial && (si.slots || []).some((s) => s.active && s.trial)) {
+    notes.push(h('div', { class: 'small muted' }, 'New firmware on probation: it stays once the node rejoins, otherwise the node goes back to the other slot.'));
+  }
+  if (!si.recovery) notes.push(h('div', { class: 'small notice' }, 'Automatic recovery is off in the bootloader: a firmware that cannot boot will not fall back by itself.'));
+  return [rows, notes];
 }
 
 function nodesTab() {
@@ -1014,6 +1050,7 @@ function eventBadge(kind) {
     upgrade_scheduled: ['Upgrade scheduled', 'accent'], upgrade_unscheduled: ['Schedule cancelled', 'warn'],
     survey_done: ['Survey done', 'accent'], channel_plan_applied: ['Channels changed', 'accent'], radar_detected: ['Radar', 'warn'],
     backhaul_channel_changed: ['Backhaul channel', 'accent'], config_restored: ['Config restored', 'warn'],
+    firmware_fallback: ['Firmware fell back', 'bad'],
   }[kind] || [kind, ''];
   return h('span', { class: 'badge ' + m[1] }, m[0]);
 }

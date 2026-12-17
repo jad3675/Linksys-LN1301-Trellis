@@ -80,6 +80,11 @@ type fakeSys struct {
 	wifiCalls []string // "nr ifname n", "btm ifname mac", "beacon ...", "switch ifname freq", "quiet"
 	scan      func(ifname string) ([]platform.ScanBSS, []platform.Survey, error)
 	switchErr error
+
+	// Firmware slots: slot 0 means a single-slot board.
+	slot     int
+	env      map[string]string
+	confirms int
 }
 
 func (f *fakeSys) wcall(format string, a ...any) error {
@@ -122,6 +127,42 @@ func (f *fakeSys) SwitchChannel(ifname string, sw platform.ChanSwitch) error {
 }
 func (f *fakeSys) SetTxPower(ifname string, dBm int) error {
 	return f.wcall("power %s %d", ifname, dBm)
+}
+func (f *fakeSys) Slots() (*platform.SlotInfo, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.slot == 0 {
+		return nil, nil
+	}
+	return platform.SlotInfoFromEnv(f.slot, f.env), nil
+}
+func (f *fakeSys) SetEnv(vars map[string]string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.env == nil {
+		f.env = map[string]string{}
+	}
+	for k, v := range vars {
+		if v == "" {
+			delete(f.env, k)
+		} else {
+			f.env[k] = v
+		}
+	}
+	return nil
+}
+func (f *fakeSys) SlotConfirm() error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.confirms++
+	delete(f.env, "trellis_trial")
+	delete(f.env, "trellis_failed")
+	return nil
+}
+func (f *fakeSys) getenv(k string) string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.env[k]
 }
 func (f *fakeSys) ApplyQuiet(script string, keys []string) (*platform.ApplyResult, error) {
 	_ = f.wcall("quiet")
@@ -299,12 +340,15 @@ func start(t *testing.T, b *bus, dir string) *tnode {
 	return startWith(t, b, dir, fastTimings())
 }
 
-func startWith(t *testing.T, b *bus, dir string, tm Timings) *tnode {
+func startWith(t *testing.T, b *bus, dir string, tm Timings, setup ...func(*fakeSys)) *tnode {
 	t.Helper()
 	if dir == "" {
 		dir = t.TempDir()
 	}
 	sys := &fakeSys{boot: fmt.Sprintf("boot-%d", time.Now().UnixNano())}
+	for _, fn := range setup {
+		fn(sys)
+	}
 	tmp := &fakeDisc{b: b}
 	events := make(chan Event, 64)
 	a, err := New(Options{

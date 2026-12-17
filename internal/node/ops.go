@@ -31,12 +31,21 @@ func (a *Agent) mutateAsLocked(source string, fn func(*config.Cluster) error) (*
 	if a.st.Role != RolePrimary {
 		return nil, ErrNotPrimary
 	}
-	cur := a.st.Cluster
-	next := cur.Clone()
+	next := a.st.Cluster.Clone()
 	if err := fn(next); err != nil {
 		return nil, err
 	}
-	next.Version = cur.Version + 1
+	return a.commitDocLocked(next, a.st.Cluster.Version+1, source)
+}
+
+// commitDocLocked publishes next as the given version: saved, recorded in
+// the history, sent to members and applied.
+func (a *Agent) commitDocLocked(next *config.Cluster, version uint64, source string) (*config.Cluster, error) {
+	if a.st.Role != RolePrimary {
+		return nil, ErrNotPrimary
+	}
+	cur := a.st.Cluster
+	next.Version = version
 	next.Primary = a.id.ID
 	backhaulChanged := next.BackhaulFingerprint() != cur.BackhaulFingerprint()
 	if backhaulChanged {

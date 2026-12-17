@@ -412,6 +412,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun updateNode(id: String, u: NodeUpdate) = act("Saved") { it.updateNode(id, u) }
     fun forget(id: String) = act("Removed") { it.forget(id) }
     fun reboot(id: String) = act("Reboot requested") { it.reboot(id) }
+    fun switchSlot(id: String, slot: Int, force: Boolean) = act("Rebooting into slot $slot") { it.switchSlot(id, slot, force) }
     fun saveSsids(list: List<Ssid>) = act("Saved; nodes are applying it") { it.saveSsids(list) }
     fun saveSettings(s: SettingsRequest) = act("Saved") { it.saveSettings(s) }
     fun saveSnmp(s: Snmp) = act("Saved; nodes are applying it") { it.saveSnmp(s) }

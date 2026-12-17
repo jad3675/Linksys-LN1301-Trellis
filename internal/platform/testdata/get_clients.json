@@ -1,7 +1,7 @@
 {
         "freq": 5240,
         "clients": {
-                "b6:4b:bb:36:ad:7f": {
+                "b6:00:00:00:00:01": {
                         "auth": true,
                         "assoc": true,
                         "authorized": true,
@@ -81,7 +81,7 @@
                                 }
                         }
                 },
-                "2e:6e:52:d1:fd:94": {
+                "2e:00:00:00:00:02": {
                         "auth": true,
                         "assoc": true,
                         "authorized": true,
@@ -161,7 +161,7 @@
                                 }
                         }
                 },
-                "8c:2a:85:e7:80:b8": {
+                "8c:00:00:00:00:03": {
                         "auth": true,
                         "assoc": true,
                         "authorized": true,
@@ -240,7 +240,7 @@
                                 }
                         }
                 },
-                "08:7c:39:e1:7f:05": {
+                "08:00:00:00:00:04": {
                         "auth": true,
                         "assoc": true,
                         "authorized": true,

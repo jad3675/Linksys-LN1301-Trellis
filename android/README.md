@@ -6,11 +6,16 @@ the web UI does:
 - **Overview**: summary tiles, the topology map (tap a node), per-node client
   counts and recent events.
 - **Clients**: Wi-Fi and wired clients, which node and radio they are on,
-  signal, rates and traffic, with search, filters, sorting and recent roams.
+  signal, rates, traffic and airtime cost, with search, filters, sorting and
+  recent roams. Sticky clients are flagged; tap a client for its signal
+  history, roams, capabilities and steering record.
 - **Nodes**: adoption, approval, rename and channel overrides, reboot and
   remove, with CPU, memory, mesh link quality and firmware per node.
 - **Graphs**: the last hour or day per node (clients, traffic, backhaul,
   CPU/memory, mesh TQ, signal and PHY rate). Tap or drag for values.
+- **Radios** (under More): insights, the channel survey and plan, the
+  backhaul channel suggestion, per-node airtime, steering decisions and
+  radio settings. The overview shows the top insights.
 - **More**: Events, Wi-Fi networks, network settings, SNMP (v3, v2c, trap
   targets and a test trap), Firmware (upload an image, roll it out across the
   mesh, watch progress, stop after the current node), Diagnostics (download
@@ -22,7 +27,16 @@ the ⋮ menu or More → Account. It is a setting on the phone, not the network.
 A member node shows its own status and last-hour graphs, plus promote and leave.
 
 Clients, graphs, events and SNMP need nodes on 0.2.0 or newer; wired clients
-and firmware rollout need 0.3.0.
+and firmware rollout need 0.3.0; Radios needs 0.7.0.
+
+| | | | |
+|---|---|---|---|
+| ![Overview](../docs/screenshots/app-overview.png) | ![Radios](../docs/screenshots/app-radios.png) | ![Client sheet](../docs/screenshots/app-client-sheet.png) | ![Overview, dark](../docs/screenshots/app-overview-dark.png) |
+
+More in the main [README](../README.md#screenshots). The screenshots are
+recorded by the unit tests (Roborazzi):
+`./gradlew testDebugUnitTest -Proborazzi.test.record=true` writes them to
+`app/build/outputs/roborazzi/`.
 
 ## Finding nodes
 

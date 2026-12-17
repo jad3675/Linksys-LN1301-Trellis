@@ -75,6 +75,54 @@ type fakeSys struct {
 	notTrellis   bool   // image has no Trellis marker
 	imageVersion string // Trellis version in the image (default 9.9.9-r1)
 	onFlash      func(path string)
+
+	// Radio management.
+	wifiCalls []string // "nr ifname n", "btm ifname mac", "beacon ...", "switch ifname freq", "quiet"
+	scan      func(ifname string) ([]platform.ScanBSS, []platform.Survey, error)
+	switchErr error
+}
+
+func (f *fakeSys) wcall(format string, a ...any) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.wifiCalls = append(f.wifiCalls, fmt.Sprintf(format, a...))
+	return nil
+}
+
+func (f *fakeSys) calls() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.wifiCalls...)
+}
+
+func (f *fakeSys) SetNeighbors(ifname string, list []platform.NREntry) error {
+	return f.wcall("nr %s %d", ifname, len(list))
+}
+func (f *fakeSys) BSSTransition(ifname, mac string, nrs []string) error {
+	return f.wcall("btm %s %s %d", ifname, mac, len(nrs))
+}
+func (f *fakeSys) BeaconRequest(ifname, mac string, opClass, ch int, ssid string) error {
+	return f.wcall("beacon %s %s %d/%d", ifname, mac, opClass, ch)
+}
+func (f *fakeSys) Scan(ifname string, ap bool) ([]platform.ScanBSS, []platform.Survey, error) {
+	_ = f.wcall("scan %s %v", ifname, ap)
+	f.mu.Lock()
+	fn := f.scan
+	f.mu.Unlock()
+	if fn == nil {
+		return nil, nil, nil
+	}
+	return fn(ifname)
+}
+func (f *fakeSys) SwitchChannel(ifname string, sw platform.ChanSwitch) error {
+	_ = f.wcall("switch %s %d/%d/%d", ifname, sw.Freq, sw.Center, sw.Width)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.switchErr
+}
+func (f *fakeSys) ApplyQuiet(script string, keys []string) (*platform.ApplyResult, error) {
+	_ = f.wcall("quiet")
+	return f.Apply(script, keys)
 }
 
 func (f *fakeSys) FirmwareCheck(path string) (*platform.FirmwareInfo, error) {

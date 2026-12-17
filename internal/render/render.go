@@ -68,13 +68,23 @@ type AP struct {
 	Band   string `json:"band"`
 }
 
+// RadioOut is how a radio was configured.
+type RadioOut struct {
+	Name    string `json:"name"`
+	Band    string `json:"band"`
+	Role    string `json:"role"`    // "backhaul", "client" or "shared"
+	Channel string `json:"channel"` // a number or "auto"
+	Width   int    `json:"width"`
+}
+
 // Output is the batch plus facts the daemon uses for status reporting.
 type Output struct {
-	Script        string   `json:"-"`
-	BackhaulRadio string   `json:"backhaul_radio,omitempty"`
-	SharedRadio   bool     `json:"shared_radio,omitempty"`
-	APs           []AP     `json:"aps,omitempty"`
-	Warnings      []string `json:"warnings,omitempty"`
+	Script        string     `json:"-"`
+	BackhaulRadio string     `json:"backhaul_radio,omitempty"`
+	SharedRadio   bool       `json:"shared_radio,omitempty"`
+	APs           []AP       `json:"aps,omitempty"`
+	Radios        []RadioOut `json:"radios,omitempty"`
+	Warnings      []string   `json:"warnings,omitempty"`
 }
 
 type renderer struct {
@@ -337,6 +347,20 @@ func (r *renderer) planRadios() (*radioPlan, error) {
 	}
 	r.out.BackhaulRadio = p.backhaul.Name
 	r.out.SharedRadio = p.shared
+	for _, rd := range r.in.Radios {
+		ch, ok := p.channel[rd.Name]
+		if !ok {
+			continue
+		}
+		role := "client"
+		if rd.Name == p.backhaul.Name {
+			role = "backhaul"
+			if p.shared {
+				role = "shared"
+			}
+		}
+		r.out.Radios = append(r.out.Radios, RadioOut{Name: rd.Name, Band: rd.Band, Role: role, Channel: ch, Width: p.width[rd.Name]})
+	}
 	return p, nil
 }
 

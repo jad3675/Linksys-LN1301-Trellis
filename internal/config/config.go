@@ -104,6 +104,7 @@ type Cluster struct {
 	SSIDs     []SSID        `json:"ssids"`
 	Nodes     []Node        `json:"nodes"`
 	SNMP      SNMP          `json:"snmp"`
+	Wifi      Wifi          `json:"wifi"`
 }
 
 // Clone returns a deep copy.
@@ -450,6 +451,7 @@ func (c *Cluster) Validate() error {
 	}
 
 	errs = append(errs, c.SNMP.validate()...)
+	errs = append(errs, c.Wifi.validate()...)
 	return errors.Join(errs...)
 }
 

@@ -3,6 +3,7 @@ package node
 import (
 	"context"
 	"fmt"
+	"github.com/jad3675/Linksys-LN1301-Trellis/internal/platform"
 	"time"
 
 	"github.com/jad3675/Linksys-LN1301-Trellis/internal/config"
@@ -200,9 +201,24 @@ func (a *Agent) apply(in *render.Input, keys []string) error {
 	for _, w := range out.Warnings {
 		a.logf("render: %s", w)
 	}
-	res, err := a.sys.Apply(out.Script, keys)
+	a.mu.Lock()
+	a.wf.radios = append([]platform.Radio(nil), in.Radios...)
+	prev := a.lastGood
+	a.mu.Unlock()
+	var res *platform.ApplyResult
+	if sws, ifs, ok := channelMoves(prev, out, in.Radios); ok && a.switchChannels(sws, ifs) {
+		res, err = a.sys.ApplyQuiet(out.Script, keys)
+		if err == nil {
+			a.logf("moved %d radio(s) to new channels without a restart", len(sws))
+		}
+	} else {
+		res, err = a.sys.Apply(out.Script, keys)
+	}
 	a.mu.Lock()
 	a.lastOut = out
+	if err == nil {
+		a.lastGood = out
+	}
 	a.mu.Unlock()
 	if err != nil {
 		return err

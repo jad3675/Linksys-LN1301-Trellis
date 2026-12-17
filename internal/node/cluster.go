@@ -50,11 +50,14 @@ type Report struct {
 	Firmware string `json:"firmware,omitempty"`
 	// Upgrade is set while the node is installing firmware.
 	Upgrade *UpgradeProgress `json:"upgrade,omitempty"`
+	// Scan is this node's part of a channel survey, sent until acknowledged.
+	Scan *NodeScan `json:"scan,omitempty"`
 }
 
 // ReportResponse can carry instructions back.
 type ReportResponse struct {
-	Reboot bool `json:"reboot,omitempty"`
+	Reboot bool            `json:"reboot,omitempty"`
+	Wifi   *WifiDirectives `json:"wifi,omitempty"`
 }
 
 // goneBody accompanies 410: "you are not in my roster".
@@ -286,7 +289,8 @@ func (a *Agent) hReport(w http.ResponseWriter, r *http.Request) {
 	if rep.Status != nil {
 		a.observeClientsLocked(pid, now, rep.Status.Clients)
 	}
-	resp := ReportResponse{}
+	a.wifiReportLocked(pid, rep.Scan)
+	resp := ReportResponse{Wifi: a.wifiDirectivesLocked(pid)}
 	if a.reboots[pid] {
 		resp.Reboot = true
 		delete(a.reboots, pid)

@@ -1,0 +1,102 @@
+Survey data from tr-mesh
+        frequency:                      5500 MHz
+        noise:                          -94 dBm
+        channel active time:            150 ms
+        channel busy time:              4 ms
+Survey data from tr-mesh
+        frequency:                      5520 MHz
+        noise:                          -96 dBm
+        channel active time:            150 ms
+        channel busy time:              4 ms
+Survey data from tr-mesh
+        frequency:                      5540 MHz
+        noise:                          -96 dBm
+        channel active time:            150 ms
+        channel busy time:              1 ms
+Survey data from tr-mesh
+        frequency:                      5560 MHz
+        noise:                          -96 dBm
+        channel active time:            150 ms
+        channel busy time:              4 ms
+Survey data from tr-mesh
+        frequency:                      5580 MHz
+        noise:                          -98 dBm
+        channel active time:            150 ms
+        channel busy time:              2 ms
+Survey data from tr-mesh
+        frequency:                      5600 MHz
+        noise:                          -98 dBm
+        channel active time:            150 ms
+        channel busy time:              1 ms
+Survey data from tr-mesh
+        frequency:                      5620 MHz
+        noise:                          -98 dBm
+        channel active time:            150 ms
+        channel busy time:              4 ms
+Survey data from tr-mesh
+        frequency:                      5640 MHz
+        noise:                          -97 dBm
+        channel active time:            150 ms
+        channel busy time:              0 ms
+Survey data from tr-mesh
+        frequency:                      5660 MHz
+        noise:                          -97 dBm
+        channel active time:            150 ms
+        channel busy time:              1 ms
+Survey data from tr-mesh
+        frequency:                      5680 MHz
+        noise:                          -97 dBm
+        channel active time:            150 ms
+        channel busy time:              0 ms
+Survey data from tr-mesh
+        frequency:                      5700 MHz
+        noise:                          -97 dBm
+        channel active time:            150 ms
+        channel busy time:              1 ms
+Survey data from tr-mesh
+        frequency:                      5720 MHz
+        noise:                          -98 dBm
+        channel active time:            150 ms
+        channel busy time:              1 ms
+Survey data from tr-mesh
+        frequency:                      5745 MHz [in use]
+        noise:                          -110 dBm
+        channel active time:            44778577 ms
+        channel busy time:              6907571 ms
+        channel receive time:           1028534 ms
+        channel transmit time:          2736308 ms
+Survey data from tr-mesh
+        frequency:                      5765 MHz
+        noise:                          -98 dBm
+        channel active time:            50 ms
+        channel busy time:              1 ms
+Survey data from tr-mesh
+        frequency:                      5785 MHz
+        noise:                          -98 dBm
+        channel active time:            50 ms
+        channel busy time:              1 ms
+Survey data from tr-mesh
+        frequency:                      5805 MHz
+        noise:                          -98 dBm
+        channel active time:            50 ms
+        channel busy time:              2 ms
+Survey data from tr-mesh
+        frequency:                      5825 MHz
+        noise:                          -98 dBm
+        channel active time:            50 ms
+        channel busy time:              0 ms
+Survey data from tr-mesh
+        frequency:                      5845 MHz
+        noise:                          -97 dBm
+        channel active time:            50 ms
+        channel busy time:              0 ms
+Survey data from tr-mesh
+        frequency:                      5865 MHz
+        noise:                          -98 dBm
+        channel active time:            50 ms
+        channel busy time:              0 ms
+Survey data from tr-mesh
+        frequency:                      5885 MHz
+        noise:                          -98 dBm
+        channel active time:            50 ms
+        channel busy time:              0 ms

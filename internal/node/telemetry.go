@@ -14,6 +14,7 @@ import (
 	"github.com/jad3675/Linksys-LN1301-Trellis/internal/platform"
 	"github.com/jad3675/Linksys-LN1301-Trellis/internal/render"
 	"github.com/jad3675/Linksys-LN1301-Trellis/internal/telemetry"
+	"github.com/jad3675/Linksys-LN1301-Trellis/internal/wifi"
 )
 
 // Errors from the telemetry views.
@@ -263,7 +264,13 @@ func (a *Agent) healthLoop(ctx context.Context) {
 	}
 	for ctx.Err() == nil {
 		a.healthOnce(time.Now())
-		sleep(ctx, period)
+		t := time.NewTimer(period)
+		select {
+		case <-ctx.Done():
+		case <-t.C:
+		case <-a.hkick:
+		}
+		t.Stop()
 	}
 }
 
@@ -399,6 +406,7 @@ func (a *Agent) healthOnce(now time.Time) {
 			delete(a.tel.links, k) // link gone: node down covers it
 		}
 	}
+	a.wifiStepLocked(now, statuses)
 }
 
 // ---------------------------------------------------------------- clients
@@ -473,6 +481,8 @@ type ClientView struct {
 	Node     string `json:"node"`
 	NodeName string `json:"node_name"`
 	Roams    int    `json:"roams"` // node changes in the last 24 h
+	// Steer is the steering engine's view: sticky, target, record.
+	Steer *wifi.ClientState `json:"steer,omitempty"`
 }
 
 // ClientList is the cluster-wide client table.
@@ -536,6 +546,9 @@ func (a *Agent) Clients() (*ClientList, error) {
 			}
 		}
 		cv.Roams = roams[mac]
+		if !cv.Wired {
+			cv.Steer = a.steerStateLocked(mac, now)
+		}
 		out.Clients = append(out.Clients, cv)
 	}
 	sort.Slice(out.Clients, func(i, j int) bool {

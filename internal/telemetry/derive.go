@@ -29,6 +29,8 @@ func delta(prev, cur uint64, dt float64) float64 {
 //	mesh.rx/.tx               backhaul radio traffic
 //	wired.rx/.tx              all wired ports with carrier
 //	link.<mac>.tq/.signal/.rate   per mesh neighbour
+//	air.<band>.busy/.other    client radio airtime, percent
+//	air.mesh.busy/.other      backhaul radio airtime, percent
 func Derive(prev, cur *platform.Status, dt time.Duration) map[string]float64 {
 	sec := dt.Seconds()
 	v := map[string]float64{}
@@ -130,6 +132,40 @@ func Derive(prev, cur *platform.Status, dt time.Duration) map[string]float64 {
 		v[k+".tx"] = r.TxBps
 	}
 
+	// Airtime: several SSIDs on one radio share its counters, so each radio
+	// is recorded once, under the first interface seen for it.
+	if prev != nil {
+		old := map[string]*platform.Air{}
+		for _, ir := range prev.Ifaces {
+			if ir.Air != nil {
+				old[ir.Ifname] = ir.Air
+			}
+		}
+		done := map[string]bool{}
+		for i := range cur.Ifaces {
+			ir := &cur.Ifaces[i]
+			o := old[ir.Ifname]
+			if ir.Air == nil || o == nil {
+				continue
+			}
+			u, ok := Utilisation(o, ir.Air)
+			if !ok {
+				continue
+			}
+			ir.Util = &u
+			key := ir.Band
+			if ir.Role == "mesh" {
+				key = "mesh"
+			}
+			if key == "" || done[key] {
+				continue
+			}
+			done[key] = true
+			v["air."+key+".busy"] = u.Busy
+			v["air."+key+".other"] = u.Other
+		}
+	}
+
 	for _, n := range cur.Neighbors {
 		k := "link." + strings.ToLower(n.MAC)
 		if n.TQ > 0 {
@@ -145,6 +181,19 @@ func Derive(prev, cur *platform.Status, dt time.Duration) map[string]float64 {
 		}
 	}
 	return v
+}
+
+// Utilisation compares two readings of a radio's channel counters. It fails
+// when the channel changed or the counters went backwards (radio restart).
+func Utilisation(prev, cur *platform.Air) (platform.Util, bool) {
+	if prev.Freq != cur.Freq || cur.Active <= prev.Active || cur.Busy < prev.Busy || cur.Rx < prev.Rx || cur.Tx < prev.Tx {
+		return platform.Util{}, false
+	}
+	act := float64(cur.Active - prev.Active)
+	busy := math.Min(100, 100*float64(cur.Busy-prev.Busy)/act)
+	self := math.Min(busy, 100*float64(cur.Rx-prev.Rx+cur.Tx-prev.Tx)/act)
+	r := func(x float64) float64 { return math.Round(x*10) / 10 }
+	return platform.Util{Busy: r(busy), Self: r(self), Other: r(busy - self)}, true
 }
 
 func meshIfname(st *platform.Status) string {

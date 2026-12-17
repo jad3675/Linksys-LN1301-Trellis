@@ -89,6 +89,13 @@ func (s *Server) routes(local bool) http.Handler {
 	mux.HandleFunc("POST /api/firmware/upgrade", s.auth(s.firmwareStart))
 	mux.HandleFunc("POST /api/firmware/cancel", s.auth(s.firmwareCancel))
 	mux.HandleFunc("GET /api/diag", s.auth(s.diag))
+	mux.HandleFunc("GET /api/wifi", s.auth(s.wifiView))
+	mux.HandleFunc("PUT /api/wifi", s.auth(s.wifiSettings))
+	mux.HandleFunc("POST /api/wifi/survey", s.auth(s.wifiSurvey))
+	mux.HandleFunc("POST /api/wifi/plan/apply", s.auth(s.wifiPlanApply))
+	mux.HandleFunc("DELETE /api/wifi/plan", s.auth(s.wifiPlanDismiss))
+	mux.HandleFunc("POST /api/wifi/backhaul/apply", s.auth(s.wifiBackhaulApply))
+	mux.HandleFunc("GET /api/clients/{mac}", s.auth(s.clientDetail))
 	if local {
 		mux.HandleFunc("GET /api/snmp-data", s.snmpData)
 		mux.HandleFunc("POST /api/button", s.button)
@@ -181,9 +188,15 @@ func httpError(w http.ResponseWriter, code int, msg string) {
 }
 
 func writeJSON(w http.ResponseWriter, code int, v any) {
+	b, err := json.Marshal(v)
+	if err != nil {
+		// An unencodable value is a bug; say so rather than send an empty 200.
+		httpError(w, http.StatusInternalServerError, "encoding response: "+err.Error())
+		return
+	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(code)
-	_ = json.NewEncoder(w).Encode(v)
+	_, _ = w.Write(append(b, '\n'))
 }
 
 func decode(r *http.Request, v any) error {
@@ -194,9 +207,10 @@ func decode(r *http.Request, v any) error {
 
 func errCode(err error) int {
 	switch {
-	case errors.Is(err, node.ErrNotPrimary), errors.Is(err, node.ErrNotSeeking), errors.Is(err, node.ErrNotMember):
+	case errors.Is(err, node.ErrNotPrimary), errors.Is(err, node.ErrNotSeeking), errors.Is(err, node.ErrNotMember),
+		errors.Is(err, node.ErrSurveyRunning), errors.Is(err, node.ErrNoPlan), errors.Is(err, node.ErrNoAdvice):
 		return http.StatusConflict
-	case errors.Is(err, node.ErrNoSuchNode), errors.Is(err, node.ErrNoHistory):
+	case errors.Is(err, node.ErrNoSuchNode), errors.Is(err, node.ErrNoHistory), errors.Is(err, node.ErrNoClient):
 		return http.StatusNotFound
 	case errors.Is(err, node.ErrUnreachable):
 		return http.StatusBadGateway

@@ -304,6 +304,7 @@ func (a *Agent) buildReport() Report {
 		u := *a.memUp
 		rep.Upgrade = &u
 	}
+	rep.Scan = a.wf.myScan
 	a.mu.Unlock()
 	if out != nil {
 		rep.Warnings = out.Warnings
@@ -349,6 +350,7 @@ func (a *Agent) reportOnce(ctx context.Context) {
 		return
 	}
 	a.contactOK(started)
+	a.handleWifi(resp.Wifi)
 	if resp.Reboot {
 		a.logf("reboot requested by primary")
 		a.sys.Reboot()

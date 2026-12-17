@@ -236,8 +236,66 @@ package so an unrelated later reload doesn't restart the radios. A DFS
 target, a width change or anything else in the diff goes through the
 normal apply, which restarts the radio.
 
-**Radar.** A 5 GHz AP found on a channel other than its configured DFS
-channel was moved by radar. It's recorded per node and channel for a week.
+**Radar.** A 5 GHz AP that stays off its configured DFS channel for three
+minutes, on a node that has applied the current configuration, was moved
+by radar. (Right after a plan moves a radio onto a DFS channel it is still
+on the old channel or listening for radar; 0.7.0 counted that as a hit.)
+It's recorded per node and channel for a week.
+
+**Transmit power.** Each client radio can carry a power cap per node
+(`tx_power_2g`, `tx_power_5g`; 0 is the regulatory maximum read from
+`iw phy`). The backhaul radio always runs at maximum. After a survey the
+planner (`wifi.PlanPower`) proposes caps alongside channels:
+
+- *Overlap.* The strongest mesh signal to another node, converted from the
+  5.7 GHz backhaul to the client band (+7 dB for 2.4 GHz, +1 dB for low
+  5 GHz, the free-space difference), sets the wanted cut: 3 dB from
+  -50 dBm, 6 dB from -40 dBm, 3 dB more when a second neighbour is within
+  -50 dBm. At most 9 dB below maximum, never below 10 dBm.
+- *Coverage.* For every client seen on that node and band in the last day,
+  the steering engine knows its 10th-percentile signal and whether another
+  node hears it clearly better. Clients with no better node limit the cut
+  so they stay at least 3 dB above the sticky threshold; one already below
+  that gets power back, just enough to clear it.
+- Changes under 2 dB are not proposed.
+
+Caps are applied live with `iw dev X set txpower fixed` (no restart, like
+a channel switch) and persisted in UCI. A radio whose driver reports more
+than its cap for three minutes after applying it is marked as not honouring
+power; the planner leaves it alone and the Radios page says so.
+
+### Configuration history
+
+Every new version of the cluster document is recorded on the primary in
+`/etc/trellis/history.json` (mode 0600; the documents hold keys) with the
+time, the source (admin, adoption, channel plan, nightly channel plan,
+backhaul suggestion, restore of vN, import, system) and a list of changes
+computed by `config.Diff`: nodes and SSIDs are matched by ID and shown by
+name, bookkeeping fields (version, epoch, primary, backhaul generation)
+are ignored, and secrets show only as "changed". The last 60 versions are
+kept. The history lives on the primary; after a failover the new primary
+starts its own.
+
+Restoring a version (or importing an export) is a new version with the old
+settings, except: the cluster ID and bookkeeping stay; the admin password
+hash stays; and the roster is the current one: nodes that joined since
+keep their settings, nodes that left are not brought back. Both have a dry
+run that returns the change list, which the UI shows before applying. A
+backhaul change in a restore is staged like any other.
+
+### Alerts
+
+Alert targets (up to 8) live in the cluster document, so any primary can
+send them: ntfy (phone push; title, tags, high priority for node down,
+backhaul degraded and upgrade failed, optional bearer token), Discord, a
+Slack-style incoming webhook, or a plain JSON POST of the event. Each
+target picks event kinds (a default set otherwise). The sender
+(`internal/alerts`) keeps a queue per target (50 events), retries failed
+sends after 10 s, 30 s, 2 min and 10 min and then gives up, and sends at
+most 30 an hour per target; events over the limit are counted and the
+count rides on the next message. URLs carry credentials, so they are
+treated as secrets: redacted in diagnostics and history, and stripped from
+error messages. Outbound HTTPS uses the image's CA bundle.
 
 ### Network layout
 
@@ -362,12 +420,15 @@ The primary evaluates health every 10 seconds and records events:
 | `node_joined`, `node_removed`, `primary_changed` | roster and role changes |
 | `survey_done`, `channel_plan_applied`, `backhaul_channel_changed` | radio management |
 | `radar_detected` | a DFS radio was moved off its channel |
+| `config_restored` | an earlier version or an export was restored |
 
-The radio management events are logged and shown but are not SNMP
-notifications.
-
-Each event is logged, kept (last 200) and sent as an SNMP notification to
-the configured receivers. SNMPv3 notifications use one engine ID for the
+Each event is logged, kept (last 200), sent to the alert targets that want
+it (see Alerts below) and, for the kinds that have one, sent as an SNMP
+notification to the configured receivers. Of the radio management events,
+`radar_detected`, `channel_plan_applied` and `config_restored` have
+notifications (trellisRadarDetected, trellisRadioPlanApplied,
+trellisConfigRestored); `survey_done` and `backhaul_channel_changed` are
+logged and alerted only. SNMPv3 notifications use one engine ID for the
 whole network, stored in the cluster document, so a receiver needs one
 `createUser` line whichever node is primary. Engine time is derived from
 wall-clock time so a newly promoted primary never looks like it went back
@@ -480,6 +541,7 @@ table walk is consistent).
 | `/etc/trellis/node.key`, `node.crt` | identity (kept across sysupgrade) |
 | `/etc/trellis/state.json` | role and cluster document, mode 0600 |
 | `/etc/trellis/wifi.json` | primary: last survey, channel plan, radar history |
+| `/etc/trellis/history.json` | primary: last 60 configuration versions, mode 0600 |
 | `/etc/rc.wps/10-trellis` | WPS button hook |
 | `/etc/uci-defaults/90-trellis` | first boot: disable router services, LAN to DHCP |
 | `/lib/upgrade/keep.d/trellis` | keeps `/etc/trellis` across sysupgrade |

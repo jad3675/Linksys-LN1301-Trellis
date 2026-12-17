@@ -1,0 +1,64 @@
+{
+ "versions": [
+  {
+   "version": 27,
+   "at": "2026-12-17T15:27:13.478284+00:00",
+   "source": "nightly channel plan",
+   "changes": [
+    "nodes[Office] \u203a channel 2.4 GHz: 11 \u2192 1",
+    "nodes[Bedroom] \u203a tx power 2.4 GHz: (none) \u2192 17"
+   ]
+  },
+  {
+   "version": 26,
+   "at": "2026-12-16T23:27:13.478284+00:00",
+   "source": "admin",
+   "changes": [
+    "wifi \u203a steer: observe \u2192 on",
+    "wifi \u203a band steer: (none) \u2192 on"
+   ]
+  },
+  {
+   "version": 25,
+   "at": "2026-12-16T19:27:13.478284+00:00",
+   "source": "backhaul suggestion",
+   "changes": [
+    "backhaul \u203a channel: 149 \u2192 157"
+   ]
+  },
+  {
+   "version": 24,
+   "at": "2026-12-16T17:27:13.478284+00:00",
+   "source": "admin",
+   "changes": [
+    "alerts \u203a targets: added Phone"
+   ]
+  },
+  {
+   "version": 23,
+   "at": "2026-12-15T19:27:13.478284+00:00",
+   "source": "adoption",
+   "changes": [
+    "nodes: added LivingRoom"
+   ]
+  },
+  {
+   "version": 22,
+   "at": "2026-12-14T19:27:13.478284+00:00",
+   "source": "admin",
+   "changes": [
+    "ssids[Home] \u203a key: changed",
+    "ssids[Home] \u203a bands: [2g, 5g] \u2192 [2g]",
+    "ssids: added Guest",
+    "ssids[Guest] \u203a vlan: (none) \u2192 30",
+    "roaming: off \u2192 on"
+   ]
+  },
+  {
+   "version": 21,
+   "at": "0001-01-01T00:00:00Z",
+   "source": "system",
+   "changes": []
+  }
+ ]
+}

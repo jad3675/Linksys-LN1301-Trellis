@@ -55,7 +55,7 @@ sealed interface Screen {
 /** Bottom bar: Overview, Clients, Nodes, Graphs, More. The rest open from More. */
 enum class Tab(val label: String, val inMore: Boolean = false) {
     Overview("Overview"), Clients("Clients"), Nodes("Nodes"), Graphs("Graphs"), More("More"),
-    Events("Events", true), Radios("Radios", true), Wifi("Wi-Fi", true), Settings("Settings", true), Snmp("SNMP", true),
+    Events("Events", true), Radios("Radios", true), Alerts("Alerts", true), Wifi("Wi-Fi", true), Settings("Settings", true), Snmp("SNMP", true),
     Firmware("Firmware", true), Diagnostics("Diagnostics", true), Account("Account", true),
 }
 
@@ -89,7 +89,15 @@ data class UiState(
     /** The client whose detail sheet is open, and its detail once loaded. */
     val clientMac: String? = null,
     val clientDetail: ClientDetail? = null,
+    /** Configuration history (Settings) and alert targets. */
+    val history: List<io.github.jad3675.trellis.net.HistEntry>? = null,
+    val alerts: io.github.jad3675.trellis.net.AlertsView? = null,
+    /** A restore or import waiting for the admin to confirm its changes. */
+    val pendingRestore: PendingRestore? = null,
 )
+
+/** A restore ([version] set) or import ([doc] set) with its preview. */
+data class PendingRestore(val title: String, val changes: List<String>, val version: Long? = null, val doc: String? = null)
 
 private const val KEY_THEME = "theme"
 
@@ -183,6 +191,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 if (t == Tab.Overview) runCatching { a.wifi() }.onSuccess { w -> _state.update { it.copy(wifi = w) } }
             }
             Tab.Radios -> { val w = a.wifi(); _state.update { it.copy(wifi = w) } }
+            Tab.Settings -> { val h = a.history(); _state.update { it.copy(history = h.versions) } }
+            Tab.Alerts -> { val al = a.alerts(); _state.update { it.copy(alerts = al) } }
             Tab.Firmware -> { val f = a.firmware(); _state.update { it.copy(firmware = f, primaryAway = selfInstalling(f)) } }
             Tab.Graphs -> {
                 val st = _state.value
@@ -431,6 +441,78 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun closeClient() = _state.update { it.copy(clientMac = null, clientDetail = null) }
+
+    fun resetPower() = wifiAct("Power reset; nodes are applying it") { it.resetPower() }
+
+    // ------------------------------------------------------------ history
+
+    private suspend fun reloadHistory(a: TrellisApi) {
+        val h = a.history()
+        _state.update { it.copy(history = h.versions) }
+    }
+
+    /** Asks the server what restoring [v] would change, then waits for confirmation. */
+    fun previewRestore(v: Long) = work {
+        val a = api ?: return@work
+        val p = a.restore(v, dry = true)
+        if (p.changes.isEmpty()) say("That would change nothing") else _state.update { it.copy(pendingRestore = PendingRestore("Restore v$v", p.changes, version = v)) }
+    }
+
+    /** Reads an exported file and previews importing it. */
+    fun previewImport(uri: Uri) = work {
+        val a = api ?: return@work
+        val app = getApplication<Application>()
+        val text = withContext(Dispatchers.IO) {
+            app.contentResolver.openInputStream(uri)?.use { it.readBytes().takeIf { b -> b.size <= 1 shl 20 }?.decodeToString() }
+        } ?: error("that file is unreadable or too large")
+        val p = a.importConfig(text, dry = true)
+        if (p.changes.isEmpty()) say("That would change nothing") else _state.update { it.copy(pendingRestore = PendingRestore("Import", p.changes, doc = text)) }
+    }
+
+    fun confirmRestore() {
+        val p = _state.value.pendingRestore ?: return
+        _state.update { it.copy(pendingRestore = null) }
+        work {
+            val a = api ?: return@work
+            val r = if (p.version != null) a.restore(p.version, dry = false) else a.importConfig(p.doc!!, dry = false)
+            say("Applied as v${r.applied}")
+            reloadHistory(a)
+            refreshQuiet()
+        }
+    }
+
+    fun cancelRestore() = _state.update { it.copy(pendingRestore = null) }
+
+    /** Saves the full configuration (a backup, keys included) to [uri]. */
+    fun exportConfig(uri: Uri) = work {
+        val a = api ?: return@work
+        val app = getApplication<Application>()
+        val text = a.exportConfig()
+        withContext(Dispatchers.IO) {
+            app.contentResolver.openOutputStream(uri, "wt")?.use { it.write(text.toByteArray()) } ?: error("cannot write to that location")
+        }
+        say("Saved. It holds your Wi-Fi keys: keep it somewhere safe.")
+    }
+
+    // ------------------------------------------------------------ alerts
+
+    fun saveAlerts(list: List<io.github.jad3675.trellis.net.AlertTarget>, done: String = "Saved") = work {
+        val a = api ?: return@work
+        val v = a.saveAlerts(list)
+        _state.update { it.copy(alerts = v) }
+        say(done)
+    }
+
+    fun testAlert(t: io.github.jad3675.trellis.net.AlertTarget) = work {
+        val a = api ?: return@work
+        try {
+            a.testAlert(t)
+            say("Test sent")
+        } catch (e: ApiException) {
+            say("Test failed: ${e.message}")
+        }
+        runCatching { a.alerts() }.onSuccess { v -> _state.update { it.copy(alerts = v) } }
+    }
 
     /** Opens the Clients tab on one client (from an insight or a steering entry). */
     fun showClient(mac: String) {

@@ -21,7 +21,8 @@ ids={n:("%02x"%i)*16 for i,n in enumerate(names)}
 now=dt.datetime.now(dt.timezone.utc); iso=lambda d: d.isoformat()
 def nodev(n, ch2, ch5, u2, u5, um, nets2=None, nets5=None, radar=None):
     def rv(role, band, ch, w, u, cl, nets=None, busy=None):
-        d={"ifname":"x","role":role,"band":band,"channel":ch,"width":w,"clients":cl,"util":u,"dfs": band=="5g" and 52<=ch<=144,"nets_all":len(nets or []),"nets":nets or [],"busy":busy or []}
+        d={"ifname":"x","role":role,"band":band,"channel":ch,"width":w,"clients":cl,"util":u,"dfs": band=="5g" and 52<=ch<=144,"nets_all":len(nets or []),"nets":nets or [],"busy":busy or [],
+           "tx_power": (17 if (band=="2g" and n in ("Upstairs","DiningRoom")) else (24 if band=="5g" else 23)) if role=="ap" else 30, "power_cap": 17 if (band=="2g" and n in ("Upstairs","DiningRoom") and role=="ap") else 0}
         return d
     b2=[{"channel":c,"busy":v} for c,v in [(1,8),(2,6),(3,5),(4,9),(5,12),(6,21),(7,14),(8,6),(9,4),(10,7),(11,31)]]
     b5=[{"channel":c,"busy":v} for c,v in [(36,4),(40,3),(44,1),(48,2),(52,0),(56,0),(60,1),(64,0)]]
@@ -35,9 +36,11 @@ wifi={"settings":{"steer":"","survey_at":"03:30","tz":"America/New_York","auto_a
           nodev("DiningRoom",6,40,U(14,6),U(5,2),U(13,6)), nodev("Bedroom",11,36,U(9,2),U(4,2),U(16,8)), nodev("LivingRoom",1,52,U(12,4),U(7,3),U(18,7),radar=[60])],
  "survey":{"running":False,"done":0,"total":0,"last":iso(now-dt.timedelta(hours=18))},
  "plan":{"at":iso(now),"moves":[
-    {"node":ids["Office"],"node_name":"Office","radio":"radio1","band":"2g","from":11,"to":1,"before":{"networks":2,"strong":1,"busy":31,"shared":1},"after":{"networks":1,"strong":0,"busy":8,"shared":0}},
-    {"node":ids["Upstairs"],"node_name":"Upstairs","radio":"radio0","band":"5g","from":36,"to":52,"dfs":True,"before":{"networks":0,"strong":0,"busy":4,"shared":2},"after":{"networks":0,"strong":0,"busy":0,"shared":1}}],
-    "cost_now":5.1,"cost_plan":3.2,"worth":True,"summary":"2 radios to move; about 37% less interference overall."},
+    {"kind":"channel","node":ids["Office"],"node_name":"Office","radio":"radio1","band":"2g","from":11,"to":1,"before":{"networks":2,"strong":1,"busy":31,"shared":1},"after":{"networks":1,"strong":0,"busy":8,"shared":0}},
+    {"kind":"power","node":ids["Bedroom"],"node_name":"Bedroom","radio":"radio1","band":"2g","from_power":0,"to_power":17,"max_power":23,"reason":"LivingRoom is close (about -36 dBm on this band), and another node too; the weakest client with no closer node has 9 dB to spare"},
+    {"kind":"power","node":ids["Basement"],"node_name":"Basement","radio":"radio1","band":"2g","from_power":17,"to_power":20,"max_power":23,"reason":"a client with no closer node is at -76 dBm"},
+    {"kind":"channel","node":ids["Upstairs"],"node_name":"Upstairs","radio":"radio0","band":"5g","from":36,"to":52,"dfs":True,"before":{"networks":0,"strong":0,"busy":4,"shared":2},"after":{"networks":0,"strong":0,"busy":0,"shared":1}}],
+    "cost_now":5.1,"cost_plan":3.2,"worth":True,"summary":"2 radios to move; about 37% less interference overall. 2 transmit power changes."},
  "backhaul":{"current":149,"best":149,"worth":False,"nodes":7,"summary":"Channel 149 is fine for the backhaul."},
  "steering":{"asked":0,"moved":0,"stayed":0,"observed":3,"sticky":2,"wont_steer":0},
  "recent":[{"at":iso(now-dt.timedelta(minutes=m)),"mac":mac,"kind":k,"from_node":ids[f],"from_band":fb,"to_node":ids[t],"to_band":tb,"to_bssid":"","signal":sg,"expected":ex,"sent":False,"outcome":"observed","name":nm,"from_name":f,"to_name":t}
@@ -60,6 +63,19 @@ sig=[{"at":iso(now-dt.timedelta(minutes=120-i)),"node":ids["Main"] if i<80 else 
 detail=dict(clients["clients"][0], steer={"sticky":True,"target":{"node":ids["Upstairs"],"band":"5g","bssid":"","signal":-61,"source":"report"},"steerable":True,"asked":1,"moved":1,
    "attempts":[{"at":iso(now-dt.timedelta(minutes=40)),"mac":"b6:00:00:00:00:01","kind":"roam","from_node":ids["Main"],"from_band":"5g","to_node":ids["Upstairs"],"to_band":"5g","signal":-80,"expected":-61,"sent":True,"outcome":"moved"}],"signals":sig},
    roams_log=[{"at":iso(now-dt.timedelta(minutes=40)),"mac":"b6:00:00:00:00:01","from":ids["Main"],"to":ids["Upstairs"],"from_name":"Main","to_name":"Upstairs"}])
+alerts={"events":["node_down","node_up","backhaul_degraded","backhaul_recovered","node_joined","node_removed","primary_changed","upgrade_started","node_upgraded","upgrade_failed","radar_detected","channel_plan_applied","backhaul_channel_changed","survey_done","config_restored"],
+ "defaults":["node_down","node_up","backhaul_degraded","primary_changed","upgrade_failed","radar_detected","channel_plan_applied","config_restored"],
+ "titles":{"node_down":"Node down","node_up":"Node back up","backhaul_degraded":"Backhaul degraded","backhaul_recovered":"Backhaul recovered","node_joined":"Node joined","node_removed":"Node removed","primary_changed":"Primary changed","upgrade_started":"Firmware rollout started","node_upgraded":"Node upgraded","upgrade_failed":"Firmware upgrade failed","radar_detected":"Radar detected","channel_plan_applied":"Radio changes applied","backhaul_channel_changed":"Backhaul channel changed","survey_done":"Channel survey done","config_restored":"Configuration restored"},
+ "targets":[{"id":"a1","name":"Phone","kind":"ntfy","url":"https://ntfy.sh/x","status":{"sent":14,"failed":0,"dropped":0,"last_ok":iso(now-dt.timedelta(hours=3)),"queued":0}},
+            {"id":"a2","name":"Homelab Discord","kind":"discord","url":"https://discord.com/api/webhooks/x","events":["node_down","node_up","upgrade_failed"],"status":{"sent":3,"failed":1,"dropped":0,"last_ok":iso(now-dt.timedelta(days=2)),"last_error":"the service answered 404 Not Found","last_fail":iso(now-dt.timedelta(hours=1)),"queued":1}}]}
+history={"versions":[
+ {"version":27,"at":iso(now-dt.timedelta(hours=4)),"source":"nightly channel plan","changes":["nodes[Office] › channel 2.4 GHz: 11 → 1","nodes[Bedroom] › tx power 2.4 GHz: (none) → 17"]},
+ {"version":26,"at":iso(now-dt.timedelta(hours=20)),"source":"admin","changes":["wifi › steer: observe → on","wifi › band steer: (none) → on"]},
+ {"version":25,"at":iso(now-dt.timedelta(days=1)),"source":"backhaul suggestion","changes":["backhaul › channel: 149 → 157"]},
+ {"version":24,"at":iso(now-dt.timedelta(days=1,hours=2)),"source":"admin","changes":["alerts › targets: added Phone"]},
+ {"version":23,"at":iso(now-dt.timedelta(days=2)),"source":"adoption","changes":["nodes: added LivingRoom"]},
+ {"version":22,"at":iso(now-dt.timedelta(days=3)),"source":"admin","changes":["ssids[Home] › key: changed","ssids[Home] › bands: [2g, 5g] → [2g]","ssids: added Guest","ssids[Guest] › vlan: (none) → 30","roaming: off → on"]},
+ {"version":21,"at":"0001-01-01T00:00:00Z","source":"system","changes":[]}]}
 metrics={"start":iso(now-dt.timedelta(hours=1)),"step":10,"series":{"air.2g.busy":[8+(i%7) for i in range(360)],"air.5g.busy":[4+(i%3) for i in range(360)],"air.mesh.busy":[15+(i%9) for i in range(360)],"air.2g.other":[5+(i%4) for i in range(360)],"air.5g.other":[2]*360,"air.mesh.other":[7+(i%5) for i in range(360)]}}
 
 
@@ -79,7 +95,7 @@ async def run(base, shot, action, width=1180, dark=False):
         pg.on("pageerror", lambda e: errs.append(str(e)))
         async def route(r):
             path = r.request.url.split("://", 1)[1].split("/", 1)[1]
-            for pre, val in [("api/info", info), ("api/view", view), ("api/wifi", wifi), ("api/clients/", detail), ("api/clients", clients),
+            for pre, val in [("api/alerts", alerts), ("api/history", history), ("api/info", info), ("api/view", view), ("api/wifi", wifi), ("api/clients/", detail), ("api/clients", clients),
                              ("api/metrics", metrics), ("api/events", {"events": [{"at": iso(now), "kind": "survey_done", "detail": "2 radios to move"}]})]:
                 if path.startswith(pre):
                     return await r.fulfill(json=val)
@@ -105,6 +121,13 @@ async def graphs(pg):
     await pg.click("button[data-tab=graphs]"); await pg.wait_for_timeout(900)
 async def overview(pg):
     await pg.wait_for_timeout(300)
+async def alertstab(pg):
+    await pg.click("button[data-tab=alerts]"); await pg.wait_for_timeout(700)
+async def alertedit(pg):
+    await pg.click("button[data-tab=alerts]"); await pg.wait_for_timeout(700)
+    await pg.click("text=Edit >> nth=0"); await pg.wait_for_timeout(400)
+async def settings(pg):
+    await pg.click("button[data-tab=settings]"); await pg.wait_for_timeout(900)
 
 def save(raw, name, box=None, width=None):
     im = Image.open(TMP / raw).convert("RGB")
@@ -119,7 +142,8 @@ def main():
     TMP.mkdir(parents=True, exist_ok=True)
     base = serve()
     for shot, act, w, dark in [("radio.png", radio, 1180, False), ("client.png", client, 1180, False), ("graphs.png", graphs, 1180, False),
-                               ("overview.png", overview, 1180, False), ("radio-dark.png", radio, 420, True)]:
+                               ("overview.png", overview, 1180, False), ("radio-dark.png", radio, 420, True),
+                               ("alerts.png", alertstab, 1180, False), ("alertedit.png", alertedit, 1180, False), ("settings.png", settings, 1180, False)]:
         asyncio.run(run(base, shot, act, w, dark))
     h = Image.open(TMP / "radio.png").size[1]
     save("radio.png", "web-radios.png", (0, 0, 1180, 2050))
@@ -128,6 +152,10 @@ def main():
     save("graphs.png", "web-airtime.png")
     save("overview.png", "web-overview-insights.png", (0, 0, 1180, 505))
     save("radio-dark.png", "web-radios-phone-dark.png", (0, 0, 10000, 2600), width=420)
+    save("alerts.png", "web-alerts.png", (0, 0, 1180, 760))
+    save("alertedit.png", "web-alert-edit.png", (0, 0, 1180, 900))
+    hs = Image.open(TMP / "settings.png").size[1]
+    save("settings.png", "web-history.png", (0, max(0, hs - 760), 1180, hs))
     for f in TMP.iterdir():
         f.unlink()
     TMP.rmdir()

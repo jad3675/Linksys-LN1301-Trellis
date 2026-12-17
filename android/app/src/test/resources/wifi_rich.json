@@ -104,7 +104,9 @@
        "channel": 11,
        "busy": 31
       }
-     ]
+     ],
+     "tx_power": 23,
+     "power_cap": 0
     },
     {
      "ifname": "x",
@@ -169,7 +171,9 @@
        "channel": 64,
        "busy": 0
       }
-     ]
+     ],
+     "tx_power": 24,
+     "power_cap": 0
     },
     {
      "ifname": "x",
@@ -186,7 +190,9 @@
      "dfs": false,
      "nets_all": 0,
      "nets": [],
-     "busy": []
+     "busy": [],
+     "tx_power": 30,
+     "power_cap": 0
     }
    ]
   },
@@ -256,7 +262,9 @@
        "channel": 11,
        "busy": 31
       }
-     ]
+     ],
+     "tx_power": 17,
+     "power_cap": 17
     },
     {
      "ifname": "x",
@@ -306,7 +314,9 @@
        "channel": 64,
        "busy": 0
       }
-     ]
+     ],
+     "tx_power": 24,
+     "power_cap": 0
     },
     {
      "ifname": "x",
@@ -323,7 +333,9 @@
      "dfs": false,
      "nets_all": 0,
      "nets": [],
-     "busy": []
+     "busy": [],
+     "tx_power": 30,
+     "power_cap": 0
     }
    ]
   },
@@ -422,7 +434,9 @@
        "channel": 11,
        "busy": 31
       }
-     ]
+     ],
+     "tx_power": 23,
+     "power_cap": 0
     },
     {
      "ifname": "x",
@@ -472,7 +486,9 @@
        "channel": 64,
        "busy": 0
       }
-     ]
+     ],
+     "tx_power": 24,
+     "power_cap": 0
     },
     {
      "ifname": "x",
@@ -489,13 +505,15 @@
      "dfs": false,
      "nets_all": 0,
      "nets": [],
-     "busy": []
+     "busy": [],
+     "tx_power": 30,
+     "power_cap": 0
     }
    ]
   },
   {
    "node": "03030303030303030303030303030303",
-   "name": "basement",
+   "name": "Basement",
    "online": true,
    "radar": [],
    "radios": [
@@ -559,7 +577,9 @@
        "channel": 11,
        "busy": 31
       }
-     ]
+     ],
+     "tx_power": 23,
+     "power_cap": 0
     },
     {
      "ifname": "x",
@@ -609,7 +629,9 @@
        "channel": 64,
        "busy": 0
       }
-     ]
+     ],
+     "tx_power": 24,
+     "power_cap": 0
     },
     {
      "ifname": "x",
@@ -626,7 +648,9 @@
      "dfs": false,
      "nets_all": 0,
      "nets": [],
-     "busy": []
+     "busy": [],
+     "tx_power": 30,
+     "power_cap": 0
     }
    ]
   },
@@ -696,7 +720,9 @@
        "channel": 11,
        "busy": 31
       }
-     ]
+     ],
+     "tx_power": 17,
+     "power_cap": 17
     },
     {
      "ifname": "x",
@@ -746,7 +772,9 @@
        "channel": 64,
        "busy": 0
       }
-     ]
+     ],
+     "tx_power": 24,
+     "power_cap": 0
     },
     {
      "ifname": "x",
@@ -763,7 +791,9 @@
      "dfs": false,
      "nets_all": 0,
      "nets": [],
-     "busy": []
+     "busy": [],
+     "tx_power": 30,
+     "power_cap": 0
     }
    ]
   },
@@ -833,7 +863,9 @@
        "channel": 11,
        "busy": 31
       }
-     ]
+     ],
+     "tx_power": 23,
+     "power_cap": 0
     },
     {
      "ifname": "x",
@@ -883,7 +915,9 @@
        "channel": 64,
        "busy": 0
       }
-     ]
+     ],
+     "tx_power": 24,
+     "power_cap": 0
     },
     {
      "ifname": "x",
@@ -900,7 +934,9 @@
      "dfs": false,
      "nets_all": 0,
      "nets": [],
-     "busy": []
+     "busy": [],
+     "tx_power": 30,
+     "power_cap": 0
     }
    ]
   },
@@ -972,7 +1008,9 @@
        "channel": 11,
        "busy": 31
       }
-     ]
+     ],
+     "tx_power": 23,
+     "power_cap": 0
     },
     {
      "ifname": "x",
@@ -1022,7 +1060,9 @@
        "channel": 64,
        "busy": 0
       }
-     ]
+     ],
+     "tx_power": 24,
+     "power_cap": 0
     },
     {
      "ifname": "x",
@@ -1039,7 +1079,9 @@
      "dfs": false,
      "nets_all": 0,
      "nets": [],
-     "busy": []
+     "busy": [],
+     "tx_power": 30,
+     "power_cap": 0
     }
    ]
   }
@@ -1048,12 +1090,13 @@
   "running": false,
   "done": 0,
   "total": 0,
-  "last": "2026-12-16T09:44:49.574845+00:00"
+  "last": "2026-12-17T01:27:13.478284+00:00"
  },
  "plan": {
-  "at": "2026-12-17T03:44:49.574845+00:00",
+  "at": "2026-12-17T19:27:13.478284+00:00",
   "moves": [
    {
+    "kind": "channel",
     "node": "02020202020202020202020202020202",
     "node_name": "Office",
     "radio": "radio1",
@@ -1074,6 +1117,29 @@
     }
    },
    {
+    "kind": "power",
+    "node": "05050505050505050505050505050505",
+    "node_name": "Bedroom",
+    "radio": "radio1",
+    "band": "2g",
+    "from_power": 0,
+    "to_power": 17,
+    "max_power": 23,
+    "reason": "LivingRoom is close (about -36 dBm on this band), and another node too; the weakest client with no closer node has 9 dB to spare"
+   },
+   {
+    "kind": "power",
+    "node": "03030303030303030303030303030303",
+    "node_name": "Basement",
+    "radio": "radio1",
+    "band": "2g",
+    "from_power": 17,
+    "to_power": 20,
+    "max_power": 23,
+    "reason": "a client with no closer node is at -76 dBm"
+   },
+   {
+    "kind": "channel",
     "node": "01010101010101010101010101010101",
     "node_name": "Upstairs",
     "radio": "radio0",
@@ -1098,7 +1164,7 @@
   "cost_now": 5.1,
   "cost_plan": 3.2,
   "worth": true,
-  "summary": "2 radios to move; about 37% less interference overall."
+  "summary": "2 radios to move; about 37% less interference overall. 2 transmit power changes."
  },
  "backhaul": {
   "current": 149,
@@ -1117,7 +1183,7 @@
  },
  "recent": [
   {
-   "at": "2026-12-17T03:40:49.574845+00:00",
+   "at": "2026-12-17T19:23:13.478284+00:00",
    "mac": "b6:00:00:00:00:01",
    "kind": "roam",
    "from_node": "00000000000000000000000000000000",
@@ -1134,7 +1200,7 @@
    "to_name": "Upstairs"
   },
   {
-   "at": "2026-12-17T03:13:49.574845+00:00",
+   "at": "2026-12-17T18:56:13.478284+00:00",
    "mac": "08:00:00:00:00:04",
    "kind": "roam",
    "from_node": "00000000000000000000000000000000",
@@ -1151,7 +1217,7 @@
    "to_name": "Office"
   },
   {
-   "at": "2026-12-17T02:34:49.574845+00:00",
+   "at": "2026-12-17T18:17:13.478284+00:00",
    "mac": "2e:00:00:00:00:02",
    "kind": "band",
    "from_node": "05050505050505050505050505050505",

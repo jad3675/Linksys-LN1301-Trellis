@@ -8,6 +8,13 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onRoot
 import androidx.test.core.app.ApplicationProvider
 import com.github.takahirom.roborazzi.captureRoboImage
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
+import io.github.jad3675.trellis.net.HistoryList
+import io.github.jad3675.trellis.net.AlertsView
 import com.github.takahirom.roborazzi.captureScreenRoboImage
 import io.github.jad3675.trellis.net.WifiView
 import io.github.jad3675.trellis.net.ClientDetail
@@ -124,6 +131,32 @@ class ScreenshotTest {
         }
         rule.waitForIdle()
         captureScreenRoboImage("build/outputs/roborazzi/21-client-sheet.png")
+    }
+
+    // Alerts and configuration history (0.8.0).
+    @Test fun alerts() = primary(Tab.Alerts, "22-alerts", view2(),
+        UiState(tab = Tab.Alerts, alerts = TrellisJson.decodeFromString(AlertsView.serializer(), res("alerts.json"))))
+    @Test fun history() {
+        val h = TrellisJson.decodeFromString(HistoryList.serializer(), res("history.json")).versions
+        val vm = AppViewModel(ApplicationProvider.getApplicationContext<Application>())
+        rule.setContent {
+            TrellisTheme(false) {
+                androidx.compose.material3.Surface {
+                    androidx.compose.foundation.layout.Column(Modifier.verticalScroll(rememberScrollState()).padding(12.dp)) { HistoryCard(h, vm) }
+                }
+            }
+        }
+        rule.onRoot().captureRoboImage("build/outputs/roborazzi/23-history.png")
+    }
+    @Test fun restoreDialog() {
+        val vm = AppViewModel(ApplicationProvider.getApplicationContext<Application>())
+        rule.setContent {
+            TrellisTheme(false) {
+                RestoreDialog(PendingRestore("Restore v25", listOf("backhaul › channel: 157 → 149", "wifi › steer: on → observe", "nodes[Office] › tx power 2.4 GHz: 17 → (none)"), version = 25), vm)
+            }
+        }
+        rule.waitForIdle()
+        captureScreenRoboImage("build/outputs/roborazzi/24-restore.png")
     }
 
     @Test fun diagnostics() = primary(Tab.Diagnostics, "15-diagnostics", view2(), UiState(tab = Tab.Diagnostics, diag = DIAG_ALL))

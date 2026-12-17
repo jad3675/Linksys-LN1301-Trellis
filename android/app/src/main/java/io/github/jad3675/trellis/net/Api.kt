@@ -142,6 +142,31 @@ class TrellisApi(host: String, isTrusted: (String) -> Boolean) {
     suspend fun applyPlan(): WifiView = call("POST", "/api/wifi/plan/apply", null, WifiView.serializer())!!
     suspend fun dismissPlan(): WifiView = call("DELETE", "/api/wifi/plan", null, WifiView.serializer())!!
     suspend fun applyBackhaul(): WifiView = call("POST", "/api/wifi/backhaul/apply", null, WifiView.serializer())!!
+    suspend fun resetPower(): WifiView = call("POST", "/api/wifi/power/reset", null, WifiView.serializer())!!
+
+    suspend fun history(): HistoryList = call("GET", "/api/history", null, HistoryList.serializer())!!
+    suspend fun restore(v: Long, dry: Boolean): RestorePreview =
+        call("POST", "/api/history/$v/restore" + if (dry) "?dry=1" else "", null, RestorePreview.serializer())!!
+    /** The exported configuration, as the server wrote it (a full backup). */
+    suspend fun exportConfig(): String = withContext(Dispatchers.IO) {
+        val req = Request.Builder().url(base.newBuilder().encodedPath("/api/config/export").build()).get().header("X-Trellis", "1").build()
+        client.newCall(req).execute().use { resp ->
+            val text = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) {
+                val msg = runCatching { TrellisJson.decodeFromString(ErrorBody.serializer(), text).error }
+                    .getOrNull().takeUnless { it.isNullOrBlank() } ?: "HTTP ${resp.code}"
+                throw ApiException(resp.code, msg)
+            }
+            text
+        }
+    }
+    suspend fun importConfig(doc: String, dry: Boolean): RestorePreview =
+        call("POST", "/api/config/import" + if (dry) "?dry=1" else "", doc, RestorePreview.serializer())!!
+
+    suspend fun alerts(): AlertsView = call("GET", "/api/alerts", null, AlertsView.serializer())!!
+    suspend fun saveAlerts(list: List<AlertTarget>): AlertsView =
+        call("PUT", "/api/alerts", enc(AlertsSave.serializer(), AlertsSave(list)), AlertsView.serializer())!!
+    suspend fun testAlert(t: AlertTarget) { send("POST", "/api/alerts/test", enc(AlertTarget.serializer(), t)) }
     suspend fun events(): List<Event> = call("GET", "/api/events", null, EventList.serializer())!!.events
 
     /** History of [node] ("" = the node answering) for range "1h" or "24h". */

@@ -127,18 +127,20 @@ fun PrimaryScreen(view: DashboardView, state: UiState, vm: AppViewModel, snackba
                 Tab.Overview -> OverviewTab(view, state.events, vm, state.wifi)
                 Tab.Clients -> ClientsTab(state.clients, vm)
                 Tab.Radios -> RadiosTab(state.wifi, vm)
+                Tab.Alerts -> AlertsTab(state.alerts, vm)
                 Tab.Nodes -> NodesTab(view, vm, state.diag)
                 Tab.Graphs -> GraphsTab(view, state, vm)
                 Tab.More -> MoreTab(vm)
                 Tab.Events -> EventsTab(state.events)
                 Tab.Wifi -> WifiTab(view, vm)
-                Tab.Settings -> SettingsTab(view, vm)
+                Tab.Settings -> SettingsTab(view, vm, state.history)
                 Tab.Snmp -> SnmpTab(view, state.trapTest, vm)
                 Tab.Firmware -> FirmwareTab(view, state, vm)
                 Tab.Diagnostics -> DiagnosticsTab(view, state.diag, vm::saveDiag)
                 Tab.Account -> AccountTab(vm, state.theme)
             }
         }
+        state.pendingRestore?.let { p -> RestoreDialog(p, vm) }
         state.clientMac?.let { mac ->
             ClientSheet(mac, state.clientDetail, { id -> view.nodes.find { it.id == id }?.name ?: id.take(8) }, vm::closeClient)
         }
@@ -353,7 +355,7 @@ private fun Toggle(label: String, value: Boolean, onChange: (Boolean) -> Unit) {
 // ------------------------------------------------------------------ settings
 
 @Composable
-private fun SettingsTab(view: DashboardView, vm: AppViewModel) {
+private fun SettingsTab(view: DashboardView, vm: AppViewModel, history: List<io.github.jad3675.trellis.net.HistEntry>?) {
     val c = view.cluster
     var name by remember(c.version) { mutableStateOf(c.name) }
     var country by remember(c.version) { mutableStateOf(c.country) }
@@ -420,6 +422,7 @@ private fun SettingsTab(view: DashboardView, vm: AppViewModel) {
             onClick = { if (backhaulChanged) confirmBackhaul = true else vm.saveSettings(request()) },
             modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
         ) { Text("Save") }
+        HistoryCard(history, vm)
     }
     if (confirmBackhaul) Confirm(
         "Change the mesh backhaul?",

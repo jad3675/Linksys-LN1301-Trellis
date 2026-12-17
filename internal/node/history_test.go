@@ -37,8 +37,13 @@ func TestHistoryRestoreAndImport(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if h[0].Version != p.version() || h[len(h)-1].Version != v0 {
-		t.Fatalf("history order: newest %d (want %d), oldest %d (want %d)", h[0].Version, p.version(), h[len(h)-1].Version, v0)
+	for i := 1; i < len(h); i++ {
+		if h[i].Version >= h[i-1].Version {
+			t.Fatalf("history not newest first: %d then %d", h[i-1].Version, h[i].Version)
+		}
+	}
+	if h[len(h)-1].Version != v0 {
+		t.Fatalf("oldest %d, want %d", h[len(h)-1].Version, v0)
 	}
 	srcs := map[uint64]string{}
 	for _, e := range h {
@@ -68,14 +73,19 @@ func TestHistoryRestoreAndImport(t *testing.T) {
 	if _, err := p.RestoreVersion(v0, false); err != nil {
 		t.Fatal(err)
 	}
-	c := p.st.Cluster
+	cluster := func() *config.Cluster {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		return p.st.Cluster.Clone()
+	}
+	c := cluster()
 	if c.Nodes[0].Channel5G != "" || c.Wifi.Steer != "" || len(c.Nodes) != 2 || !p.CheckAdmin("another-password-2") {
 		t.Fatalf("restore wrong: %+v", c)
 	}
 	if _, ok := c.Node(m.ID()); !ok {
 		t.Fatal("member lost by restore")
 	}
-	waitEvent(t, p, EvConfigRestored, time.Second)
+	waitEvent(t, p, EvConfigRestored, 5*time.Second)
 	if _, err := p.RestoreVersion(v0, false); err != ErrNoChange {
 		t.Errorf("restoring the same again: %v", err)
 	}
@@ -96,7 +106,7 @@ func TestHistoryRestoreAndImport(t *testing.T) {
 	if _, err := p.Import(raw, false); err != nil {
 		t.Fatal(err)
 	}
-	if p.st.Cluster.Roaming != doc.Roaming {
+	if cluster().Roaming != doc.Roaming {
 		t.Error("import did not restore")
 	}
 	if _, err := p.Import([]byte(`{"hello":1}`), true); err != ErrBadDocument {

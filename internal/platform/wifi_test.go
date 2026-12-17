@@ -1,0 +1,139 @@
+package platform
+
+import (
+	"os"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestParseSurveyDumpRealMesh(t *testing.T) {
+	b, err := os.ReadFile("testdata/survey_mesh.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sv := ParseSurveyDump(string(b))
+	if len(sv) != 20 {
+		t.Fatalf("got %d entries", len(sv))
+	}
+	var use *Survey
+	for i := range sv {
+		if sv[i].InUse {
+			use = &sv[i]
+		}
+	}
+	if use == nil || use.Freq != 5745 || use.Active != 44778577 || use.Busy != 6907571 || use.Rx != 1028534 || use.Tx != 2736308 {
+		t.Fatalf("in-use entry wrong: %+v", use)
+	}
+	if sv[0].Freq != 5500 || sv[0].Active != 150 || sv[0].Busy != 4 || sv[0].InUse {
+		t.Errorf("first entry wrong: %+v", sv[0])
+	}
+}
+
+func TestParseHostapdClientsReal(t *testing.T) {
+	b, err := os.ReadFile("testdata/get_clients.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cs := ParseHostapdClients(string(b))
+	if len(cs) != 4 {
+		t.Fatalf("got %d clients", len(cs))
+	}
+	for mac, c := range cs {
+		if !c.Caps.BTM || !c.Caps.Beacon || !c.Caps.NR {
+			t.Errorf("%s: all four clients advertise 802.11k/v: %+v", mac, c.Caps)
+		}
+	}
+	weak := cs["08:7c:39:e1:7f:05"]
+	if weak.Caps.HE || !weak.Caps.VHT || weak.Caps.Streams != 1 || weak.AirUs != 24999278+21169585 {
+		t.Errorf("08:7c:39 parsed wrong: %+v", weak)
+	}
+	if cs["8c:2a:85:e7:80:b8"].Caps.Streams != 2 || !cs["8c:2a:85:e7:80:b8"].Caps.HE {
+		t.Errorf("8c:2a:85 parsed wrong: %+v", cs["8c:2a:85:e7:80:b8"])
+	}
+}
+
+const scanOut = `BSS 11:22:33:44:55:66(on tr-c6dd71-0)
+	last seen: 1234.5s [boottime]
+	freq: 5180.0
+	beacon interval: 100 TUs
+	signal: -67.00 dBm
+	SSID: Neighbour
+	HT operation:
+		 * primary channel: 36
+		 * secondary channel offset: above
+		 * STA channel width: any
+	VHT operation:
+		 * channel width: 1 (80 MHz)
+		 * center freq segment 1: 42
+BSS aa:bb:cc:dd:ee:ff(on tr-c6dd71-0)
+	freq: 5260
+	signal: -81.00 dBm
+	SSID:
+	HT operation:
+		 * primary channel: 52
+		 * secondary channel offset: no secondary
+BSS 02:11:22:33:44:55(on tr-c6dd71-0)
+	freq: 5745
+	signal: -40.00 dBm
+	MESH ID: trellis
+`
+
+func TestParseScan(t *testing.T) {
+	res := ParseScan(scanOut)
+	if len(res) != 3 {
+		t.Fatalf("got %d", len(res))
+	}
+	// Sorted strongest first.
+	if !res[0].Mesh || res[0].Channel != 149 || res[0].SSID != "trellis" {
+		t.Errorf("mesh entry wrong: %+v", res[0])
+	}
+	if res[1].BSSID != "11:22:33:44:55:66" || res[1].Channel != 36 || res[1].Width != 80 || res[1].Signal != -67 || res[1].SSID != "Neighbour" {
+		t.Errorf("neighbour wrong: %+v", res[1])
+	}
+	if res[2].Width != 20 || res[2].Channel != 52 || res[2].SSID != "" {
+		t.Errorf("hidden 20 MHz wrong: %+v", res[2])
+	}
+}
+
+func TestHostapdEvents(t *testing.T) {
+	ev := `{ "probe": {
+	"address": "AA:BB:CC:00:00:01",
+	"target": "ff:ff:ff:ff:ff:ff",
+	"signal": -61,
+	"freq": 5240
+} }
+{ "beacon-report": { "address": "aa:bb:cc:00:00:01", "op-class": 115, "channel": 48, "rcpi": 100, "rsni": 40, "bssid": "02:00:00:00:01:05" } }
+{ "beacon-report": { "address": "aa:bb:cc:00:00:01", "rcpi": 255, "bssid": "02:00:00:00:01:06" } }
+{ "probe": { "address": "not-a-mac", "signal": -50 } }
+`
+	hw := newHapdWatch()
+	now := time.Now()
+	parseEvents(strings.NewReader(ev), func(e hapdEvent) { hw.record("tr-x-0", e, now) })
+	hs, bs := hw.snapshot(now.Add(5 * time.Second))
+	if len(hs) != 1 || hs[0].MAC != "aa:bb:cc:00:00:01" || hs[0].Signal != -61 || hs[0].Freq != 5240 || hs[0].Age != 5 {
+		t.Errorf("heard wrong: %+v", hs)
+	}
+	if len(bs) != 1 || bs[0].BSSID != "02:00:00:00:01:05" || bs[0].Signal != -60 {
+		t.Errorf("beacons wrong: %+v", bs)
+	}
+	if hs, _ := hw.snapshot(now.Add(2 * time.Minute)); len(hs) != 0 {
+		t.Errorf("heard entries should expire: %+v", hs)
+	}
+}
+
+func TestNREntryValidation(t *testing.T) {
+	good := NREntry{BSSID: "02:00:00:00:01:05", SSID: "home", NR: "020000000105ef0900007309060300"}
+	if !good.Valid() {
+		t.Error("valid entry rejected")
+	}
+	for _, e := range []NREntry{
+		{BSSID: "02:00:00:00:01:05", SSID: "", NR: good.NR},
+		{BSSID: "bad", SSID: "home", NR: good.NR},
+		{BSSID: good.BSSID, SSID: "home", NR: "zz"},
+	} {
+		if e.Valid() {
+			t.Errorf("invalid entry accepted: %+v", e)
+		}
+	}
+}

@@ -46,6 +46,16 @@ type System interface {
 	Diag(ctx context.Context) []platform.DiagFile
 	// ClockSynced reports whether the kernel considers the clock set by NTP.
 	ClockSynced() bool
+
+	// Radio management.
+	SetNeighbors(ifname string, list []platform.NREntry) error
+	BSSTransition(ifname, mac string, nrs []string) error
+	BeaconRequest(ifname, mac string, opClass, ch int, ssid string) error
+	Scan(ifname string, ap bool) ([]platform.ScanBSS, []platform.Survey, error)
+	SwitchChannel(ifname string, sw platform.ChanSwitch) error
+	// ApplyQuiet commits like Apply without restarting the radios, after
+	// they were moved live by SwitchChannel.
+	ApplyQuiet(script string, keys []string) (*platform.ApplyResult, error)
 }
 
 // Discovery is the beacon transport.
@@ -203,6 +213,10 @@ type Agent struct {
 	// diagMu allows one diagnostic collection at a time; each runs a few
 	// dozen commands and there is no reason to run two.
 	diagMu sync.Mutex
+
+	wf       wifiState      // radio management, guarded by mu
+	hkick    chan struct{}  // wakes the health loop early
+	lastGood *render.Output // last render applied without error
 }
 
 // New loads state and identity. It does not start anything.
@@ -251,6 +265,7 @@ func New(opt Options) (*Agent, error) {
 		reboots: map[string]bool{},
 		notify:  make(chan struct{}),
 		kick:    make(chan struct{}, 1),
+		hkick:   make(chan struct{}, 1),
 		clients: map[string]*http.Client{},
 		logged:  map[string]time.Time{},
 	}

@@ -2,6 +2,8 @@ package platform
 
 import (
 	"bytes"
+	"crypto/md5"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -69,6 +71,54 @@ type ApplyResult struct {
 // keys == nil means "do not manage authorized_keys" (a seeking node keeps
 // whatever access the stock image allows).
 func (p *Platform) Apply(script string, keys []string) (*ApplyResult, error) {
+	return p.apply(script, keys, false)
+}
+
+// ApplyQuiet commits like Apply but does not reload: the caller moved the
+// radios live with channel switch announcements and only the stored
+// channel is catching up. reload_config's checksum for the wireless package
+// is refreshed so a later, unrelated reload does not restart the radios
+// for this either; the radios read the stored channel on their next
+// restart and land where they already are.
+func (p *Platform) ApplyQuiet(script string, keys []string) (*ApplyResult, error) {
+	res, err := p.apply(script, keys, true)
+	if err != nil || res == nil || !res.Changed {
+		return res, err
+	}
+	p.refreshReloadSum("wireless")
+	return res, nil
+}
+
+const reloadSums = "var/run/config.md5"
+
+// refreshReloadSum updates reload_config's record of a package, which is
+// the md5 of `uci show <pkg>` stored against /var/run/config.check/<pkg>.
+func (p *Platform) refreshReloadSum(pkg string) {
+	b, err := p.readFile(reloadSums)
+	if err != nil {
+		return
+	}
+	show, err := p.run("", "uci", "show", pkg)
+	if err != nil {
+		return
+	}
+	sum := md5.Sum([]byte(show))
+	want := "/var/run/config.check/" + pkg
+	lines := strings.Split(strings.TrimRight(string(b), "\n"), "\n")
+	found := false
+	for i, l := range lines {
+		if f := strings.Fields(l); len(f) == 2 && f[1] == want {
+			lines[i] = hex.EncodeToString(sum[:]) + "  " + want
+			found = true
+		}
+	}
+	if !found {
+		return
+	}
+	_ = writeAtomic(p.path(reloadSums), []byte(strings.Join(lines, "\n")+"\n"), 0o644)
+}
+
+func (p *Platform) apply(script string, keys []string, quiet bool) (*ApplyResult, error) {
 	// Only packages that exist are touched: `uci commit` fails on a missing
 	// one, and the renderer never writes to a package it could not read.
 	var present []string
@@ -127,7 +177,7 @@ func (p *Platform) Apply(script string, keys []string) (*ApplyResult, error) {
 			break
 		}
 	}
-	if res.Changed {
+	if res.Changed && !quiet {
 		if _, err := p.run("", "reload_config"); err != nil {
 			return res, fmt.Errorf("reload_config: %w", err)
 		}

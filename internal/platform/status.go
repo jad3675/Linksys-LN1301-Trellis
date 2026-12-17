@@ -53,6 +53,14 @@ type Client struct {
 	VLAN  int  `json:"vlan,omitempty"`
 	Speed int  `json:"speed,omitempty"` // port link speed, Mbit/s
 	Idle  bool `json:"idle,omitempty"`  // not seen by the bridge for 5 min
+
+	// From hostapd, Wi-Fi only.
+	Caps  *ClientCaps `json:"caps,omitempty"`
+	AirUs uint64      `json:"air_us,omitempty"` // airtime both ways since association
+	// AirCost is milliseconds of airtime per megabyte moved since the client
+	// associated: how expensive the client is for everyone else on the radio.
+	// Unset until it has moved at least a megabyte.
+	AirCost float64 `json:"air_cost,omitempty"`
 }
 
 // IfaceRadio is the live channel state of one interface.
@@ -66,6 +74,11 @@ type IfaceRadio struct {
 	Width   int    `json:"width,omitempty"`
 	Up      bool   `json:"up"`
 	Clients int    `json:"clients"`
+	// Air is the channel counters of the current channel; Util is derived
+	// from two samples of it.
+	Air  *Air     `json:"air,omitempty"`
+	Util *Util    `json:"util,omitempty"`
+	NR   *NREntry `json:"nr,omitempty"` // own 802.11k neighbour entry (APs)
 }
 
 // Rate is a derived throughput.
@@ -96,6 +109,8 @@ type Status struct {
 	Neighbors []Neighbor   `json:"neighbors,omitempty"`
 	Clients   []Client     `json:"clients,omitempty"`
 	Ifaces    []IfaceRadio `json:"ifaces,omitempty"`
+	Heard     []Heard      `json:"heard,omitempty"`
+	Beacons   []BeaconSeen `json:"beacons,omitempty"`
 
 	// Wired-client inputs, used locally by the agent.
 	FDB        []FDBEntry     `json:"-"`
@@ -208,11 +223,35 @@ func (p *Platform) CollectStatus(ports, ifnames []string, meshIf string) *Status
 		cs := p.clients(ifn)
 		ir := p.ifaceRadio(ifn)
 		ir.Clients = len(cs)
+		ir.Air = p.air(ifn)
+		ir.NR = p.ownNeighbor(ifn)
+		if hc := p.hostapdClients(ifn); hc != nil {
+			for i := range cs {
+				h, ok := hc[cs[i].MAC]
+				if !ok {
+					continue
+				}
+				caps := h.Caps
+				cs[i].Caps, cs[i].AirUs = &caps, h.AirUs
+				if mb := float64(cs[i].TxBytes+cs[i].RxBytes) / 1e6; mb >= 1 && h.AirUs > 0 {
+					cs[i].AirCost = float64(h.AirUs) / 1000 / mb
+				}
+			}
+		}
 		st.Clients = append(st.Clients, cs...)
 		st.Ifaces = append(st.Ifaces, ir)
 	}
 	if meshIf != "" {
-		st.Ifaces = append(st.Ifaces, p.ifaceRadio(meshIf))
+		ir := p.ifaceRadio(meshIf)
+		ir.Air = p.air(meshIf)
+		st.Ifaces = append(st.Ifaces, ir)
+	}
+	if p.Root == "/" {
+		if p.hw == nil {
+			p.hw = newHapdWatch()
+		}
+		p.hw.ensure(ifnames)
+		st.Heard, st.Beacons = p.hw.snapshot(time.Now())
 	}
 	st.Counters = map[string]Counter{}
 	devs := append(append([]string{}, ifnames...), ports...)

@@ -96,6 +96,8 @@ const state = {
   clientKind: 'all', firmware: null, upload: null,
   diag: null, // node ID, 'all' or 'self' while a bundle is being collected
   fwPlan: null, // { when: 'now'|'later', at: 'YYYY-MM-DDTHH:MM' } on the firmware tab
+  wifi: null, radioOpen: {}, radioFocus: '', // radios tab
+  clientMac: '', clientDetail: null, // client detail panel
 };
 
 function setMain(...kids) {
@@ -309,13 +311,14 @@ async function refresh() {
   if (state.dirty) return;
   state.tick++;
   const t = state.tab;
-  if (!['overview', 'nodes', 'clients', 'graphs', 'events', 'firmware'].includes(t)) return;
+  if (!['overview', 'nodes', 'clients', 'radio', 'graphs', 'events', 'firmware'].includes(t)) return;
   if (t === 'firmware' && state.upload) return; // keep the upload form steady
   if (t === 'graphs' && state.tick % 6) return; // history moves slowly: every 30 s
   try {
     state.view = await api('GET', '/api/view');
-    if (t === 'clients') state.clients = await api('GET', '/api/clients');
+    if (t === 'clients') { state.clients = await api('GET', '/api/clients'); await loadClientDetail(); }
     if (t === 'events' || t === 'overview') state.events = (await api('GET', '/api/events')).events;
+    if (t === 'radio' || (t === 'overview' && state.tick % 3 === 0)) await loadWifi();
     if (t === 'graphs') await loadMetrics();
     if (t === 'firmware') state.firmware = await api('GET', '/api/firmware');
     if (!state.dirty && state.tab === t) renderPrimary();
@@ -351,7 +354,7 @@ function renderPrimary() {
   $('#title').textContent = `Trellis · ${v.cluster.name}`;
   const banner = v.staging ? h('p', { class: 'notice' }, 'Backhaul change in progress: members switch first, then this node.') : null;
   const tabs = {
-    overview: overviewTab, nodes: nodesTab, clients: clientsTab, graphs: graphsTab, events: eventsTab,
+    overview: overviewTab, nodes: nodesTab, clients: clientsTab, radio: radioTab, graphs: graphsTab, events: eventsTab,
     wifi: wifiTab, settings: settingsTab, snmp: snmpTab, firmware: firmwareTab, account: accountTab,
   };
   setMain(banner, (tabs[state.tab] || overviewTab)());
@@ -604,10 +607,11 @@ function openTab(t) {
   state.dirty = false;
   renderPrimary();
   // Load the tab's data now rather than at the next tick.
-  if (t === 'clients' || t === 'graphs' || t === 'events' || t === 'overview' || t === 'firmware') {
+  if (t === 'clients' || t === 'graphs' || t === 'events' || t === 'overview' || t === 'firmware' || t === 'radio') {
     (async () => {
       try {
-        if (t === 'clients') state.clients = await api('GET', '/api/clients');
+        if (t === 'clients') { state.clients = await api('GET', '/api/clients'); await loadClientDetail(); }
+        if (t === 'radio' || t === 'overview') await loadWifi();
         if (t === 'events' || t === 'overview') state.events = (await api('GET', '/api/events')).events;
         if (t === 'graphs') await loadMetrics();
         if (t === 'firmware') state.firmware = await api('GET', '/api/firmware');
@@ -816,6 +820,14 @@ function chartsFor(m, macNames) {
   if (S['mesh.tx']) bh.push({ name: 'Mesh out', pts: S['mesh.tx'] }, { name: 'Mesh in', pts: S['mesh.rx'] });
   if (S['wired.tx']) bh.push({ name: 'Wired out', pts: S['wired.tx'] }, { name: 'Wired in', pts: S['wired.rx'] });
   if (bh.length) out.push(lineChart({ ...base, title: 'Backhaul and wired', fmt: fmtBps, min: 0, series: bh }));
+  const air = pick(/^air\..*\.busy$/);
+  if (air.length) {
+    const label = (k) => (k.split('.')[1] === 'mesh' ? 'Backhaul' : bandName(k.split('.')[1]));
+    out.push(lineChart({ ...base, title: 'Airtime busy', fmt: (v) => `${Math.round(v)}%`, min: 0, max: 100, clamp: true,
+      series: air.map((k) => ({ name: label(k), pts: S[k] })) }));
+    out.push(lineChart({ ...base, title: 'Airtime used by other traffic and interference', fmt: (v) => `${Math.round(v)}%`, min: 0, max: 100, clamp: true,
+      series: air.map((k) => k.replace(/busy$/, 'other')).filter((k) => S[k]).map((k) => ({ name: label(k), pts: S[k] })) }));
+  }
   if (S.cpu || S.mem) {
     out.push(lineChart({ ...base, title: 'CPU and memory', fmt: (v) => `${Math.round(v)}%`, min: 0, max: 100,
       series: [S.cpu && { name: 'CPU', pts: S.cpu }, S.mem && { name: 'Memory', pts: S.mem }].filter(Boolean) }));
@@ -995,6 +1007,8 @@ function eventBadge(kind) {
     node_joined: ['Node joined', 'accent'], node_removed: ['Node removed', ''], primary_changed: ['Primary changed', 'accent'],
     upgrade_started: ['Upgrade started', 'accent'], node_upgraded: ['Node upgraded', 'ok'], upgrade_failed: ['Upgrade failed', 'bad'],
     upgrade_scheduled: ['Upgrade scheduled', 'accent'], upgrade_unscheduled: ['Schedule cancelled', 'warn'],
+    survey_done: ['Survey done', 'accent'], channel_plan_applied: ['Channels changed', 'accent'], radar_detected: ['Radar', 'warn'],
+    backhaul_channel_changed: ['Backhaul channel', 'accent'],
   }[kind] || [kind, ''];
   return h('span', { class: 'badge ' + m[1] }, m[0]);
 }
@@ -1025,6 +1039,7 @@ function overviewTab() {
       tile('Weakest mesh link', worst ? `${Math.round(worst.tq / 255 * 100)}%` : '-', worst ? `${nodeName(worst.a)} / ${nodeName(worst.b)}${worst.signal ? `, ${worst.signal} dBm` : ''}` : 'no mesh links'),
       tile('Events (24 h)', String(day.length), day.length ? `latest: ${day[0].kind.replace('_', ' ')}` : 'quiet'),
       tile('Config', `v${v.cluster.version}`, v.staging ? 'rolling out' : 'applied')),
+    state.wifi && !state.wifi.error ? insightsPanel(state.wifi.insights.filter((i) => i.level === 'warn'), 3) : null,
     topology(v),
     sel ? nodeDetail(sel) : null,
     h('div', { class: 'panel' }, h('h3', {}, 'Recent events'),
@@ -1066,6 +1081,7 @@ function clientsTab() {
     ['traffic', 'Traffic now', (c) => (c.tx_bps || 0) + (c.rx_bps || 0)],
     ['connected', 'Connected', (c) => c.connected || 0],
     ['roams', 'Roams (24 h)', (c) => c.roams || 0],
+    ['air', 'Airtime / MB', (c) => c.air_cost || 0],
   ];
   const f = state.clientFilter.toLowerCase();
   const kind = state.clientKind;
@@ -1081,28 +1097,32 @@ function clientsTab() {
   filter.id = 'cfilter';
   const head = h('tr', {}, cols.map(([k, label]) => h('th', {
     class: sort.key === k ? 'sorted' : '',
-    onclick: () => { state.clientSort = { key: k, dir: sort.key === k ? -sort.dir : (k === 'signal' || k === 'rate' || k === 'traffic' || k === 'roams' ? -1 : 1) }; renderPrimary(); },
+    onclick: () => { state.clientSort = { key: k, dir: sort.key === k ? -sort.dir : (k === 'signal' || k === 'rate' || k === 'traffic' || k === 'roams' || k === 'air' ? -1 : 1) }; renderPrimary(); },
   }, label, sort.key === k ? (sort.dir > 0 ? ' ▲' : ' ▼') : '')));
-  const body = rows.map((c) => h('tr', {},
+  const open = async (c) => { state.clientMac = c.mac; state.clientDetail = null; renderPrimary(); await loadClientDetail(); if (state.tab === 'clients') renderPrimary(); window.scrollTo({ top: 0, behavior: 'smooth' }); };
+  const stickyBadge = (c) => (c.steer && c.steer.sticky ? h('span', { class: 'badge warn', title: c.steer.target ? `${nodeName(c.steer.target.node)} hears it at about ${c.steer.target.signal} dBm` : 'weak signal for a while' }, 'sticky') : null);
+  const body = rows.map((c) => h('tr', { class: 'click' + (state.clientMac === c.mac ? ' sel' : ''), onclick: () => open(c) },
     h('td', {}, c.hostname ? [c.hostname, h('div', { class: 'small muted mono' }, c.mac)] : h('span', { class: 'mono' }, c.mac)),
     h('td', {}, c.ip || h('span', { class: 'muted' }, '-')),
     h('td', {}, c.node_name),
     h('td', {}, connCell(c)),
-    h('td', {}, c.wired ? h('span', { class: 'muted' }, '-') : [sigBar(c.signal), `${c.signal || '-'} dBm`]),
+    h('td', {}, c.wired ? h('span', { class: 'muted' }, '-') : [sigBar(c.signal), `${c.signal || '-'} dBm`, stickyBadge(c)]),
     h('td', {}, c.tx_rate ? `${Math.round(c.tx_rate)} / ${Math.round(c.rx_rate || 0)} Mb/s` : h('span', { class: 'muted' }, '-')),
     h('td', {}, c.wired ? h('span', { class: 'muted' }, 'n/a') : [`↓ ${fmtBps(c.tx_bps)}`, h('div', { class: 'small muted' }, `↑ ${fmtBps(c.rx_bps)}`)]),
     h('td', {}, c.idle ? h('span', { class: 'badge' }, `idle ${fmtAgoMs(c.inactive)}`) : fmtDur(c.connected)),
-    h('td', {}, String(c.roams || 0))));
+    h('td', {}, String(c.roams || 0)),
+    h('td', {}, c.air_cost ? `${Math.round(c.air_cost)} ms` : h('span', { class: 'muted' }, '-'))));
   const roams = (data.roams || []).slice(0, 30);
   const who = (mac) => { const c = data.clients.find((x) => x.mac === mac); return c && c.hostname ? `${c.hostname} (${mac})` : mac; };
   return h('div', {},
+    clientDetailPanel(),
     h('div', { class: 'toolbar' }, filter,
       h('span', { class: 'seg' }, [['all', 'All'], ['wifi', 'Wi-Fi'], ['wired', 'Wired']].map(([k, label]) =>
         h('button', { class: kind === k ? 'on' : '', onclick: () => { state.clientKind = k; renderPrimary(); } }, label))),
       h('span', { class: 'muted small' }, `${rows.length} of ${data.clients.length} clients`)),
     h('div', { class: 'panel scroll' }, h('table', { class: 'data' }, h('thead', {}, head), h('tbody', {}, body)),
       rows.length ? null : h('p', { class: 'muted small' }, 'No clients.')),
-    h('p', { class: 'muted small' }, 'IP addresses and names are learned from each client\'s own ARP and DHCP traffic, so a client may show no IP until it renews or talks to the network. PHY rate is towards / from the client. Wired devices are those on a node\'s edge ports (ports leading to neither your router nor another node); a device behind a switch shared with another node is not listed. Wired traffic is not counted per device; see the node\'s graphs for port totals.'),
+    h('p', { class: 'muted small' }, 'IP addresses and names are learned from each client\'s own ARP and DHCP traffic, so a client may show no IP until it renews or talks to the network. PHY rate is towards / from the client. Airtime per MB is how long the radio spent on the client for each megabyte moved since it connected: slow, distant clients cost everyone else airtime. Click a client for its history. Wired devices are those on a node\'s edge ports (ports leading to neither your router nor another node); a device behind a switch shared with another node is not listed. Wired traffic is not counted per device; see the node\'s graphs for port totals.'),
     h('div', { class: 'panel' }, h('h3', {}, 'Recent roams'),
       roams.length ? h('table', {}, h('tbody', {}, roams.map((r) => h('tr', {},
         h('td', { class: 'small muted' }, new Date(r.at).toLocaleString()), h('td', {}, who(r.mac)),
@@ -1453,3 +1473,314 @@ function whenPicker(f) {
 }
 
 boot();
+
+// ------------------------------------------------------------------ radios
+
+async function loadWifi() {
+  try { state.wifi = await api('GET', '/api/wifi'); } catch (e) { state.wifi = { error: e.message }; }
+}
+
+function insightAction(a) {
+  if (!a) return null;
+  const go = (label, fn) => h('button', { onclick: fn }, label);
+  if (a === 'survey') return go('Survey', () => openTab('radio'));
+  if (a === 'plan' || a === 'backhaul') return go('Review', () => openTab('radio'));
+  if (a === 'settings') return go('Settings', () => { state.radioFocus = 'settings'; openTab('radio'); });
+  if (a === 'clients') return go('Clients', () => { state.clientKind = 'wifi'; state.clientSort = { key: 'signal', dir: 1 }; openTab('clients'); });
+  if (a.startsWith('client:')) return go('Client', () => { state.clientMac = a.slice(7); openTab('clients'); });
+  if (a.startsWith('node:')) return go('Node', () => { state.selNode = a.slice(5); openTab('overview'); });
+  return null;
+}
+
+function insightsPanel(list, limit) {
+  if (!list || !list.length) return null;
+  const shown = limit ? list.slice(0, limit) : list;
+  return h('div', { class: 'panel' }, h('h3', {}, 'Insights'),
+    h('div', { class: 'insights' }, shown.map((i) => h('div', { class: 'insight ' + i.level },
+      h('div', { class: 'body' }, h('div', { class: 'heading' }, i.title), i.detail ? h('div', { class: 'small muted' }, i.detail) : null),
+      insightAction(i.action)))),
+    limit && list.length > limit ? h('div', { class: 'btns' }, h('button', { onclick: () => openTab('radio') }, `All ${list.length} insights`)) : null);
+}
+
+// airBar shows a radio's busy share split into its own traffic and the rest.
+function airBar(u) {
+  if (!u) return h('span', { class: 'muted small' }, 'measuring…');
+  const self = Math.max(0, Math.min(100, u.self)), other = Math.max(0, Math.min(100 - self, u.other));
+  return h('span', { class: 'air', title: `${u.busy}% busy: ${u.self}% this radio, ${u.other}% other traffic and interference` },
+    h('span', { class: 'airbar' }, h('span', { class: 'own', style: `width:${self}%` }), h('span', { class: 'oth', style: `width:${other}%` })),
+    h('span', { class: 'small' }, `${Math.round(u.busy)}%`), h('span', { class: 'small muted' }, ` (${Math.round(u.other)}% other)`));
+}
+
+// busyChart draws the busy share of each channel measured in the survey.
+function busyChart(busy, current) {
+  if (!busy || !busy.length) return null;
+  const top = Math.min(100, Math.max(20, Math.ceil(Math.max(...busy.map((b) => b.busy)) / 10) * 10));
+  const L = 30, W = L + Math.max(160, busy.length * 26), H = 60, bw = (W - L) / busy.length;
+  return s('svg', { viewBox: `0 0 ${W} ${H + 14}`, width: W, height: H + 14, class: 'busy', role: 'img', 'aria-label': 'Busy share per channel' },
+    s('text', { x: 0, y: 9, class: 'axis' }, `${top}%`), s('text', { x: 0, y: H, class: 'axis' }, '0%'),
+    s('line', { x1: L, x2: W, y1: 1, y2: 1, class: 'grid' }),
+    busy.flatMap((b, i) => {
+      const x0 = L + i * bw;
+      const bh = Math.max(1, Math.min(top, b.busy) / top * H);
+      return [
+        s('rect', { x: x0 + 2, y: H - bh, width: bw - 4, height: bh, rx: 2, fill: b.channel === current ? 'var(--accent)' : b.busy >= 40 ? 'var(--warn)' : 'var(--muted)' },
+          s('title', {}, `channel ${b.channel}: ${b.busy}% busy`)),
+        s('text', { x: x0 + bw / 2, y: H + 11, 'text-anchor': 'middle', class: 'axis' }, String(b.channel)),
+      ];
+    }));
+}
+
+function radioLabel(r) {
+  return r.role === 'mesh' ? 'Backhaul' : bandName(r.band);
+}
+
+function nodeRadiosPanel(n) {
+  const open = state.radioOpen[n.node];
+  const rows = n.radios.map((r) => h('tr', {},
+    h('td', {}, radioLabel(r)),
+    h('td', {}, r.channel ? String(r.channel) : '-', r.width ? h('span', { class: 'small muted' }, ` · ${r.width} MHz`) : null, r.dfs ? h('span', { class: 'badge' }, 'DFS') : null),
+    h('td', {}, r.role === 'mesh' ? h('span', { class: 'muted' }, '-') : String(r.clients)),
+    h('td', {}, airBar(r.util)),
+    h('td', {}, r.error ? h('span', { class: 'error small', title: r.error }, 'scan failed')
+      : r.busy || r.nets_all ? `${r.nets_all} network${r.nets_all === 1 ? '' : 's'}` : h('span', { class: 'muted small' }, 'not surveyed'))));
+  const detail = open ? n.radios.filter((r) => r.busy || (r.nets && r.nets.length)).map((r) => h('div', { class: 'survey' },
+    h('div', { class: 'heading' }, `${radioLabel(r)} survey`),
+    busyChart(r.busy, r.channel),
+    r.nets && r.nets.length ? h('table', { class: 'data' },
+      h('thead', {}, h('tr', {}, ['Network', 'Channel', 'Width', 'Signal'].map((x) => h('th', {}, x)))),
+      h('tbody', {}, r.nets.map((x) => h('tr', {},
+        h('td', {}, x.ssid || h('span', { class: 'muted' }, 'hidden'), h('div', { class: 'small muted mono' }, x.bssid)),
+        h('td', {}, String(x.channel)), h('td', {}, `${x.width} MHz`),
+        h('td', {}, sigBar(x.signal), `${x.signal} dBm`)))))
+      : h('p', { class: 'muted small' }, 'No other networks heard.'),
+    r.nets_all > (r.nets || []).length ? h('p', { class: 'muted small' }, `Showing the ${r.nets.length} strongest of ${r.nets_all}.`) : null)) : null;
+  return h('div', { class: 'panel' },
+    h('h3', {}, n.name, n.online ? null : h('span', { class: 'badge bad' }, 'offline'),
+      ...(n.radar || []).map((ch) => h('span', { class: 'badge warn', title: 'Radar was detected here; the planner avoids this channel for a week' }, `radar ch ${ch}`))),
+    n.radios.length ? h('div', { class: 'scroll' }, h('table', { class: 'data' },
+      h('thead', {}, h('tr', {}, ['Radio', 'Channel', 'Clients', 'Airtime busy', 'Last survey'].map((x) => h('th', {}, x)))),
+      h('tbody', {}, rows))) : h('p', { class: 'muted small' }, 'No radio data.'),
+    n.radios.some((r) => r.busy || (r.nets && r.nets.length))
+      ? h('div', { class: 'btns' }, h('button', { onclick: () => { state.radioOpen[n.node] = !open; renderPrimary(); } }, open ? 'Hide survey' : 'Show survey'))
+      : null,
+    detail);
+}
+
+function surveyPanel(w) {
+  const sv = w.survey;
+  let status;
+  if (sv.running) {
+    status = h('p', {}, h('span', { class: 'badge accent' }, 'surveying'),
+      ` ${sv.current ? `Scanning ${sv.current}` : 'Starting'} · ${sv.done} of ${sv.total} done`,
+      sv.failed && sv.failed.length ? h('span', { class: 'small muted' }, ` · skipped: ${sv.failed.join(', ')}`) : null);
+  } else {
+    status = h('p', { class: 'small muted' }, sv.last && !sv.last.startsWith('0001') ? `Last survey ${new Date(sv.last).toLocaleString()}.` : 'No survey yet.');
+  }
+  return h('div', { class: 'panel' }, h('h3', {}, 'Channel survey'),
+    h('p', { class: 'small muted' }, 'Each node in turn scans its client radios for a few seconds to see the networks around it and how busy each channel is. Clients may notice a short pause.',
+      w.settings.scan_backhaul ? ' The backhaul radio is included, which interrupts that node\'s mesh links briefly.' : ''),
+    status,
+    h('div', { class: 'btns' }, h('button', {
+      class: 'primary', disabled: sv.running,
+      onclick: async () => { try { state.wifi = await api('POST', '/api/wifi/survey'); renderPrimary(); } catch (e) { toast(e.message); } },
+    }, 'Survey now')));
+}
+
+function qualText(q) {
+  if (!q) return '-';
+  const parts = [`${q.networks} network${q.networks === 1 ? '' : 's'}${q.strong ? ` (${q.strong} strong)` : ''}`];
+  if (q.busy) parts.push(`${q.busy}% busy`);
+  if (q.shared) parts.push(`${q.shared} node${q.shared === 1 ? '' : 's'} sharing`);
+  return parts.join(' · ');
+}
+
+function planPanel(w) {
+  const p = w.plan;
+  if (!p) return null;
+  const moves = p.moves || [];
+  const dfs = moves.some((m) => m.dfs);
+  return h('div', { class: 'panel' }, h('h3', {}, 'Channel plan', p.worth ? h('span', { class: 'badge warn' }, 'improvement found') : null),
+    h('p', {}, p.summary),
+    moves.length ? h('div', { class: 'scroll' }, h('table', { class: 'data' },
+      h('thead', {}, h('tr', {}, ['Node', 'Radio', 'Channel', 'Now', 'After'].map((x) => h('th', {}, x)))),
+      h('tbody', {}, moves.map((m) => h('tr', {},
+        h('td', {}, m.node_name), h('td', {}, bandName(m.band)),
+        h('td', {}, `${m.from || 'auto'} → ${m.to}`, m.dfs ? h('span', { class: 'badge', title: 'Radar-shared channel: the radio listens for a minute before transmitting' }, 'DFS') : null),
+        h('td', { class: 'small' }, qualText(m.before)), h('td', { class: 'small' }, qualText(m.after))))))) : null,
+    dfs ? h('p', { class: 'small muted' }, 'DFS channels are shared with radar. A radio moving onto one listens for about a minute before it transmits, and moves away by itself if radar appears. Automatic nightly changes never pick them.') : null,
+    moves.length ? h('p', { class: 'small muted' }, 'Moves to a non-DFS channel are announced to connected clients, which follow without dropping. Other moves restart that radio for a few seconds.') : null,
+    moves.length ? h('div', { class: 'btns' },
+      h('button', {
+        class: 'primary',
+        onclick: async () => {
+          if (!confirm(`Apply ${moves.length} channel change${moves.length === 1 ? '' : 's'} now?`)) return;
+          try { state.wifi = await api('POST', '/api/wifi/plan/apply'); toast('Applied; nodes are moving'); refreshNow(); } catch (e) { toast(e.message); }
+        },
+      }, 'Apply plan'),
+      h('button', { onclick: async () => { try { state.wifi = await api('DELETE', '/api/wifi/plan'); renderPrimary(); } catch (e) { toast(e.message); } } }, 'Dismiss')) : null);
+}
+
+function backhaulPanel(w) {
+  const b = w.backhaul;
+  if (!b) return null;
+  return h('div', { class: 'panel' }, h('h3', {}, 'Backhaul channel', b.worth ? h('span', { class: 'badge accent' }, 'suggestion') : null),
+    h('p', {}, b.summary),
+    b.worth ? h('div', { class: 'btns' }, h('button', {
+      onclick: async () => {
+        if (!confirm(`Move the backhaul from channel ${b.current} to ${b.best}? This is a staged change: members move first, then this node. The mesh is briefly interrupted.`)) return;
+        try { state.wifi = await api('POST', '/api/wifi/backhaul/apply'); toast('Backhaul change started'); refreshNow(); } catch (e) { toast(e.message); }
+      },
+    }, `Move to channel ${b.best}`)) : null);
+}
+
+function outcomeBadge(o) {
+  const m = { moved: ['moved', 'ok'], elsewhere: ['moved elsewhere', 'ok'], stayed: ['ignored', 'warn'], pending: ['asked', 'accent'], observed: ['would ask', ''], left: ['disconnected', ''] }[o] || [o, ''];
+  return h('span', { class: 'badge ' + m[1] }, m[0]);
+}
+
+function steerRows(list, withClient) {
+  return h('table', { class: 'data' }, h('tbody', {}, list.map((a) => h('tr', {},
+    h('td', { class: 'small muted' }, new Date(a.at).toLocaleString()),
+    withClient ? h('td', {}, h('a', { href: '#', onclick: (e) => { e.preventDefault(); state.clientMac = a.mac; openTab('clients'); } }, a.name || a.mac)) : null,
+    h('td', {}, a.kind === 'band' ? `${bandName(a.from_band)} → ${bandName(a.to_band)} on ${a.from_name || nodeName(a.from_node)}`
+      : `${a.from_name || nodeName(a.from_node)} → ${a.to_name || nodeName(a.to_node)}`),
+    h('td', { class: 'small' }, `${a.signal} dBm → ≈ ${a.expected} dBm`),
+    h('td', {}, outcomeBadge(a.outcome))))));
+}
+
+function steeringPanel(w) {
+  const st = w.steering;
+  const mode = { off: 'Off', observe: 'Observe only', on: 'On' }[w.mode];
+  return h('div', { class: 'panel' }, h('h3', {}, 'Client steering', h('span', { class: 'badge ' + (w.mode === 'on' ? 'ok' : '') }, mode)),
+    h('p', { class: 'small muted' }, w.mode === 'observe'
+      ? 'Observe mode works out which clients it would ask to move, and records it, without asking them. It does ask sticky clients which nodes they can hear (an 802.11k measurement, which does not disturb them).'
+      : w.mode === 'on' ? 'Sticky clients that support 802.11v are asked, politely, to move to a node they hear better. Nobody is disconnected; a client that ignores requests is left alone for a day.'
+        : 'Steering is off.' + (w.roaming ? '' : ' Fast roaming (802.11k/v/r) is off too, and steering needs it.')),
+    h('div', { class: 'tiles' },
+      h('div', { class: 'tile' }, h('div', { class: 'lbl' }, 'Sticky now'), h('div', { class: 'big' }, String(st.sticky))),
+      h('div', { class: 'tile' }, h('div', { class: 'lbl' }, w.mode === 'observe' ? 'Would ask (24 h)' : 'Asked (24 h)'), h('div', { class: 'big' }, String(w.mode === 'observe' ? st.observed : st.asked))),
+      h('div', { class: 'tile' }, h('div', { class: 'lbl' }, 'Moved'), h('div', { class: 'big' }, String(st.moved))),
+      h('div', { class: 'tile' }, h('div', { class: 'lbl' }, 'Ignored'), h('div', { class: 'big' }, String(st.stayed)), st.wont_steer ? h('div', { class: 'small muted' }, `${st.wont_steer} left alone for now`) : null)),
+    w.recent.length ? h('div', { class: 'scroll' }, steerRows(w.recent, true)) : h('p', { class: 'muted small' }, 'No decisions yet.'));
+}
+
+function radioSettings(w) {
+  const f = { ...w.settings, roaming: w.roaming };
+  f.steer = f.steer || 'observe';
+  const err = h('p', { class: 'error' });
+  const mark = () => { state.dirty = true; };
+  const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || '';
+  const chk = (k, label, help) => h('label', { class: 'inline block' }, h('input', { type: 'checkbox', checked: !!f[k], onchange: (e) => { f[k] = e.target.checked; mark(); } }), label,
+    help ? h('div', { class: 'small muted' }, help) : null);
+  const seg = h('span', { class: 'seg' }, [['off', 'Off'], ['observe', 'Observe'], ['on', 'On']].map(([k, label]) =>
+    h('button', { type: 'button', class: f.steer === k ? 'on' : '', onclick: (e) => { f.steer = k; mark(); for (const b of e.target.parentNode.children) b.classList.toggle('on', b === e.target); } }, label)));
+  const sticky = h('input', { type: 'number', min: -90, max: -60, value: f.sticky_dbm || -75, oninput: (e) => { f.sticky_dbm = parseInt(e.target.value || '0', 10); mark(); } });
+  const nightlyOn = h('input', { type: 'checkbox', checked: !!f.survey_at, onchange: (e) => { f.survey_at = e.target.checked ? (time.value || '03:30') : ''; time.disabled = !e.target.checked; mark(); } });
+  const time = h('input', { type: 'time', value: f.survey_at || '03:30', disabled: !f.survey_at, onchange: (e) => { if (nightlyOn.checked) f.survey_at = e.target.value; mark(); } });
+  const panel = h('div', { class: 'panel', id: 'radio-settings' }, h('h3', {}, 'Settings'),
+    chk('roaming', 'Fast roaming (802.11k/v/r)', 'Clients learn the other nodes and move between them without re-authenticating. Steering and neighbour lists need it.'),
+    h('label', {}, 'Client steering'), seg,
+    h('div', { class: 'row' },
+      h('div', {}, h('label', {}, 'Sticky below (dBm)'), sticky),
+      h('div', {}, h('label', {}, ' '), chk('band_steer', 'Band steering', 'Also nudge strong 2.4 GHz clients that can use 5 GHz.'))),
+    h('label', {}, 'Nightly survey'),
+    h('div', { class: 'row' }, h('div', {}, h('label', { class: 'inline' }, nightlyOn, 'Survey every night at')), h('div', {}, time)),
+    h('p', { class: 'small muted' }, `Times are in ${tz || 'UTC'}. Needs the nodes' clocks set by NTP.`),
+    chk('auto_apply', 'Apply clear improvements automatically', 'Only after a nightly survey, and never onto a DFS channel. Anything else waits for you.'),
+    chk('scan_backhaul', 'Include the backhaul radio in surveys', 'Needed for a backhaul channel suggestion. Interrupts each node\'s mesh links for a few seconds while it scans.'),
+    err,
+    h('div', { class: 'btns' },
+      h('button', {
+        class: 'primary',
+        onclick: async () => {
+          err.textContent = '';
+          const body = { steer: f.steer, band_steer: !!f.band_steer, sticky_dbm: f.sticky_dbm === -75 ? 0 : f.sticky_dbm, survey_at: f.survey_at || '', tz: f.survey_at ? tz : '',
+            auto_apply: !!f.auto_apply, scan_backhaul: !!f.scan_backhaul, roaming: !!f.roaming };
+          try { state.wifi = await api('PUT', '/api/wifi', body); state.dirty = false; toast('Saved'); refreshNow(); } catch (e) { err.textContent = e.message; }
+        },
+      }, 'Save'),
+      h('button', { onclick: () => { state.dirty = false; renderPrimary(); } }, 'Discard changes')));
+  return panel;
+}
+
+function radioTab() {
+  const w = state.wifi;
+  if (!w) return h('p', { class: 'muted' }, 'Loading…');
+  if (w.error) return h('p', { class: 'error' }, w.error);
+  const out = h('div', {},
+    insightsPanel(w.insights),
+    planPanel(w),
+    h('div', { class: 'grid2' }, surveyPanel(w), backhaulPanel(w)),
+    h('h2', {}, 'Radios'),
+    h('div', { class: 'grid2' }, w.nodes.map(nodeRadiosPanel)),
+    h('p', { class: 'small muted' }, 'Airtime busy is the share of time the channel was in use over the last 10 seconds: by this radio (blue) and by everything else (amber), which includes other networks, interference and, on the backhaul, other nodes talking to each other.'),
+    steeringPanel(w),
+    radioSettings(w));
+  if (state.radioFocus === 'settings') {
+    state.radioFocus = '';
+    setTimeout(() => { const el = $('#radio-settings'); if (el) el.scrollIntoView({ behavior: 'smooth' }); }, 0);
+  }
+  return out;
+}
+
+// ------------------------------------------------------------------ client detail
+
+async function loadClientDetail() {
+  if (!state.clientMac) { state.clientDetail = null; return; }
+  try { state.clientDetail = await api('GET', `/api/clients/${encodeURIComponent(state.clientMac)}`); } catch (e) { state.clientDetail = { error: e.message, mac: state.clientMac }; }
+}
+
+function capBadges(c) {
+  const k = c.caps;
+  if (!k) return null;
+  const b = [];
+  if (k.he) b.push('Wi-Fi 6'); else if (k.vht) b.push('Wi-Fi 5'); else if (k.ht) b.push('Wi-Fi 4');
+  if (k.streams) b.push(`${k.streams}×${k.streams}`);
+  if (k.nr || k.beacon) b.push('11k');
+  if (k.btm) b.push('11v');
+  return b.map((x) => h('span', { class: 'badge' }, x));
+}
+
+function signalChart(samples) {
+  if (!samples || samples.length < 2) return h('p', { class: 'muted small' }, 'Signal history builds up while the client is connected (one point a minute).');
+  const t0 = new Date(samples[0].at).getTime(), t1 = new Date(samples[samples.length - 1].at).getTime();
+  const W = 600, H = 120, pad = 30;
+  const x = (t) => pad + (t - t0) / Math.max(1, t1 - t0) * (W - pad - 5);
+  const y = (v) => 5 + (-30 - v) / 65 * (H - 20);
+  const pts = samples.map((p) => `${x(new Date(p.at).getTime()).toFixed(1)},${y(Math.max(-95, Math.min(-30, p.signal))).toFixed(1)}`).join(' ');
+  const changes = samples.filter((p, i) => i > 0 && (p.node !== samples[i - 1].node || p.band !== samples[i - 1].band));
+  return s('svg', { viewBox: `0 0 ${W} ${H}`, width: W, height: H, class: 'chart sigchart', role: 'img', 'aria-label': 'Signal over time' },
+    [-40, -60, -75, -90].map((v) => [s('line', { x1: pad, x2: W, y1: y(v), y2: y(v), class: 'grid' }), s('text', { x: 2, y: y(v) + 3, class: 'axis' }, String(v))]).flat(),
+    changes.map((p) => s('line', { x1: x(new Date(p.at).getTime()), x2: x(new Date(p.at).getTime()), y1: 5, y2: H - 15, stroke: 'var(--accent)', 'stroke-dasharray': '3 3' },
+      s('title', {}, `${new Date(p.at).toLocaleTimeString()}: now on ${nodeName(p.node)} ${bandName(p.band)}`))),
+    s('polyline', { points: pts, fill: 'none', stroke: 'var(--ok)', 'stroke-width': 2 }),
+    s('text', { x: pad, y: H - 2, class: 'axis' }, new Date(t0).toLocaleTimeString()),
+    s('text', { x: W - 5, y: H - 2, class: 'axis', 'text-anchor': 'end' }, new Date(t1).toLocaleTimeString()));
+}
+
+function clientDetailPanel() {
+  const d = state.clientDetail;
+  if (!state.clientMac) return null;
+  const close = h('button', { onclick: () => { state.clientMac = ''; state.clientDetail = null; renderPrimary(); } }, 'Close');
+  if (!d) return h('div', { class: 'panel' }, h('p', { class: 'muted' }, 'Loading…'), close);
+  if (d.error) return h('div', { class: 'panel' }, h('p', { class: 'error' }, d.error), close);
+  const st = d.steer || {};
+  const title = d.hostname || d.mac;
+  return h('div', { class: 'panel' },
+    h('h3', {}, title, st.sticky ? h('span', { class: 'badge warn' }, 'sticky') : null, st.wont_steer ? h('span', { class: 'badge' }, 'ignores steering') : null, capBadges(d)),
+    h('dl', { class: 'kv' },
+      h('dt', {}, 'MAC'), h('dd', { class: 'mono' }, d.mac),
+      d.ip ? [h('dt', {}, 'IP'), h('dd', {}, d.ip)] : null,
+      d.node_name ? [h('dt', {}, 'Connected to'), h('dd', {}, d.wired ? `${d.node_name} · wired ${d.ifname}` : `${d.node_name} · ${d.ssid || ''} · ${bandName(d.band)}`)] : null,
+      !d.wired && d.signal ? [h('dt', {}, 'Signal'), h('dd', {}, sigBar(d.signal), ` ${d.signal} dBm`)] : null,
+      d.tx_rate ? [h('dt', {}, 'PHY rate'), h('dd', {}, `${Math.round(d.tx_rate)} / ${Math.round(d.rx_rate || 0)} Mb/s`)] : null,
+      d.air_cost ? [h('dt', {}, 'Airtime cost'), h('dd', {}, `${Math.round(d.air_cost)} ms per MB`)] : null,
+      st.target ? [h('dt', {}, 'Better node'), h('dd', {}, `${nodeName(st.target.node)} ${bandName(st.target.band)} at about ${st.target.signal} dBm`,
+        h('span', { class: 'small muted' }, st.target.source === 'report' ? ' (as the client reports it)' : ' (as that node hears it)'))] : null,
+      !d.wired ? [h('dt', {}, 'Steering'), h('dd', {}, st.steerable ? `supports 802.11v · asked ${st.asked || 0}, moved ${st.moved || 0}` : 'does not support 802.11v transition requests')] : null),
+    !d.wired ? [h('div', { class: 'heading' }, 'Signal'), signalChart(st.signals)] : null,
+    (st.attempts || []).length ? [h('div', { class: 'heading' }, 'Steering'), steerRows(st.attempts.map((a) => ({ ...a, from_name: nodeName(a.from_node), to_name: nodeName(a.to_node) })), false)] : null,
+    (d.roams_log || []).length ? [h('div', { class: 'heading' }, 'Roams'), h('table', {}, h('tbody', {}, d.roams_log.slice(0, 20).map((r) => h('tr', {},
+      h('td', { class: 'small muted' }, new Date(r.at).toLocaleString()), h('td', {}, `${r.from_name || short(r.from)} → ${r.to_name || short(r.to)}`)))))] : null,
+    h('div', { class: 'btns' }, close));
+}

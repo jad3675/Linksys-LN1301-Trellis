@@ -53,6 +53,7 @@ type Platform struct {
 
 	hosts *HostTable  // learned client addresses; nil until sniffing starts
 	links linkTracker // mesh link rates under traffic
+	hw    *hapdWatch  // hostapd event subscribers; started on the device only
 }
 
 // New returns a Platform for the real device.

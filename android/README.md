@@ -16,6 +16,10 @@ the web UI does:
 - **Radios** (under More): insights, the channel survey and plan, the
   backhaul channel suggestion, per-node airtime, steering decisions and
   radio settings. The overview shows the top insights.
+- **Alerts** (under More): ntfy, Discord, Slack and webhook targets, with
+  per-target events, a test send and each target's delivery status.
+- **Settings** also holds the configuration history: what changed and by
+  whom, restore with a preview, export and import.
 - **More**: Events, Wi-Fi networks, network settings, SNMP (v3, v2c, trap
   targets and a test trap), Firmware (upload an image, roll it out across the
   mesh, watch progress, stop after the current node), Diagnostics (download
@@ -27,7 +31,8 @@ the ⋮ menu or More → Account. It is a setting on the phone, not the network.
 A member node shows its own status and last-hour graphs, plus promote and leave.
 
 Clients, graphs, events and SNMP need nodes on 0.2.0 or newer; wired clients
-and firmware rollout need 0.3.0; Radios needs 0.7.0.
+and firmware rollout need 0.3.0; Radios needs 0.7.0; alerts, history and
+transmit power need 0.8.0.
 
 | | | | |
 |---|---|---|---|

@@ -138,8 +138,35 @@ class ModelsTest {
         assertTrue(c.steer.signals.isNotEmpty())
 
         val rich = TrellisJson.decodeFromString(WifiView.serializer(), res("wifi_rich.json"))
-        assertEquals(2, rich.plan!!.moves.size)
+        assertEquals(2, rich.plan!!.moves.count { it.kind == "channel" })
         assertTrue(rich.plan!!.moves.any { it.dfs && it.to == 52 })
         assertEquals(15.4, rich.nodes.first().radios.first { it.role == "mesh" }.util!!.busy, 0.01)
+    }
+
+    @Test
+    fun decodesAlertsHistoryAndPower() {
+        val al = TrellisJson.decodeFromString(AlertsView.serializer(), res("alerts.json"))
+        assertEquals(2, al.targets.size)
+        assertEquals("ntfy", al.targets[0].kind)
+        assertEquals("the service answered 404 Not Found", al.targets[1].status.lastError)
+        assertEquals(listOf("node_down", "node_up", "upgrade_failed"), al.targets[1].events)
+        assertEquals("Radar detected", al.titles["radar_detected"])
+        // Saving sends no status back.
+        val out = TrellisJson.encodeToString(AlertsSave.serializer(), AlertsSave(al.targets.map { it.target() }))
+        assertFalse(out.contains("status"))
+        assertTrue(out.contains("\"url\":\"https://ntfy.sh/x\""))
+
+        val h = TrellisJson.decodeFromString(HistoryList.serializer(), res("history.json"))
+        assertEquals(27L, h.versions.first().version)
+        assertEquals("nightly channel plan", h.versions.first().source)
+        assertTrue(h.versions.last().changes.isEmpty())
+
+        val w = TrellisJson.decodeFromString(WifiView.serializer(), res("wifi_rich.json"))
+        val p = w.plan!!.moves.filter { it.kind == "power" }
+        assertEquals(2, p.size)
+        assertEquals(17, p[0].toPower)
+        assertEquals(0, p[0].fromPower)
+        assertTrue(p[1].reason.contains("-76"))
+        assertEquals(17.0, w.nodes[1].radios.first { it.band == "2g" }.txPower, 0.01)
     }
 }

@@ -511,6 +511,7 @@ data class WifiSettings(
     val tz: String = "",
     @SerialName("auto_apply") val autoApply: Boolean = false,
     @SerialName("scan_backhaul") val scanBackhaul: Boolean = false,
+    val power: String = "",
 )
 
 /** PUT /api/wifi: the settings plus fast roaming. */
@@ -524,6 +525,7 @@ data class WifiSettingsRequest(
     @SerialName("auto_apply") val autoApply: Boolean,
     @SerialName("scan_backhaul") val scanBackhaul: Boolean,
     val roaming: Boolean,
+    val power: String = "",
 )
 
 @Serializable
@@ -546,6 +548,9 @@ data class RadioView(
     val clients: Int = 0,
     val util: Util? = null,
     val dfs: Boolean = false,
+    @SerialName("tx_power") val txPower: Double = 0.0,
+    @SerialName("power_cap") val powerCap: Int = 0,
+    @SerialName("power_ignored") val powerIgnored: Boolean = false,
     val nets: List<SurveyNet> = emptyList(),
     @SerialName("nets_all") val netsAll: Int = 0,
     val busy: List<ChanBusy> = emptyList(),
@@ -577,6 +582,7 @@ data class Quality(val networks: Int = 0, val strong: Int = 0, val busy: Double 
 
 @Serializable
 data class PlanMove(
+    val kind: String = "channel",
     val node: String = "",
     @SerialName("node_name") val nodeName: String = "",
     val radio: String = "",
@@ -586,6 +592,10 @@ data class PlanMove(
     val dfs: Boolean = false,
     val before: Quality = Quality(),
     val after: Quality = Quality(),
+    @SerialName("from_power") val fromPower: Int = 0,
+    @SerialName("to_power") val toPower: Int = 0,
+    @SerialName("max_power") val maxPower: Int = 0,
+    val reason: String = "",
 )
 
 @Serializable
@@ -625,3 +635,65 @@ data class WifiView(
     val recent: List<SteerAttempt> = emptyList(),
     val insights: List<Insight> = emptyList(),
 )
+
+// ---- configuration history ----
+
+@Serializable
+data class HistEntry(val version: Long = 0, val at: String = "", val source: String = "", val changes: List<String> = emptyList())
+
+@Serializable
+data class HistoryList(val versions: List<HistEntry> = emptyList())
+
+@Serializable
+data class RestorePreview(val version: Long = 0, val changes: List<String> = emptyList(), val applied: Long = 0)
+
+// ---- alerts ----
+
+@Serializable
+data class AlertStatus(
+    val sent: Int = 0,
+    val failed: Int = 0,
+    val dropped: Int = 0,
+    @SerialName("last_ok") val lastOk: String = "",
+    @SerialName("last_error") val lastError: String = "",
+    @SerialName("last_fail") val lastFail: String = "",
+    val queued: Int = 0,
+)
+
+/** An alert target; [status] is filled in views only and never sent back. */
+@Serializable
+data class AlertTarget(
+    val id: String = "",
+    val name: String = "",
+    val kind: String = "ntfy",
+    val url: String = "",
+    val token: String = "",
+    val events: List<String> = emptyList(),
+    val disabled: Boolean = false,
+    @kotlinx.serialization.Transient val status: AlertStatus = AlertStatus(),
+)
+
+@Serializable
+data class AlertTargetView(
+    val id: String = "",
+    val name: String = "",
+    val kind: String = "ntfy",
+    val url: String = "",
+    val token: String = "",
+    val events: List<String> = emptyList(),
+    val disabled: Boolean = false,
+    val status: AlertStatus = AlertStatus(),
+) {
+    fun target() = AlertTarget(id, name, kind, url, token, events, disabled)
+}
+
+@Serializable
+data class AlertsView(
+    val targets: List<AlertTargetView> = emptyList(),
+    val events: List<String> = emptyList(),
+    val defaults: List<String> = emptyList(),
+    val titles: Map<String, String> = emptyMap(),
+)
+
+@Serializable
+data class AlertsSave(val targets: List<AlertTarget>)

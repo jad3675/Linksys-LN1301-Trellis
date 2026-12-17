@@ -162,6 +162,9 @@ func (a *Agent) syncOnce(ctx context.Context) bool {
 		a.mu.Unlock()
 		return true
 	}
+	// Taken before the address is resolved: contact only proves the current
+	// backhaul works if everything about the request postdates the apply.
+	started := time.Now()
 	target := a.currentPrimaryLocked()
 	addr := a.addrLocked(target)
 	have, epoch := a.st.Cluster.Version, a.st.Cluster.Epoch
@@ -171,7 +174,6 @@ func (a *Agent) syncOnce(ctx context.Context) bool {
 	}
 	cctx, cancel := context.WithTimeout(ctx, a.t.LongPoll+15*time.Second)
 	defer cancel()
-	started := time.Now()
 	q := url.Values{"have": {strconv.FormatUint(have, 10)}, "epoch": {strconv.FormatUint(epoch, 10)}}
 	var doc config.Cluster
 	code, err := a.call(cctx, target, addr, "GET", "/v1/config?"+q.Encode(), nil, &doc)
@@ -328,6 +330,7 @@ func (a *Agent) reportOnce(ctx context.Context) {
 		a.mu.Unlock()
 		return
 	}
+	started := time.Now() // before the address is resolved; see syncOnce
 	target := a.currentPrimaryLocked()
 	addr := a.addrLocked(target)
 	a.mu.Unlock()
@@ -337,7 +340,6 @@ func (a *Agent) reportOnce(ctx context.Context) {
 	rep := a.buildReport()
 	cctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	started := time.Now()
 	var resp ReportResponse
 	_, err := a.call(cctx, target, addr, "POST", "/v1/report", rep, &resp)
 	var gone errGone

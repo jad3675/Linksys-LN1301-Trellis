@@ -97,6 +97,8 @@ const state = {
   diag: null, // node ID, 'all' or 'self' while a bundle is being collected
   fwPlan: null, // { when: 'now'|'later', at: 'YYYY-MM-DDTHH:MM' } on the firmware tab
   wifi: null, radioOpen: {}, radioFocus: '', // radios tab
+  history: null, histOpen: {}, // settings: configuration history
+  alerts: null, alertEdit: null, // alerts tab
   clientMac: '', clientDetail: null, // client detail panel
 };
 
@@ -354,7 +356,7 @@ function renderPrimary() {
   $('#title').textContent = `Trellis · ${v.cluster.name}`;
   const banner = v.staging ? h('p', { class: 'notice' }, 'Backhaul change in progress: members switch first, then this node.') : null;
   const tabs = {
-    overview: overviewTab, nodes: nodesTab, clients: clientsTab, radio: radioTab, graphs: graphsTab, events: eventsTab,
+    overview: overviewTab, nodes: nodesTab, clients: clientsTab, radio: radioTab, graphs: graphsTab, events: eventsTab, alerts: alertsTab,
     wifi: wifiTab, settings: settingsTab, snmp: snmpTab, firmware: firmwareTab, account: accountTab,
   };
   setMain(banner, (tabs[state.tab] || overviewTab)());
@@ -573,7 +575,8 @@ function settingsTab() {
           try { await api('PUT', '/api/settings', body); state.dirty = false; toast('Saved'); refreshNow(); } catch (e) { err.textContent = e.message; }
         },
       }, 'Save'),
-      h('button', { onclick: () => { state.dirty = false; renderPrimary(); } }, 'Discard changes')));
+      h('button', { onclick: () => { state.dirty = false; renderPrimary(); } }, 'Discard changes')),
+    historyPanel());
 }
 
 // ------------------------------------------------------------------ account
@@ -607,9 +610,11 @@ function openTab(t) {
   state.dirty = false;
   renderPrimary();
   // Load the tab's data now rather than at the next tick.
-  if (t === 'clients' || t === 'graphs' || t === 'events' || t === 'overview' || t === 'firmware' || t === 'radio') {
+  if (t === 'clients' || t === 'graphs' || t === 'events' || t === 'overview' || t === 'firmware' || t === 'radio' || t === 'alerts' || t === 'settings') {
     (async () => {
       try {
+        if (t === 'alerts') { state.alertEdit = null; await loadAlerts(); }
+        if (t === 'settings') await loadHistory();
         if (t === 'clients') { state.clients = await api('GET', '/api/clients'); await loadClientDetail(); }
         if (t === 'radio' || t === 'overview') await loadWifi();
         if (t === 'events' || t === 'overview') state.events = (await api('GET', '/api/events')).events;
@@ -1008,7 +1013,7 @@ function eventBadge(kind) {
     upgrade_started: ['Upgrade started', 'accent'], node_upgraded: ['Node upgraded', 'ok'], upgrade_failed: ['Upgrade failed', 'bad'],
     upgrade_scheduled: ['Upgrade scheduled', 'accent'], upgrade_unscheduled: ['Schedule cancelled', 'warn'],
     survey_done: ['Survey done', 'accent'], channel_plan_applied: ['Channels changed', 'accent'], radar_detected: ['Radar', 'warn'],
-    backhaul_channel_changed: ['Backhaul channel', 'accent'],
+    backhaul_channel_changed: ['Backhaul channel', 'accent'], config_restored: ['Config restored', 'warn'],
   }[kind] || [kind, ''];
   return h('span', { class: 'badge ' + m[1] }, m[0]);
 }
@@ -1538,7 +1543,9 @@ function nodeRadiosPanel(n) {
   const open = state.radioOpen[n.node];
   const rows = n.radios.map((r) => h('tr', {},
     h('td', {}, radioLabel(r)),
-    h('td', {}, r.channel ? String(r.channel) : '-', r.width ? h('span', { class: 'small muted' }, ` · ${r.width} MHz`) : null, r.dfs ? h('span', { class: 'badge' }, 'DFS') : null),
+    h('td', {}, r.channel ? String(r.channel) : '-', r.width ? h('span', { class: 'small muted' }, ` · ${r.width} MHz`) : null, r.dfs ? h('span', { class: 'badge' }, 'DFS') : null,
+      r.tx_power ? h('div', { class: 'small muted' }, `${Math.round(r.tx_power)} dBm${r.power_cap ? ` (capped at ${r.power_cap})` : ''}`) : null,
+      r.power_ignored ? h('span', { class: 'badge warn', title: 'The driver reports more than the configured cap; the planner leaves this radio alone' }, 'power not honoured') : null),
     h('td', {}, r.role === 'mesh' ? h('span', { class: 'muted' }, '-') : String(r.clients)),
     h('td', {}, airBar(r.util)),
     h('td', {}, r.error ? h('span', { class: 'error small', title: r.error }, 'scan failed')
@@ -1594,26 +1601,39 @@ function qualText(q) {
   return parts.join(' · ');
 }
 
+function powerText(p) { return p ? `${p} dBm` : 'max'; }
+
 function planPanel(w) {
   const p = w.plan;
   if (!p) return null;
-  const moves = p.moves || [];
+  const all = p.moves || [];
+  const moves = all.filter((m) => m.kind !== 'power');
+  const power = all.filter((m) => m.kind === 'power');
   const dfs = moves.some((m) => m.dfs);
   return h('div', { class: 'panel' }, h('h3', {}, 'Channel plan', p.worth ? h('span', { class: 'badge warn' }, 'improvement found') : null),
     h('p', {}, p.summary),
+    moves.length && power.length ? h('div', { class: 'heading' }, 'Channels') : null,
     moves.length ? h('div', { class: 'scroll' }, h('table', { class: 'data' },
       h('thead', {}, h('tr', {}, ['Node', 'Radio', 'Channel', 'Now', 'After'].map((x) => h('th', {}, x)))),
       h('tbody', {}, moves.map((m) => h('tr', {},
         h('td', {}, m.node_name), h('td', {}, bandName(m.band)),
         h('td', {}, `${m.from || 'auto'} → ${m.to}`, m.dfs ? h('span', { class: 'badge', title: 'Radar-shared channel: the radio listens for a minute before transmitting' }, 'DFS') : null),
         h('td', { class: 'small' }, qualText(m.before)), h('td', { class: 'small' }, qualText(m.after))))))) : null,
+    power.length ? h('div', { class: 'heading' }, 'Transmit power') : null,
+    power.length ? h('div', { class: 'scroll' }, h('table', { class: 'data' },
+      h('thead', {}, h('tr', {}, ['Node', 'Radio', 'Power', 'Why'].map((x) => h('th', {}, x)))),
+      h('tbody', {}, power.map((m) => h('tr', {},
+        h('td', {}, m.node_name), h('td', {}, bandName(m.band)),
+        h('td', {}, `${powerText(m.from_power)} → ${powerText(m.to_power)}`, m.max_power ? h('span', { class: 'small muted' }, ` (max ${m.max_power})`) : null),
+        h('td', { class: 'small wrap' }, m.reason)))))) : null,
+    power.length ? h('p', { class: 'small muted' }, 'Lower power shrinks the overlap between nodes that are close together, so clients let go of a far node sooner. It is never cut where a client with no closer node would drop below a usable signal. Power changes are made live.') : null,
     dfs ? h('p', { class: 'small muted' }, 'DFS channels are shared with radar. A radio moving onto one listens for about a minute before it transmits, and moves away by itself if radar appears. Automatic nightly changes never pick them.') : null,
-    moves.length ? h('p', { class: 'small muted' }, 'Moves to a non-DFS channel are announced to connected clients, which follow without dropping. Other moves restart that radio for a few seconds.') : null,
-    moves.length ? h('div', { class: 'btns' },
+    all.length && moves.length ? h('p', { class: 'small muted' }, 'Moves to a non-DFS channel are announced to connected clients, which follow without dropping. Other moves restart that radio for a few seconds.') : null,
+    all.length ? h('div', { class: 'btns' },
       h('button', {
         class: 'primary',
         onclick: async () => {
-          if (!confirm(`Apply ${moves.length} channel change${moves.length === 1 ? '' : 's'} now?`)) return;
+          if (!confirm(`Apply ${all.length} radio change${all.length === 1 ? '' : 's'} now?`)) return;
           try { state.wifi = await api('POST', '/api/wifi/plan/apply'); toast('Applied; nodes are moving'); refreshNow(); } catch (e) { toast(e.message); }
         },
       }, 'Apply plan'),
@@ -1687,6 +1707,8 @@ function radioSettings(w) {
     h('div', { class: 'row' }, h('div', {}, h('label', { class: 'inline' }, nightlyOn, 'Survey every night at')), h('div', {}, time)),
     h('p', { class: 'small muted' }, `Times are in ${tz || 'UTC'}. Needs the nodes' clocks set by NTP.`),
     chk('auto_apply', 'Apply clear improvements automatically', 'Only after a nightly survey, and never onto a DFS channel. Anything else waits for you.'),
+    h('label', { class: 'inline block' }, h('input', { type: 'checkbox', checked: f.power !== 'off', onchange: (e) => { f.power = e.target.checked ? '' : 'off'; mark(); } }), 'Plan transmit power',
+      h('div', { class: 'small muted' }, 'Surveys also propose lower power where nodes are close together. Off keeps whatever power is set now.')),
     chk('scan_backhaul', 'Include the backhaul radio in surveys', 'Needed for a backhaul channel suggestion. Interrupts each node\'s mesh links for a few seconds while it scans.'),
     err,
     h('div', { class: 'btns' },
@@ -1695,11 +1717,17 @@ function radioSettings(w) {
         onclick: async () => {
           err.textContent = '';
           const body = { steer: f.steer, band_steer: !!f.band_steer, sticky_dbm: f.sticky_dbm === -75 ? 0 : f.sticky_dbm, survey_at: f.survey_at || '', tz: f.survey_at ? tz : '',
-            auto_apply: !!f.auto_apply, scan_backhaul: !!f.scan_backhaul, roaming: !!f.roaming };
+            auto_apply: !!f.auto_apply, scan_backhaul: !!f.scan_backhaul, roaming: !!f.roaming, power: f.power === 'off' ? 'off' : '' };
           try { state.wifi = await api('PUT', '/api/wifi', body); state.dirty = false; toast('Saved'); refreshNow(); } catch (e) { err.textContent = e.message; }
         },
       }, 'Save'),
-      h('button', { onclick: () => { state.dirty = false; renderPrimary(); } }, 'Discard changes')));
+      h('button', { onclick: () => { state.dirty = false; renderPrimary(); } }, 'Discard changes'),
+      h('button', {
+        onclick: async () => {
+          if (!confirm('Return every client radio to full transmit power?')) return;
+          try { state.wifi = await api('POST', '/api/wifi/power/reset'); toast('Power reset; nodes are applying it'); refreshNow(); } catch (e) { toast(e.message); }
+        },
+      }, 'Reset power to maximum')));
   return panel;
 }
 
@@ -1783,4 +1811,185 @@ function clientDetailPanel() {
     (d.roams_log || []).length ? [h('div', { class: 'heading' }, 'Roams'), h('table', {}, h('tbody', {}, d.roams_log.slice(0, 20).map((r) => h('tr', {},
       h('td', { class: 'small muted' }, new Date(r.at).toLocaleString()), h('td', {}, `${r.from_name || short(r.from)} → ${r.to_name || short(r.to)}`)))))] : null,
     h('div', { class: 'btns' }, close));
+}
+
+// ------------------------------------------------------------------ history
+
+async function loadHistory() {
+  try { state.history = (await api('GET', '/api/history')).versions; } catch (e) { state.history = { error: e.message }; }
+}
+
+async function downloadExport() {
+  try {
+    const res = await fetch('/api/config/export', { credentials: 'same-origin', cache: 'no-store' });
+    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || res.statusText);
+    const blob = await res.blob();
+    const m = /filename="([^"]+)"/.exec(res.headers.get('Content-Disposition') || '');
+    const a = h('a', { href: URL.createObjectURL(blob), download: m ? m[1] : 'trellis-config.json' });
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+    toast(`Saved ${a.download}. It holds your Wi-Fi keys: keep it somewhere safe.`);
+  } catch (e) { toast(e.message); }
+}
+
+// confirmChanges shows a preview of what a restore or import would change
+// and applies it on confirmation.
+function confirmChanges(title, preview, apply) {
+  const ch = preview.changes || [];
+  if (!ch.length) { toast('That would change nothing.'); return; }
+  const shown = ch.slice(0, 25).join('\n') + (ch.length > 25 ? `\n… and ${ch.length - 25} more` : '');
+  if (!confirm(`${title}\n\nThis changes:\n${shown}\n\nNodes keep their names and roster, and the admin password stays as it is. Apply?`)) return;
+  apply();
+}
+
+function historyPanel() {
+  const hs = state.history;
+  const open = state.histOpen || {};
+  const file = h('input', {
+    type: 'file', accept: '.json,application/json', style: 'display:none',
+    onchange: async (e) => {
+      const f = e.target.files[0];
+      e.target.value = '';
+      if (!f) return;
+      try {
+        const text = await f.text();
+        const p = await api('POST', '/api/config/import?dry=1', text);
+        confirmChanges(`Import ${f.name}`, p, async () => {
+          try { await api('POST', '/api/config/import', text); toast('Imported'); await loadHistory(); refreshNow(); } catch (err) { toast(err.message); }
+        });
+      } catch (err) { toast(err.message); }
+    },
+  });
+  let body;
+  if (!hs) body = h('p', { class: 'muted' }, 'Loading…');
+  else if (hs.error) body = h('p', { class: 'error' }, hs.error);
+  else {
+    body = h('div', { class: 'scroll' }, h('table', { class: 'data' },
+      h('thead', {}, h('tr', {}, ['Version', 'When', 'By', 'Changes', ''].map((x) => h('th', {}, x)))),
+      h('tbody', {}, hs.map((e, i) => {
+        const ch = e.changes || [];
+        const many = ch.length > 3 && !open[e.version];
+        return h('tr', {},
+          h('td', {}, `v${e.version}`, i === 0 ? h('span', { class: 'badge ok' }, 'current') : null),
+          h('td', { class: 'small' }, e.at && !e.at.startsWith('0001') ? new Date(e.at).toLocaleString() : h('span', { class: 'muted' }, 'before history')),
+          h('td', { class: 'small' }, e.source),
+          h('td', { class: 'small' },
+            ch.length ? (many ? ch.slice(0, 3) : ch).map((c) => h('div', {}, c)) : h('span', { class: 'muted' }, i === hs.length - 1 ? 'starting point' : 'no visible change'),
+            many ? h('a', { href: '#', onclick: (ev) => { ev.preventDefault(); state.histOpen = { ...open, [e.version]: true }; renderPrimary(); } }, `${ch.length - 3} more`) : null),
+          h('td', {}, i === 0 ? null : h('button', {
+            onclick: async () => {
+              try {
+                const p = await api('POST', `/api/history/${e.version}/restore?dry=1`);
+                confirmChanges(`Restore v${e.version}`, p, async () => {
+                  try { const r = await api('POST', `/api/history/${e.version}/restore`); toast(`Restored as v${r.applied}`); await loadHistory(); refreshNow(); } catch (err) { toast(err.message); }
+                });
+              } catch (err) { toast(err.message); }
+            },
+          }, 'Restore…')));
+      }))));
+  }
+  return h('div', { class: 'panel' }, h('h3', {}, 'Configuration history'),
+    h('p', { class: 'muted small' }, 'Every change to the network configuration, who or what made it, and what it changed. Restoring makes a new version with the old settings; nodes added since keep their place, and the admin password is not touched. Secrets are never shown, only that they changed.'),
+    body,
+    h('div', { class: 'btns' },
+      h('button', { onclick: downloadExport }, 'Export configuration'),
+      h('button', { onclick: () => file.click() }, 'Import…'), file),
+    h('p', { class: 'muted small' }, 'An export is a full backup, including Wi-Fi and mesh keys and SNMP credentials. Import shows what would change before anything is applied.'));
+}
+
+// ------------------------------------------------------------------ alerts
+
+async function loadAlerts() {
+  try { state.alerts = await api('GET', '/api/alerts'); } catch (e) { state.alerts = { error: e.message }; }
+}
+
+const alertKinds = [
+  ['ntfy', 'ntfy (phone push)', 'https://ntfy.sh/your-secret-topic'],
+  ['discord', 'Discord webhook', 'https://discord.com/api/webhooks/…'],
+  ['slack', 'Slack-style webhook', 'https://hooks.slack.com/services/…'],
+  ['webhook', 'JSON webhook', 'https://example.com/trellis'],
+];
+
+function newAlertID() {
+  return Math.random().toString(36).slice(2, 10);
+}
+
+async function saveAlertTargets(list) {
+  const clean = list.map(({ status, ...t }) => t);
+  state.alerts = await api('PUT', '/api/alerts', { targets: clean });
+}
+
+function alertForm(av, t) {
+  const f = { ...t, events: t.events && t.events.length ? [...t.events] : [...av.defaults] };
+  const err = h('p', { class: 'error' });
+  const kind = h('select', { onchange: (e) => { f.kind = e.target.value; url.placeholder = alertKinds.find((k) => k[0] === f.kind)[2]; } },
+    alertKinds.map(([k, label]) => h('option', { value: k, selected: f.kind === k }, label)));
+  const url = h('input', { type: 'url', value: f.url || '', placeholder: alertKinds.find((k) => k[0] === (f.kind || 'ntfy'))[2], oninput: (e) => { f.url = e.target.value.trim(); } });
+  const name = h('input', { value: f.name || '', maxlength: 40, oninput: (e) => { f.name = e.target.value; } });
+  const token = h('input', { type: 'password', value: f.token || '', autocomplete: 'off', oninput: (e) => { f.token = e.target.value; } });
+  const evs = h('div', { class: 'evgrid' }, av.events.map((k) => h('label', { class: 'inline' },
+    h('input', { type: 'checkbox', checked: f.events.includes(k), onchange: (e) => { f.events = e.target.checked ? [...f.events, k] : f.events.filter((x) => x !== k); } }),
+    av.titles[k] || k)));
+  const body = () => {
+    const out = { id: f.id, name: f.name.trim(), kind: f.kind, url: f.url, events: f.events, disabled: !!f.disabled };
+    if (f.kind === 'ntfy' && f.token) out.token = f.token;
+    return out;
+  };
+  return h('div', { class: 'panel' }, h('h3', {}, t.url ? `Edit ${t.name || t.kind}` : 'New alert target'),
+    h('div', { class: 'row' }, h('div', {}, h('label', {}, 'Name'), name), h('div', {}, h('label', {}, 'Service'), kind)),
+    h('label', {}, 'URL'), url,
+    h('p', { class: 'muted small' }, 'ntfy: install the ntfy app, subscribe to a hard-to-guess topic, and paste its URL here (ntfy.sh or your own server). Discord: channel settings → Integrations → Webhooks. The URL is a secret: anyone with it can post to you.'),
+    h('label', {}, 'ntfy access token (optional, for protected topics)'), token,
+    h('label', {}, 'Send'), evs,
+    err,
+    h('div', { class: 'btns' },
+      h('button', {
+        class: 'primary',
+        onclick: async () => {
+          err.textContent = '';
+          const list = (av.targets || []).filter((x) => x.id !== f.id).concat([body()]);
+          try { await saveAlertTargets(list); state.alertEdit = null; state.dirty = false; toast('Saved'); renderPrimary(); } catch (e) { err.textContent = e.message; }
+        },
+      }, 'Save'),
+      h('button', {
+        onclick: async () => {
+          err.textContent = '';
+          try { await api('POST', '/api/alerts/test', body()); toast('Test sent'); } catch (e) { err.textContent = `Test failed: ${e.message}`; }
+        },
+      }, 'Send test'),
+      h('button', { onclick: () => { state.alertEdit = null; state.dirty = false; renderPrimary(); } }, 'Cancel')));
+}
+
+function alertsTab() {
+  const av = state.alerts;
+  if (!av) return h('p', { class: 'muted' }, 'Loading…');
+  if (av.error) return h('p', { class: 'error' }, av.error);
+  if (state.alertEdit) { state.dirty = true; return alertForm(av, state.alertEdit); }
+  const rows = av.targets.map((t) => {
+    const st = t.status || {};
+    let health;
+    if (t.disabled) health = h('span', { class: 'badge' }, 'paused');
+    else if (st.last_error && (!st.last_ok || st.last_fail > st.last_ok)) health = h('span', { class: 'badge bad', title: st.last_error }, 'failing');
+    else if (st.last_ok) health = h('span', { class: 'badge ok' }, `ok ${fmtAgo(st.last_ok)}`);
+    else health = h('span', { class: 'badge' }, 'nothing sent yet');
+    const evs = t.events && t.events.length ? t.events : av.defaults;
+    return h('div', { class: 'panel' },
+      h('h3', {}, t.name || t.kind, health),
+      h('p', { class: 'small muted' }, `${alertKinds.find((k) => k[0] === t.kind)[1]} · ${evs.map((k) => av.titles[k] || k).join(', ')}`),
+      st.last_error ? h('p', { class: 'small error' }, `Last error: ${st.last_error}`) : null,
+      h('p', { class: 'small muted' }, `Sent ${st.sent || 0}${st.failed ? ` · gave up on ${st.failed}` : ''}${st.queued ? ` · ${st.queued} waiting` : ''}${st.dropped ? ` · ${st.dropped} dropped` : ''}`),
+      h('div', { class: 'btns' },
+        h('button', { onclick: () => { state.alertEdit = { ...t }; renderPrimary(); } }, 'Edit'),
+        h('button', { onclick: async () => { try { await api('POST', '/api/alerts/test', { id: t.id }); toast('Test sent'); await loadAlerts(); renderPrimary(); } catch (e) { toast(`Test failed: ${e.message}`); } } }, 'Send test'),
+        h('button', { onclick: async () => { try { await saveAlertTargets(av.targets.map((x) => (x.id === t.id ? { ...x, disabled: !x.disabled } : x))); renderPrimary(); } catch (e) { toast(e.message); } } }, t.disabled ? 'Resume' : 'Pause'),
+        h('button', { class: 'danger', onclick: async () => { if (!confirm(`Remove ${t.name || t.kind}?`)) return; try { await saveAlertTargets(av.targets.filter((x) => x.id !== t.id)); renderPrimary(); } catch (e) { toast(e.message); } } }, 'Remove')));
+  });
+  return h('div', {},
+    h('div', { class: 'panel' }, h('h3', {}, 'Alerts'),
+      h('p', { class: 'muted small' }, 'Send events to your phone (ntfy), a Discord or Slack channel, or any web service. The primary sends them; if it fails over, the new primary takes over. Failed sends are retried for about 45 minutes, and each target gets at most 30 alerts an hour so a flapping node can\'t flood you.'),
+      av.targets.length < 8 ? h('div', { class: 'btns' }, h('button', { class: 'primary', onclick: () => { state.alertEdit = { id: newAlertID(), kind: 'ntfy', name: '' }; renderPrimary(); } }, 'Add alert target')) : null),
+    av.targets.length ? rows : h('p', { class: 'muted' }, 'No alert targets yet.'),
+    h('p', { class: 'muted small' }, 'SNMP traps are separate and set up under SNMP.'));
 }

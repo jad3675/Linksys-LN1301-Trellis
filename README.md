@@ -20,10 +20,16 @@ network. It's a single Go daemon plus a few small scripts. Everything else
 - **Roaming:** 802.11r (fast transition), 802.11k and 802.11v on every SSID,
   with every node's access points advertised as neighbours.
 - **Radio management.** Airtime per radio, a channel survey of every node
-  with a channel plan applied live (clients follow the channel switch), a
-  backhaul channel suggestion, radar detection, sticky-client detection and
-  polite 802.11v steering, and each client's airtime cost and signal
-  history. See [Radios](#radios-airtime-channels-and-steering).
+  with a channel and transmit power plan applied live (clients follow the
+  channel switch), a backhaul channel suggestion, radar detection,
+  sticky-client detection and polite 802.11v steering, and each client's
+  airtime cost and signal history. See
+  [Radios](#radios-airtime-channels-and-steering).
+- **Alerts.** Events to your phone (ntfy), Discord, Slack or any webhook,
+  with retries and a rate limit. See [Alerts](#alerts).
+- **Configuration history.** Every change with who or what made it and
+  what it changed; restore any version, export and import. See
+  [Configuration history](#configuration-history).
 - **VLANs:** each SSID can go to its own VLAN. VLANs are carried tagged on
   every Ethernet port and across the mesh.
 - **Staged changes.** Changing the mesh channel or key updates the members
@@ -43,8 +49,9 @@ network. It's a single Go daemon plus a few small scripts. Everything else
   [TRELLIS-MIB](mibs/TRELLIS-MIB.txt) (radios, mesh links, clients and, on
   the primary, every node). SNMPv3 authPriv by default, v2c optional and
   limited to listed sources. The primary sends traps for node down/up,
-  backhaul degraded/recovered, joins, removals and primary changes. A
-  Zabbix template is in [zabbix/](zabbix/).
+  backhaul degraded/recovered, joins, removals, primary changes, radar,
+  applied radio plans and configuration restores. A Zabbix template is in
+  [zabbix/](zabbix/).
 - **Diagnostics.** Download a bundle (.tar.gz) of logs, system, network,
   Wi-Fi and mesh state and configuration for one node or every node, from
   the web UI, the app or `trellis diag`. Keys, passwords, SNMP secrets and
@@ -222,6 +229,17 @@ alone and only calls a plan worth applying when the gain is clear.
 - The backhaul channel is shared by every node, so it is only ever a
   *suggestion*, and applying it is the usual staged backhaul change.
 
+**Transmit power.** With every radio at full power, each node's cell is as
+big as it can be: neighbouring cells overlap, nodes on the same channel
+hear each other, and a phone sees a far node "well enough" and never
+leaves it. The plan also proposes lower power where nodes are close
+together (judged from how strongly they hear each other), but never so low
+that a client with no closer node would drop below a usable signal; if
+one does, it proposes power back. Power changes are made live. If a radio's
+driver ignores the setting, the Radios page says so and the planner leaves
+that radio alone. **Reset power to maximum** undoes all of it; **Plan
+transmit power** can be turned off.
+
 **Neighbour lists (802.11k).** With fast roaming on, every access point
 tells clients about every other node's access points on the same network,
 so clients that roam on their own pick a sensible next node.
@@ -255,6 +273,43 @@ can cost twenty times more than a nearby one, and everyone on that radio
 waits for it.
 
 ![Client detail: signal history with the moment it moved, steering record](docs/screenshots/web-client.png)
+
+## Alerts
+
+**Alerts** sends events where you'll see them: **ntfy** for push
+notifications on your phone (install the ntfy app, subscribe to a
+hard-to-guess topic on ntfy.sh or your own server, paste its URL),
+**Discord** or **Slack**-style webhooks, or a plain **JSON webhook** for
+anything else. Each target chooses its events; by default node down and up,
+backhaul degraded, primary changed, failed upgrades, radar, applied radio
+plans and configuration restores. **Send test** checks a target before or
+after saving.
+
+The primary sends alerts, and after a failover the new primary does. A
+failed send is retried for about 45 minutes; each target gets at most 30
+alerts an hour, so a flapping node can't flood your phone (the next alert
+says how many were held back). The page shows each target's last success
+or error. Webhook URLs are secrets: they're redacted from diagnostics and
+the configuration history.
+
+![Alerts](docs/screenshots/web-alerts.png)
+
+## Configuration history
+
+**Settings → Configuration history** lists every version of the network
+configuration with when it changed, who or what changed it (you, an
+adoption, the nightly channel plan, a backhaul suggestion, a restore) and
+what changed, with secrets shown only as "changed". **Restore…** shows what
+restoring a version would change and applies it as a new version. Nodes
+that joined since keep their settings, nodes that left aren't brought back,
+and the admin password isn't touched.
+
+**Export** downloads the whole configuration as a backup, including Wi-Fi
+and mesh keys and SNMP credentials, so keep it somewhere safe. **Import**
+applies an export the same way as a restore, after showing what it would
+change. The history is kept on the primary (the last 60 versions).
+
+![Configuration history](docs/screenshots/web-history.png)
 
 ## Troubleshooting
 
@@ -332,6 +387,8 @@ mock API data in a headless browser.
 | ![Radios](docs/screenshots/web-radios.png) | ![Steering and settings](docs/screenshots/web-radios-steering.png) |
 | ![Client detail](docs/screenshots/web-client.png) | ![Airtime graphs](docs/screenshots/web-airtime.png) |
 | ![Overview insights](docs/screenshots/web-overview-insights.png) | ![Radios on a phone, dark](docs/screenshots/web-radios-phone-dark.png) |
+| ![Alerts](docs/screenshots/web-alerts.png) | ![Editing an alert target](docs/screenshots/web-alert-edit.png) |
+| ![Configuration history](docs/screenshots/web-history.png) | |
 
 **Android app**
 
@@ -340,6 +397,7 @@ mock API data in a headless browser.
 | ![Overview](docs/screenshots/app-overview.png) | ![Overview, dark](docs/screenshots/app-overview-dark.png) | ![Insights](docs/screenshots/app-overview-insights.png) | ![Radios](docs/screenshots/app-radios.png) |
 | ![Radios, dark](docs/screenshots/app-radios-dark.png) | ![Clients](docs/screenshots/app-clients.png) | ![Client sheet](docs/screenshots/app-client-sheet.png) | ![Nodes](docs/screenshots/app-nodes.png) |
 | ![Graphs](docs/screenshots/app-graphs.png) | ![Scheduled firmware rollout](docs/screenshots/app-firmware-scheduled.png) | ![Diagnostics](docs/screenshots/app-diagnostics.png) | ![More](docs/screenshots/app-more.png) |
+| ![Alerts](docs/screenshots/app-alerts.png) | ![Configuration history](docs/screenshots/app-history.png) | ![Restore preview](docs/screenshots/app-restore.png) | |
 
 ## License
 

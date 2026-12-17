@@ -190,9 +190,11 @@ private fun NodeRadiosCard(n: NodeRadios) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(radioLabel(r), style = MaterialTheme.typography.bodyMedium)
                         if (r.dfs) Pill("DFS", Idle)
+                        if (r.powerIgnored) Pill("power not honoured", Warn)
                     }
                     Text(
                         listOf(if (r.channel > 0) "ch ${r.channel}" else "", if (r.width > 0) "${r.width} MHz" else "",
+                            if (r.txPower > 0) "${r.txPower.roundToInt()} dBm" + (if (r.powerCap > 0) " (capped)" else "") else "",
                             if (r.role == "mesh") "" else "${r.clients} client${if (r.clients == 1) "" else "s"}",
                             when { r.error.isNotBlank() -> "scan failed"; r.busy.isNotEmpty() || r.netsAll > 0 -> "${r.netsAll} networks nearby"; else -> "" },
                         ).filter { it.isNotBlank() }.joinToString(" · "),
@@ -248,6 +250,8 @@ private fun SurveyCard(w: WifiView, vm: AppViewModel) {
     }
 }
 
+private fun powerText(p: Int) = if (p > 0) "$p dBm" else "max"
+
 private fun qualText(q: Quality): String {
     val parts = mutableListOf("${q.networks} network${if (q.networks == 1) "" else "s"}" + if (q.strong > 0) " (${q.strong} strong)" else "")
     if (q.busy > 0) parts += "${q.busy}% busy"
@@ -264,6 +268,11 @@ private fun PlanCard(w: WifiView, vm: AppViewModel) {
         Text(p.summary, style = MaterialTheme.typography.bodyMedium)
         p.moves.forEach { m ->
             HorizontalDivider()
+            if (m.kind == "power") {
+                Text("${m.nodeName} ${bandName(m.band)} power: ${powerText(m.fromPower)} → ${powerText(m.toPower)}", style = MaterialTheme.typography.titleSmall)
+                Text(m.reason, style = MaterialTheme.typography.bodySmall)
+                return@forEach
+            }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("${m.nodeName} ${bandName(m.band)}: ${if (m.from > 0) m.from.toString() else "auto"} → ${m.to}", style = MaterialTheme.typography.titleSmall)
                 if (m.dfs) Pill("DFS", Idle)
@@ -271,6 +280,11 @@ private fun PlanCard(w: WifiView, vm: AppViewModel) {
             Text("Now: ${qualText(m.before)}", style = MaterialTheme.typography.bodySmall)
             Text("After: ${qualText(m.after)}", style = MaterialTheme.typography.bodySmall)
         }
+        if (p.moves.any { it.kind == "power" }) Text(
+            "Lower power shrinks the overlap between close nodes, so clients let go of a far node sooner. It is never cut where a client with " +
+                "no closer node would drop below a usable signal. Power changes are made live.",
+            style = MaterialTheme.typography.labelSmall,
+        )
         if (p.moves.any { it.dfs }) Text(
             "DFS channels are shared with radar. A radio moving onto one listens for about a minute before it transmits, and moves away by itself if " +
                 "radar appears. Automatic nightly changes never pick them.",
@@ -285,7 +299,7 @@ private fun PlanCard(w: WifiView, vm: AppViewModel) {
             }
         }
     }
-    if (confirm) Confirm("Apply channel plan", "Apply ${p.moves.size} channel change${if (p.moves.size == 1) "" else "s"} now?", "Apply",
+    if (confirm) Confirm("Apply radio plan", "Apply ${p.moves.size} radio change${if (p.moves.size == 1) "" else "s"} now?", "Apply",
         { confirm = false; vm.applyPlan() }, { confirm = false })
 }
 
@@ -386,6 +400,8 @@ private fun RadioSettingsCard(w: WifiView, vm: AppViewModel) {
     var at by remember(w) { mutableStateOf(s0.surveyAt.ifBlank { "03:30" }) }
     var auto by remember(w) { mutableStateOf(s0.autoApply) }
     var scanBh by remember(w) { mutableStateOf(s0.scanBackhaul) }
+    var power by remember(w) { mutableStateOf(s0.power != "off") }
+    var resetConfirm by remember { mutableStateOf(false) }
     var picker by remember { mutableStateOf(false) }
     val tz = ZoneId.systemDefault().id
     Section("Settings") {
@@ -399,13 +415,16 @@ private fun RadioSettingsCard(w: WifiView, vm: AppViewModel) {
         SwitchRow("Nightly survey", if (nightly) "Every night at $at ($tz)" else "Off", nightly) { nightly = it }
         if (nightly) TextButton(onClick = { picker = true }) { Text("Change time ($at)") }
         SwitchRow("Apply clear improvements automatically", "Only after a nightly survey, and never onto a DFS channel.", auto) { auto = it }
+        SwitchRow("Plan transmit power", "Surveys also propose lower power where nodes are close together.", power) { power = it }
         SwitchRow("Include the backhaul radio", "Needed for a backhaul channel suggestion. Interrupts each node's mesh links for a few seconds.", scanBh) { scanBh = it }
         Button(onClick = {
             val st = sticky.toIntOrNull() ?: -75
             vm.saveWifi(WifiSettingsRequest(steer = steer, bandSteer = band, stickyDbm = if (st == -75) 0 else st, surveyAt = if (nightly) at else "",
-                tz = if (nightly) tz else "", autoApply = auto, scanBackhaul = scanBh, roaming = roaming))
+                tz = if (nightly) tz else "", autoApply = auto, scanBackhaul = scanBh, roaming = roaming, power = if (power) "" else "off"))
         }) { Text("Save") }
+        OutlinedButton(onClick = { resetConfirm = true }) { Text("Reset power to maximum") }
     }
+    if (resetConfirm) Confirm("Reset transmit power", "Return every client radio to full power?", "Reset", { resetConfirm = false; vm.resetPower() }, { resetConfirm = false })
     if (picker) {
         val parts = at.split(":")
         val tp = rememberTimePickerState(parts.getOrNull(0)?.toIntOrNull() ?: 3, parts.getOrNull(1)?.toIntOrNull() ?: 30)

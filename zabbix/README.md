@@ -44,10 +44,11 @@ raises an informational problem you close by hand.
 | | Trigger |
 |---|---|
 | Node | not part of a network; configuration failed or stuck verifying; lost contact with the primary; too few mesh neighbours; high CPU; firmware or primary changed (info) |
-| Radios | interface down |
+| Radios | interface down; channel over `{$TRELLIS.AIRTIME.OTHER.MAX}`% busy with other traffic for 30 minutes |
+| Clients (primary) | `{$TRELLIS.STICKY.MAX}` or more sticky clients for an hour (info) |
 | Mesh links | quality below `{$TRELLIS.MESH.TQ.MIN}` (0-255, default 150), signal below `{$TRELLIS.MESH.SIGNAL.MIN}`, link lost |
 | Cluster (primary) | node offline, node behind on configuration, node on different firmware than the primary (info) |
-| Traps | node down/up, backhaul degraded/recovered, primary changed, test |
+| Traps | node down/up, backhaul degraded/recovered, primary changed, test; radar detected, radio changes applied (info) and configuration restored (warning), from 0.8.0 |
 
 "Node X is offline" (polled on the primary) and "Node X is down (trap)"
 report the same thing. Keep both if traps are your fast path and polling
@@ -68,7 +69,7 @@ Hosts → *host* → Dashboards), with four pages:
 |---|---|
 | Overview | role, firmware, configuration state, primary, Wi-Fi clients and mesh neighbours as values; graphs of clients (Wi-Fi and wired), CPU and mesh neighbours; quality and signal of each mesh link |
 | Mesh links | per neighbour: quality (left axis) with signal (right axis), and TX/RX PHY rate |
-| Radios | clients per access point and on the mesh interface |
+| Radios | sticky clients; airtime per radio (busy, and the part used by other traffic); clients per access point and on the mesh interface |
 | Network (primary only) | per node: clients and time since its last report. Filled on the primary's host; empty on members |
 
 Mesh link PHY rates are the rates last seen while the link carried
@@ -88,6 +89,12 @@ graph prototypes) can also be used on your own dashboards.
 | `{$TRELLIS.MESH.NEIGHBORS.MIN}` | 1 | set 0 on single-node networks or wired-only nodes |
 | `{$TRELLIS.PRIMARY.CONTACT.MAX}` | 180 | seconds a member may go without the primary |
 | `{$TRELLIS.CPU.MAX}` | 90 | % |
+| `{$TRELLIS.AIRTIME.OTHER.MAX}` | 50 | % of a radio's airtime used by other traffic before warning |
+| `{$TRELLIS.STICKY.MAX}` | 3 | sticky clients that, held for an hour, raise an informational problem |
+
+Airtime, transmit power, client airtime cost and sticky clients need
+nodes on 0.8.0 (the TRELLIS-MIB revision of 2026-12-17). Older nodes
+leave those items unsupported.
 
 ## Regenerating
 

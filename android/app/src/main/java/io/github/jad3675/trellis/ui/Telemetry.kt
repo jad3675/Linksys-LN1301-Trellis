@@ -21,6 +21,7 @@ import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CellTower
+import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.MonitorHeart
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
@@ -349,7 +350,8 @@ fun EventsTab(events: List<Event>?) {
 @Composable
 fun MoreTab(vm: AppViewModel) {
     val entries = listOf(
-        Triple(Tab.Radios, Icons.Filled.CellTower, "Airtime, channel survey and plan, client steering"),
+        Triple(Tab.Radios, Icons.Filled.CellTower, "Airtime, channel and power plan, client steering"),
+        Triple(Tab.Alerts, Icons.Filled.NotificationsActive, "Push to your phone, Discord or Slack"),
         Triple(Tab.Events, Icons.AutoMirrored.Filled.List, "Node, backhaul and upgrade history"),
         Triple(Tab.Wifi, Icons.Filled.Wifi, "Networks every node broadcasts"),
         Triple(Tab.Settings, Icons.Filled.Settings, "Network, radios, mesh backhaul, SSH"),

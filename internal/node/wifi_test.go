@@ -121,6 +121,9 @@ func TestWifiAcrossCluster(t *testing.T) {
 	}
 	var mv *struct{ from, to int }
 	for _, x := range v.Plan.Moves {
+		if x.Kind == "power" {
+			continue // power planning is tested on its own
+		}
 		if x.Node == m.ID() && x.Band == config.Band2G {
 			mv = &struct{ from, to int }{x.From, x.To}
 		}
@@ -154,7 +157,9 @@ func TestWifiAcrossCluster(t *testing.T) {
 	if hasCall(p, "switch ") {
 		t.Errorf("primary's channels did not change: %v", p.sys.calls())
 	}
-	n, _ := p.st.Cluster.Node(m.ID())
+	p.mu.Lock()
+	n, _ := p.st.Cluster.Clone().Node(m.ID())
+	p.mu.Unlock()
 	if n.Channel2G != "6" && n.Channel2G != "11" {
 		t.Errorf("member channel not set: %q", n.Channel2G)
 	}
@@ -242,6 +247,19 @@ func TestPowerPlanAppliedLive(t *testing.T) {
 	ps.Neighbors[0].Signal, ms.Neighbors[0].Signal = -42, -42
 	p.sys.setStatus(ps)
 	m.sys.setStatus(ms)
+	// The primary must have the member's report before surveying it.
+	eventually(t, "member radios known", 5*time.Second, func() bool {
+		v, err := p.Wifi()
+		if err != nil {
+			return false
+		}
+		for _, n := range v.Nodes {
+			if n.Node == m.ID() && n.Online && len(n.Radios) > 0 {
+				return true
+			}
+		}
+		return false
+	})
 	if err := p.StartSurvey(); err != nil {
 		t.Fatal(err)
 	}
@@ -270,7 +288,9 @@ func TestPowerPlanAppliedLive(t *testing.T) {
 			t.Errorf("power not set live: %v", n.sys.calls())
 		}
 	}
-	nd, _ := p.st.Cluster.Node(m.ID())
+	p.mu.Lock()
+	nd, _ := p.st.Cluster.Clone().Node(m.ID())
+	p.mu.Unlock()
 	if nd.TxPower2G != 17 {
 		t.Errorf("member 2.4 GHz cap: %d", nd.TxPower2G)
 	}

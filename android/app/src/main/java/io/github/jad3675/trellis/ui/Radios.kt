@@ -459,14 +459,32 @@ fun CapPills(c: io.github.jad3675.trellis.net.ClientCaps?) {
     if (c.streams > 0) Pill("${c.streams}×${c.streams}", Idle)
     if (c.nr || c.beacon) Pill("11k", Idle)
     if (c.btm) Pill("11v", Idle)
+    if (c.ft) Pill("11r", Idle)
 }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-fun ClientSheet(mac: String, d: ClientDetail?, nodeName: (String) -> String, onClose: () -> Unit) {
+fun ClientSheet(
+    mac: String, d: ClientDetail?, hist: io.github.jad3675.trellis.net.DeviceDetail?, gone: Boolean,
+    nodeName: (String) -> String, onClose: () -> Unit,
+) {
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(onDismissRequest = onClose, sheetState = sheet) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 4.dp)) {
+            if (gone && hist != null) {
+                // Not connected now: only its history.
+                Text(hist.name.ifBlank { hist.mac }, style = MaterialTheme.typography.titleLarge)
+                FlowRow {
+                    Pill("not connected", Idle)
+                    if (hist.ft) Pill("11r", Idle)
+                }
+                KeyValue("MAC", hist.mac, mono = true)
+                KeyValue("Last seen", ago(hist.last) + if (hist.nodeName.isNotBlank()) " on ${hist.nodeName}" else "")
+                DeviceHistSection(hist)
+                TextButton(onClick = onClose) { Text("Close") }
+                Spacer(Modifier.height(24.dp))
+                return@Column
+            }
             if (d == null) {
                 Text("Loading $mac…", style = MaterialTheme.typography.bodyMedium); Spacer(Modifier.height(40.dp)); return@Column
             }
@@ -497,7 +515,9 @@ fun ClientSheet(mac: String, d: ClientDetail?, nodeName: (String) -> String, onC
                 Text("Steering", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 10.dp))
                 st.attempts.take(20).forEach { a -> AttemptRow(a, nodeName(a.fromNode), nodeName(a.toNode), null) }
             }
-            if (d.roamsLog.isNotEmpty()) {
+            if (hist != null) {
+                DeviceHistSection(hist)
+            } else if (d.roamsLog.isNotEmpty()) {
                 Text("Roams", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 10.dp))
                 d.roamsLog.take(20).forEach { r ->
                     Text("${ago(r.at)}  ${r.fromName.ifBlank { r.from.take(8) }} → ${r.toName.ifBlank { r.to.take(8) }}", style = MaterialTheme.typography.bodySmall)

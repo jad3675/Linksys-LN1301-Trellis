@@ -59,6 +59,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import io.github.jad3675.trellis.net.BackhaulSettings
 import io.github.jad3675.trellis.net.DashboardView
@@ -127,7 +128,7 @@ fun PrimaryScreen(view: DashboardView, state: UiState, vm: AppViewModel, snackba
             if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
             when (state.tab) {
                 Tab.Overview -> OverviewTab(view, state.events, vm, state.wifi)
-                Tab.Clients -> ClientsTab(state.clients, vm)
+                Tab.Clients -> ClientsTab(state.clients, vm, state.devices)
                 Tab.Radios -> RadiosTab(state.wifi, vm)
                 Tab.Alerts -> AlertsTab(state.alerts, vm)
                 Tab.Nodes -> NodesTab(view, vm, state.diag)
@@ -144,7 +145,7 @@ fun PrimaryScreen(view: DashboardView, state: UiState, vm: AppViewModel, snackba
         }
         state.pendingRestore?.let { p -> RestoreDialog(p, vm) }
         state.clientMac?.let { mac ->
-            ClientSheet(mac, state.clientDetail, { id -> view.nodes.find { it.id == id }?.name ?: id.take(8) }, vm::closeClient)
+            ClientSheet(mac, state.clientDetail, state.deviceHist, state.clientGone, { id -> view.nodes.find { it.id == id }?.name ?: id.take(8) }, vm::closeClient)
         }
     }
 }
@@ -342,7 +343,7 @@ private fun WifiTab(view: DashboardView, vm: AppViewModel) {
             )
         }
         itemsIndexed(list, key = { i, s -> s.id.ifBlank { "new$i" } }) { i, s ->
-            SsidEditor(s, onChange = { list[i] = it }, onDelete = { list.removeAt(i) })
+            SsidEditor(s, onChange = { list[i] = it }, onDelete = { list.removeAt(i) }, roaming = view.cluster.roaming)
         }
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(8.dp)) {
@@ -354,7 +355,7 @@ private fun WifiTab(view: DashboardView, vm: AppViewModel) {
 }
 
 @Composable
-private fun SsidEditor(s: Ssid, onChange: (Ssid) -> Unit, onDelete: () -> Unit) {
+private fun SsidEditor(s: Ssid, onChange: (Ssid) -> Unit, onDelete: () -> Unit, roaming: Boolean = true) {
     var confirmDelete by remember { mutableStateOf(false) }
     Section {
         Field("Name", s.name, { onChange(s.copy(name = it)) })
@@ -379,16 +380,27 @@ private fun SsidEditor(s: Ssid, onChange: (Ssid) -> Unit, onDelete: () -> Unit) 
         Toggle("Hidden", s.hidden) { onChange(s.copy(hidden = it)) }
         Toggle("Isolate clients", s.isolate) { onChange(s.copy(isolate = it)) }
         Toggle("Disabled", s.disabled) { onChange(s.copy(disabled = it)) }
+        // 802.11r needs a password and the network-wide roaming switch.
+        val ftOff = s.security == "open" || !roaming
+        Toggle("Fast roaming (802.11r)", !ftOff && !s.noFastRoaming, enabled = !ftOff) { onChange(s.copy(noFastRoaming = !it)) }
+        Text(
+            when {
+                s.security == "open" -> "Fast roaming needs a password."
+                !roaming -> "Turn on roaming in Settings first."
+                else -> "Devices move between nodes in tens of milliseconds instead of hundreds. Some older devices mishandle it; turn it off here if one keeps dropping."
+            },
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
         TextButton(onClick = { confirmDelete = true }) { Text("Delete", color = Bad) }
     }
     if (confirmDelete) Confirm("Delete ${s.name.ifBlank { "this network" }}?", "Takes effect when you save.", "Delete", onDelete) { confirmDelete = false }
 }
 
 @Composable
-private fun Toggle(label: String, value: Boolean, onChange: (Boolean) -> Unit) {
+private fun Toggle(label: String, value: Boolean, enabled: Boolean = true, onChange: (Boolean) -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-        Text(label, Modifier.weight(1f))
-        Switch(checked = value, onCheckedChange = onChange)
+        Text(label, Modifier.weight(1f), color = if (enabled) Color.Unspecified else MaterialTheme.colorScheme.onSurfaceVariant)
+        Switch(checked = value, onCheckedChange = onChange, enabled = enabled)
     }
 }
 

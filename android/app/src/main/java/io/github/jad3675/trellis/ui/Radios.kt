@@ -194,7 +194,7 @@ private fun NodeRadiosCard(n: NodeRadios) {
                     }
                     Text(
                         listOf(if (r.channel > 0) "ch ${r.channel}" else "", if (r.width > 0) "${r.width} MHz" else "",
-                            if (r.txPower > 0) "${r.txPower.roundToInt()} dBm" + (if (r.powerCap > 0) " (capped)" else "") else "",
+                            if (r.txPower > 0) "${r.txPower.roundToInt()} dBm" + (if (r.powerCap > 0) " (capped" + (if (r.powerMax > 0) ", full ${r.powerMax})" else ")") else "") else "",
                             if (r.role == "mesh") "" else "${r.clients} client${if (r.clients == 1) "" else "s"}",
                             when { r.error.isNotBlank() -> "scan failed"; r.busy.isNotEmpty() || r.netsAll > 0 -> "${r.netsAll} networks nearby"; else -> "" },
                         ).filter { it.isNotBlank() }.joinToString(" · "),

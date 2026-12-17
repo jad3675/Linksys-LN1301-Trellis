@@ -235,7 +235,10 @@ hear each other, and a phone sees a far node "well enough" and never
 leaves it. The plan also proposes lower power where nodes are close
 together (judged from how strongly they hear each other), but never so low
 that a client with no closer node would drop below a usable signal; if
-one does, it proposes power back. Power changes are made live. If a radio's
+one does, it proposes power back. Cuts are measured from the power each
+radio actually runs at when uncapped, which Trellis measures itself: the
+regulatory figure the driver lists is often a few dB higher than the radio
+ever transmits. Power changes are made live. If a radio's
 driver ignores the setting, the Radios page says so and the planner leaves
 that radio alone. **Reset power to maximum** undoes all of it; **Plan
 transmit power** can be turned off.

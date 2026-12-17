@@ -243,9 +243,22 @@ on the old channel or listening for radar; 0.7.0 counted that as a hit.)
 It's recorded per node and channel for a week.
 
 **Transmit power.** Each client radio can carry a power cap per node
-(`tx_power_2g`, `tx_power_5g`; 0 is the regulatory maximum read from
-`iw phy`). The backhaul radio always runs at maximum. After a survey the
-planner (`wifi.PlanPower`) proposes caps alongside channels:
+(`tx_power_2g`, `tx_power_5g`; 0 means no cap). The backhaul radio always
+runs at maximum. After a survey the planner (`wifi.PlanPower`) proposes
+caps alongside channels.
+
+Cuts are measured from what the radio really transmits at, not from the
+regulatory figure `iw phy` lists. On the LN1301 the 2.4 GHz radio is
+allowed 30 dBm but runs at 27 uncapped: the board's calibration data holds
+it lower. Measuring from 30 would make the first 3 dB of any cut do
+nothing. So whenever a client radio runs uncapped, the primary records the
+power it reports, per node, band and channel, once the reading has held
+for a minute (a reading taken during a channel change or restart does not
+stick). These are kept in `wifi.json`. A radio's maximum is then the value
+measured on its current channel; failing that, the highest measured on any
+channel (the board limit does not depend on the channel), but never above
+the regulatory figure; failing that, the regulatory figure. The Radios
+page shows a capped radio's measured full power next to its cap.
 
 - *Overlap.* The strongest mesh signal to another node, converted from the
   5.7 GHz backhaul to the client band (+7 dB for 2.4 GHz, +1 dB for low
@@ -540,7 +553,7 @@ table walk is consistent).
 | `/etc/init.d/trellis` | procd service, respawns forever |
 | `/etc/trellis/node.key`, `node.crt` | identity (kept across sysupgrade) |
 | `/etc/trellis/state.json` | role and cluster document, mode 0600 |
-| `/etc/trellis/wifi.json` | primary: last survey, channel plan, radar history |
+| `/etc/trellis/wifi.json` | primary: last survey, channel plan, radar history, measured radio power |
 | `/etc/trellis/history.json` | primary: last 60 configuration versions, mode 0600 |
 | `/etc/rc.wps/10-trellis` | WPS button hook |
 | `/etc/uci-defaults/90-trellis` | first boot: disable router services, LAN to DHCP |

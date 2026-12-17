@@ -1544,7 +1544,7 @@ function nodeRadiosPanel(n) {
   const rows = n.radios.map((r) => h('tr', {},
     h('td', {}, radioLabel(r)),
     h('td', {}, r.channel ? String(r.channel) : '-', r.width ? h('span', { class: 'small muted' }, ` · ${r.width} MHz`) : null, r.dfs ? h('span', { class: 'badge' }, 'DFS') : null,
-      r.tx_power ? h('div', { class: 'small muted' }, `${Math.round(r.tx_power)} dBm${r.power_cap ? ` (capped at ${r.power_cap})` : ''}`) : null,
+      r.tx_power ? h('div', { class: 'small muted' }, `${Math.round(r.tx_power)} dBm${r.power_cap ? ` (capped at ${r.power_cap}${r.power_max ? `, full power ${r.power_max}` : ''})` : ''}`) : null,
       r.power_ignored ? h('span', { class: 'badge warn', title: 'The driver reports more than the configured cap; the planner leaves this radio alone' }, 'power not honoured') : null),
     h('td', {}, r.role === 'mesh' ? h('span', { class: 'muted' }, '-') : String(r.clients)),
     h('td', {}, airBar(r.util)),

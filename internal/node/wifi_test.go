@@ -260,6 +260,13 @@ func TestPowerPlanAppliedLive(t *testing.T) {
 		}
 		return false
 	})
+	// The primary's 2.4 GHz radio was measured running at 20 dBm uncapped
+	// on its channel (the board limit, below the regulatory 23): its cut
+	// is taken from 20. The member has no measurement and uses 23.
+	p.mu.Lock()
+	p.wifiInitLocked()
+	p.wf.saved.PowerMax = map[string]map[int]int{p.ID() + "|" + config.Band2G: {1: 20}}
+	p.mu.Unlock()
 	if err := p.StartSurvey(); err != nil {
 		t.Fatal(err)
 	}
@@ -269,7 +276,11 @@ func TestPowerPlanAppliedLive(t *testing.T) {
 	for _, mv := range v.Plan.Moves {
 		if mv.Kind == "power" {
 			power++
-			if mv.Band != config.Band2G || mv.ToPower != 17 || mv.FromPower != 0 || mv.MaxPower != 23 {
+			want, max := 17, 23
+			if mv.Node == p.ID() {
+				want, max = 14, 20
+			}
+			if mv.Band != config.Band2G || mv.ToPower != want || mv.FromPower != 0 || mv.MaxPower != max {
 				t.Errorf("power move: %+v", mv)
 			}
 		} else {
@@ -308,4 +319,55 @@ func TestPowerPlanAppliedLive(t *testing.T) {
 			return false
 		}()
 	})
+}
+
+func TestPowerCeiling(t *testing.T) {
+	for _, c := range []struct {
+		measured   map[int]int
+		ch, reg, w int
+	}{
+		{nil, 1, 30, 30},                          // nothing measured: regulatory
+		{map[int]int{1: 27}, 1, 30, 27},           // measured on this channel
+		{map[int]int{36: 27}, 52, 24, 24},         // other channel, lower regulatory limit
+		{map[int]int{36: 22, 44: 23}, 52, 30, 23}, // other channels: the best seen
+		{map[int]int{1: 27}, 1, 0, 27},            // regulatory unknown
+		{map[int]int{1: 31}, 1, 30, 30},           // never above regulatory
+	} {
+		if got := powerCeiling(c.measured, c.ch, c.reg); got != c.w {
+			t.Errorf("powerCeiling(%v, %d, %d) = %d, want %d", c.measured, c.ch, c.reg, got, c.w)
+		}
+	}
+}
+
+func TestObservePowerMax(t *testing.T) {
+	b := newBus()
+	p := start(t, b, "")
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.wifiInitLocked()
+	k := "n|" + config.Band2G
+	t0 := time.Now()
+	get := func() int { return p.wf.saved.PowerMax[k][1] }
+	p.observePowerMaxLocked(k, 1, 27.0, t0)
+	p.observePowerMaxLocked(k, 1, 27.0, t0.Add(30*time.Second))
+	if get() != 0 {
+		t.Fatal("recorded before the reading held")
+	}
+	p.observePowerMaxLocked(k, 1, 27.0, t0.Add(powerMaxConfirm))
+	if get() != 27 {
+		t.Fatalf("want 27, got %d", get())
+	}
+	// A brief dip (channel change, restart) does not stick.
+	p.observePowerMaxLocked(k, 1, 12.0, t0.Add(2*time.Minute))
+	p.observePowerMaxLocked(k, 1, 27.0, t0.Add(3*time.Minute))
+	p.observePowerMaxLocked(k, 1, 12.0, t0.Add(4*time.Minute))
+	if get() != 27 {
+		t.Fatalf("dip recorded: %d", get())
+	}
+	// A lasting change does; 23.99 dBm reads as 24, not 23.
+	p.observePowerMaxLocked(k, 1, 23.99, t0.Add(5*time.Minute))
+	p.observePowerMaxLocked(k, 1, 24.0, t0.Add(6*time.Minute))
+	if get() != 24 {
+		t.Fatalf("want 24, got %d", get())
+	}
 }

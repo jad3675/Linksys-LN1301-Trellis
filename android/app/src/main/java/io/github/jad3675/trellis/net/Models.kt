@@ -550,6 +550,7 @@ data class RadioView(
     val dfs: Boolean = false,
     @SerialName("tx_power") val txPower: Double = 0.0,
     @SerialName("power_cap") val powerCap: Int = 0,
+    @SerialName("power_max") val powerMax: Int = 0,
     @SerialName("power_ignored") val powerIgnored: Boolean = false,
     val nets: List<SurveyNet> = emptyList(),
     @SerialName("nets_all") val netsAll: Int = 0,

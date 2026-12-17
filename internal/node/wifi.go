@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -48,9 +49,13 @@ const (
 	// radarFormat marks radar history recorded with the confirmation rule;
 	// 0.7.0 recorded false hits during channel moves and its history is
 	// discarded.
-	radarFormat   = 2
-	nightlyWindow = 30 * time.Minute
-	wifiFile      = "wifi.json"
+	radarFormat = 2
+	// powerMaxConfirm is how long a radio running uncapped must report the
+	// same power before that becomes its measured maximum on the channel,
+	// so a reading taken mid channel change or restart does not stick.
+	powerMaxConfirm = time.Minute
+	nightlyWindow   = 30 * time.Minute
+	wifiFile        = "wifi.json"
 )
 
 // RadioScan is one radio's survey on one node.
@@ -109,6 +114,16 @@ type wifiSaved struct {
 	Nightly  string                       `json:"nightly,omitempty"` // date of the last nightly survey
 	RadarV   int                          `json:"radar_v,omitempty"`
 	LastRun  time.Time                    `json:"last_run,omitempty"`
+	// PowerMax is what each client radio actually transmits at when left
+	// uncapped, per channel ("node|band" -> channel -> dBm). The
+	// regulatory figure iw lists is only an upper bound: the board's
+	// calibration data usually holds the radio a few dB below it.
+	PowerMax map[string]map[int]int `json:"power_max,omitempty"`
+}
+
+type powerMaxPend struct {
+	ch, dBm int
+	since   time.Time
 }
 
 type nrDone struct {
@@ -131,6 +146,7 @@ type wifiState struct {
 	offSince   map[string]time.Time // node|band -> first seen off its DFS channel
 	powSince   map[string]time.Time // node|band -> first seen above its power cap
 	powIgnored map[string]bool      // node|band: the driver does not honour the cap
+	powMaxPend map[string]powerMaxPend
 
 	// every node
 	nr       map[string]nrDone
@@ -149,6 +165,7 @@ func (a *Agent) wifiInitLocked() {
 		w.offSince = map[string]time.Time{}
 		w.powSince = map[string]time.Time{}
 		w.powIgnored = map[string]bool{}
+		w.powMaxPend = map[string]powerMaxPend{}
 	}
 	if !w.loaded {
 		w.loaded = true
@@ -363,6 +380,9 @@ func (a *Agent) wifiStepLocked(now time.Time, statuses map[string]*platform.Stat
 		}
 		for _, ir := range st.Ifaces {
 			want := n.TxPower(ir.Band)
+			if ir.Role == "ap" && want == 0 && ir.TxPower > 0 && ir.Channel > 0 {
+				a.observePowerMaxLocked(id+"|"+ir.Band, ir.Channel, ir.TxPower, now)
+			}
 			if ir.Role != "ap" || want == 0 || ir.TxPower == 0 {
 				continue
 			}
@@ -722,8 +742,17 @@ func (a *Agent) buildPlanLocked(now time.Time, statuses map[string]*platform.Sta
 				if r.Role != "client" || r.Error != "" {
 					continue
 				}
+				ch := r.Channel
+				if st := statuses[id]; st != nil {
+					for _, ir := range st.Ifaces {
+						if ir.Ifname == r.Ifname && ir.Channel > 0 {
+							ch = ir.Channel
+						}
+					}
+				}
 				pin.Radios = append(pin.Radios, wifi.PowerRadio{Node: id, Name: n.Name, Radio: r.Radio, Band: r.Band,
-					Current: n.TxPower(r.Band), Max: r.MaxPower, Ignored: w.powIgnored[id+"|"+r.Band]})
+					Current: n.TxPower(r.Band), Max: powerCeiling(w.saved.PowerMax[id+"|"+r.Band], ch, r.MaxPower),
+					Ignored: w.powIgnored[id+"|"+r.Band]})
 			}
 		}
 		if pm := wifi.PlanPower(pin); len(pm) > 0 {
@@ -1154,6 +1183,7 @@ type RadioView struct {
 	TxPower      float64        `json:"tx_power,omitempty"`  // as the driver reports it
 	PowerCap     int            `json:"power_cap,omitempty"` // configured, 0 = maximum
 	PowerIgnored bool           `json:"power_ignored,omitempty"`
+	PowerMax     int            `json:"power_max,omitempty"` // measured full power on this channel
 	// From the last survey.
 	Nets    []wifi.Net      `json:"nets,omitempty"`  // strongest foreign networks
 	NetsAll int             `json:"nets_all"`        // how many in total
@@ -1270,6 +1300,7 @@ func (a *Agent) Wifi() (*WifiView, error) {
 				if ir.Role == "ap" {
 					rv.PowerCap = n.TxPower(ir.Band)
 					rv.PowerIgnored = w.powIgnored[n.ID+"|"+ir.Band]
+					rv.PowerMax = w.saved.PowerMax[n.ID+"|"+ir.Band][ir.Channel]
 				}
 				for _, x := range st.Ifaces {
 					if x.Band == ir.Band && x.Role == ir.Role {
@@ -1506,4 +1537,57 @@ func (a *Agent) StickyCount() int {
 		return 0
 	}
 	return a.wf.engine.Summary(time.Now()).Sticky
+}
+
+// observePowerMaxLocked records what an uncapped client radio transmits at
+// on its channel, once the reading has held for powerMaxConfirm.
+func (a *Agent) observePowerMaxLocked(key string, ch int, txPower float64, now time.Time) {
+	w := &a.wf
+	dBm := int(math.Floor(txPower + 0.05))
+	if w.saved.PowerMax[key][ch] == dBm {
+		delete(w.powMaxPend, key)
+		return
+	}
+	p, ok := w.powMaxPend[key]
+	if !ok || p.ch != ch || p.dBm != dBm {
+		w.powMaxPend[key] = powerMaxPend{ch: ch, dBm: dBm, since: now}
+		return
+	}
+	if now.Sub(p.since) < powerMaxConfirm {
+		return
+	}
+	delete(w.powMaxPend, key)
+	if w.saved.PowerMax == nil {
+		w.saved.PowerMax = map[string]map[int]int{}
+	}
+	if w.saved.PowerMax[key] == nil {
+		w.saved.PowerMax[key] = map[int]int{}
+	}
+	w.saved.PowerMax[key][ch] = dBm
+	a.wifiSaveLocked()
+}
+
+// powerCeiling is the highest power a client radio can really use on
+// channel ch: what it was measured at there when uncapped, else the most
+// it was measured at on any channel (the board limit does not change with
+// the channel, the regulatory one can only lower it), never above the
+// regulatory maximum regMax. 0 when nothing is known.
+func powerCeiling(measured map[int]int, ch, regMax int) int {
+	if v, ok := measured[ch]; ok && v > 0 {
+		if regMax > 0 {
+			return min(v, regMax)
+		}
+		return v
+	}
+	best := 0
+	for _, v := range measured {
+		best = max(best, v)
+	}
+	switch {
+	case best == 0:
+		return regMax
+	case regMax == 0:
+		return best
+	}
+	return min(best, regMax)
 }

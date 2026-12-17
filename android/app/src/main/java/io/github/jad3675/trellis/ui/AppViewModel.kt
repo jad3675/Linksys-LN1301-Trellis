@@ -94,6 +94,11 @@ data class UiState(
     val clientGone: Boolean = false,
     /** Devices the history knows (Clients tab, "Recently seen"). */
     val devices: io.github.jad3675.trellis.net.DevicesView? = null,
+    /** Node-to-node speed tests, and how many are still to run. */
+    val speed: List<io.github.jad3675.trellis.net.LinkResult>? = null,
+    val speedLeft: Int = 0,
+    /** Where this phone can run its Wi-Fi test (dialog open when set). */
+    val deviceSpeed: io.github.jad3675.trellis.net.DeviceSpeed? = null,
     /** Configuration history (Settings) and alert targets. */
     val history: List<io.github.jad3675.trellis.net.HistEntry>? = null,
     val alerts: io.github.jad3675.trellis.net.AlertsView? = null,
@@ -167,6 +172,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun selectTab(t: Tab) {
         _state.update { it.copy(tab = t) }
         viewModelScope.launch { runCatching { loadTab(t) } }
+        if (t == Tab.Nodes && _state.value.speed == null) loadSpeed()
     }
 
     /** Graphs of [node] (from a node card or the map). */
@@ -459,6 +465,33 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun closeClient() = _state.update { it.copy(clientMac = null, clientDetail = null, deviceHist = null, clientGone = false) }
+
+    fun loadSpeed() {
+        viewModelScope.launch { runCatching { api?.speedResults() }.onSuccess { r -> if (r != null) _state.update { it.copy(speed = r.results) } } }
+    }
+
+    /** Runs the tests one after another; each takes about 20 seconds. */
+    fun testLinks(pairs: List<Pair<String, String>>) {
+        if (_state.value.speedLeft > 0 || pairs.isEmpty()) return
+        _state.update { it.copy(speedLeft = pairs.size) }
+        viewModelScope.launch {
+            val a = api
+            for ((f, t) in pairs) {
+                runCatching { a?.testLink(f, t) }.onFailure { say(errorText(it)) }
+                val r = runCatching { a?.speedResults() }.getOrNull()
+                _state.update { it.copy(speed = r?.results ?: it.speed, speedLeft = it.speedLeft - 1) }
+            }
+            _state.update { it.copy(speedLeft = 0) }
+        }
+    }
+
+    fun deviceSpeed() {
+        viewModelScope.launch {
+            runCatching { api?.deviceSpeed() }.onSuccess { d -> _state.update { it.copy(deviceSpeed = d) } }.onFailure { say(errorText(it)) }
+        }
+    }
+
+    fun closeDeviceSpeed() = _state.update { it.copy(deviceSpeed = null) }
 
     fun resetPower() = wifiAct("Power reset; nodes are applying it") { it.resetPower() }
 

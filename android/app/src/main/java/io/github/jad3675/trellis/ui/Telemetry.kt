@@ -225,7 +225,10 @@ fun ClientsTab(data: io.github.jad3675.trellis.net.ClientList?, vm: AppViewModel
                     }
                 }
             }
-            Text("${rows.size} of ${data.clients.size} clients", style = MaterialTheme.typography.labelSmall)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("${rows.size} of ${data.clients.size} clients", style = MaterialTheme.typography.labelSmall, modifier = Modifier.weight(1f))
+                TextButton(onClick = vm::deviceSpeed) { Text("Test this phone") }
+            }
         }
         items(rows, key = { it.mac + it.node }) { c -> ClientCard(c) { vm.openClient(c.mac) } }
         item {

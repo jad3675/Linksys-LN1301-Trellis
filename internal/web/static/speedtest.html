@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Wi-Fi test · Trellis</title>
+<style>
+  :root { --bg: #f6f7f9; --panel: #fff; --text: #1d2330; --muted: #677085; --line: #dde1e8; --accent: #2f6fde; --ok: #1f9d55; --bad: #d1343e; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #12151b; --panel: #1b1f27; --text: #e7eaf0; --muted: #98a1b3; --line: #2b3240; --accent: #6f9cff; --ok: #3fc07a; --bad: #ff6b74; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 16px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--text); }
+  main { max-width: 34rem; margin: 0 auto; padding: 1.2rem 1rem 2rem; }
+  h1 { font-size: 1.3rem; margin: 0 0 .2rem; }
+  .muted { color: var(--muted); }
+  .small { font-size: .85rem; }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 1rem; margin-top: 1rem; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: .8rem; }
+  .num { font-size: 2rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .unit { font-size: .9rem; color: var(--muted); margin-left: .2rem; }
+  .lbl { font-size: .8rem; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+  button { font: inherit; padding: .7rem 1.4rem; border-radius: 10px; border: 0; background: var(--accent); color: #fff; font-weight: 600; width: 100%; margin-top: 1rem; }
+  button:disabled { opacity: .5; }
+  .bar { height: 6px; background: var(--line); border-radius: 3px; margin-top: .8rem; overflow: hidden; }
+  .bar > div { height: 100%; width: 0; background: var(--accent); transition: width .2s linear; }
+  .error { color: var(--bad); }
+</style>
+</head>
+<body>
+<main>
+  <h1>Wi-Fi test</h1>
+  <p class="muted small" id="intro">Measures the link between this device and the node it talks to, nothing beyond it.</p>
+  <div class="panel">
+    <div class="grid">
+      <div><div class="lbl">Download</div><span class="num" id="down">-</span><span class="unit">Mbit/s</span></div>
+      <div><div class="lbl">Upload</div><span class="num" id="up">-</span><span class="unit">Mbit/s</span></div>
+      <div><div class="lbl">Latency, idle</div><span class="num" id="idle">-</span><span class="unit">ms</span></div>
+      <div><div class="lbl">Latency, busy</div><span class="num" id="busy">-</span><span class="unit">ms</span></div>
+    </div>
+    <div class="bar"><div id="prog"></div></div>
+    <p class="small muted" id="status">Takes about 20 seconds. Stay where you want to measure.</p>
+    <button id="go">Start</button>
+  </div>
+  <div class="panel small" id="explain">
+    <p style="margin-top:0">How to read it: this is the Wi-Fi link alone. If it is much faster than what you get from the internet, the bottleneck is further on: the mesh between nodes (see the speed tests in the admin page) or your internet line. If it is slow here, the Wi-Fi is the problem: distance, walls or a crowded channel.</p>
+    <p style="margin-bottom:0">Busy latency is the delay while the link is full. A big jump from idle means queues are filling up somewhere on the way.</p>
+  </div>
+</main>
+<script>
+(() => {
+  const q = new URLSearchParams(location.search);
+  const k = q.get('k') || '';
+  const nodeName = q.get('n') || 'this node';
+  const $ = (id) => document.getElementById(id);
+  $('intro').textContent = `Measures the Wi-Fi link between this device and ${nodeName}, nothing beyond it.`;
+  const SECONDS = 8, STREAMS = 4, CHUNK = 4 << 20;
+  const url = (p, extra = '') => `/speedtest/${p}?k=${encodeURIComponent(k)}${extra}`;
+
+  function median(v) {
+    if (!v.length) return 0;
+    const s = [...v].sort((a, b) => a - b);
+    return s[Math.floor(s.length / 2)];
+  }
+  function fmt(v, d = 0) { return v >= 100 ? Math.round(v).toString() : v.toFixed(d || 1); }
+  async function check(res) {
+    if (res.ok) return res;
+    const t = (await res.text()).trim();
+    throw new Error(t || res.statusText);
+  }
+  async function ping() {
+    const t = performance.now();
+    await check(await fetch(url('ping'), { cache: 'no-store' }));
+    return performance.now() - t;
+  }
+  // Pings every 250 ms while fn runs; returns fn's result and the pings.
+  async function withPings(fn) {
+    const pings = [];
+    let on = true;
+    const loop = (async () => {
+      await new Promise((r) => setTimeout(r, 500)); // let the streams ramp up
+      while (on) {
+        try { pings.push(await ping()); } catch (e) { /* busy link */ }
+        await new Promise((r) => setTimeout(r, 250));
+      }
+    })();
+    try { return [await fn(), pings]; } finally { on = false; await loop; }
+  }
+  function progress(phase, frac) { $('prog').style.width = `${Math.min(100, (phase + frac) / 3 * 100)}%`; }
+
+  async function download() {
+    let bytes = 0;
+    const t0 = performance.now();
+    const tick = setInterval(() => {
+      const s = (performance.now() - t0) / 1000;
+      $('down').textContent = fmt(bytes * 8 / s / 1e6);
+      progress(1, s / SECONDS);
+    }, 250);
+    try {
+      await Promise.all(Array.from({ length: STREAMS }, async () => {
+        const res = await check(await fetch(url('down', `&ms=${SECONDS * 1000}`), { cache: 'no-store' }));
+        const rd = res.body.getReader();
+        for (;;) {
+          const { done, value } = await rd.read();
+          if (done) break;
+          bytes += value.length;
+        }
+      }));
+    } finally { clearInterval(tick); }
+    return bytes * 8 / ((performance.now() - t0) / 1000) / 1e6;
+  }
+
+  const payload = (() => {
+    const b = new Uint8Array(CHUNK);
+    for (let i = 0; i < b.length; i += 65536) crypto.getRandomValues(b.subarray(i, i + 65536));
+    return new Blob([b]);
+  })();
+  async function upload() {
+    let bytes = 0;
+    const t0 = performance.now();
+    const end = t0 + SECONDS * 1000;
+    const tick = setInterval(() => {
+      const s = (performance.now() - t0) / 1000;
+      if (bytes) $('up').textContent = fmt(bytes * 8 / s / 1e6);
+      progress(2, s / SECONDS);
+    }, 250);
+    try {
+      await Promise.all(Array.from({ length: STREAMS }, async () => {
+        while (performance.now() < end) {
+          const res = await check(await fetch(url('up'), { method: 'POST', body: payload, cache: 'no-store' }));
+          bytes += (await res.json()).bytes || 0;
+        }
+      }));
+    } finally { clearInterval(tick); }
+    return bytes * 8 / ((performance.now() - t0) / 1000) / 1e6;
+  }
+
+  $('go').onclick = async () => {
+    const btn = $('go');
+    btn.disabled = true;
+    ['down', 'up', 'idle', 'busy'].forEach((id) => { $(id).textContent = '-'; });
+    $('status').className = 'small muted';
+    try {
+      $('status').textContent = 'Measuring latency…';
+      await ping(); // opens the connection
+      const idle = [];
+      for (let i = 0; i < 10; i++) { idle.push(await ping()); progress(0, (i + 1) / 10); }
+      $('idle').textContent = fmt(median(idle), 1);
+      $('status').textContent = 'Download…';
+      const [down, dp] = await withPings(download);
+      $('down').textContent = fmt(down);
+      $('status').textContent = 'Upload…';
+      const [up, upp] = await withPings(upload);
+      $('up').textContent = fmt(up);
+      $('busy').textContent = fmt(median([...dp, ...upp]), 1);
+      progress(3, 0);
+      $('status').textContent = `Done. Download ${fmt(down)}, upload ${fmt(up)} Mbit/s with ${nodeName}.`;
+    } catch (e) {
+      $('status').className = 'small error';
+      $('status').textContent = e.message;
+    } finally {
+      btn.disabled = false;
+      btn.textContent = 'Run again';
+    }
+  };
+  if (!k) {
+    $('status').className = 'small error';
+    $('status').textContent = 'Open this test from the admin page (Clients, Test this device) so it carries a pass.';
+    $('go').disabled = true;
+  }
+})();
+</script>
+</body>
+</html>

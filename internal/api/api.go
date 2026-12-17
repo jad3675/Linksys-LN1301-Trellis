@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -36,6 +37,9 @@ type Server struct {
 	a *node.Agent
 	// Firmware is reported over SNMP.
 	Firmware string
+	// HTTPPort is the plain-HTTP port every node serves the device speed
+	// test on (0: none).
+	HTTPPort int
 
 	mu        sync.Mutex
 	sessions  map[string]time.Time
@@ -76,6 +80,9 @@ func (s *Server) routes(local bool) http.Handler {
 	mux.HandleFunc("POST /api/nodes/{id}/reboot", s.auth(s.reboot))
 	mux.HandleFunc("POST /api/nodes/{id}/slot", s.auth(s.switchSlot))
 	mux.HandleFunc("GET /api/devices", s.auth(s.devices))
+	mux.HandleFunc("GET /api/speedtest", s.auth(s.linkResults))
+	mux.HandleFunc("POST /api/speedtest", s.auth(s.linkTest))
+	mux.HandleFunc("POST /api/speedtest/device", s.auth(s.deviceSpeed))
 	mux.HandleFunc("GET /api/devices/{mac}", s.auth(s.device))
 	mux.HandleFunc("POST /api/password", s.auth(s.password))
 	mux.HandleFunc("POST /api/promote", s.auth(s.promote))
@@ -156,8 +163,14 @@ func (s *Server) ListenAndServeTLS(addr, redirectAddr string) error {
 		IdleTimeout:       2 * time.Minute,
 	}
 	if redirectAddr != "" {
+		if _, p, err := net.SplitHostPort(redirectAddr); err == nil {
+			s.HTTPPort, _ = strconv.Atoi(p)
+		}
 		go func() {
-			_ = http.ListenAndServe(redirectAddr, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			// The device speed test streams for seconds at a time, so no
+			// read or write timeout; headers must still arrive promptly.
+			plain := &http.Server{Addr: redirectAddr, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute}
+			plain.Handler = s.speedHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				host := r.Host
 				if h, _, err := net.SplitHostPort(host); err == nil {
 					host = h
@@ -169,6 +182,7 @@ func (s *Server) ListenAndServeTLS(addr, redirectAddr string) error {
 				}
 				http.Redirect(w, r, target+"/", http.StatusMovedPermanently)
 			}))
+			_ = plain.ListenAndServe()
 		}()
 	}
 	return srv.ListenAndServeTLS("", "")
@@ -220,7 +234,7 @@ func errCode(err error) int {
 	switch {
 	case errors.Is(err, node.ErrNotPrimary), errors.Is(err, node.ErrNotSeeking), errors.Is(err, node.ErrNotMember),
 		errors.Is(err, node.ErrSurveyRunning), errors.Is(err, node.ErrNoPlan), errors.Is(err, node.ErrNoAdvice), errors.Is(err, node.ErrNoChange),
-		errors.Is(err, node.ErrSlotRunning), errors.Is(err, node.ErrSlotUnknown):
+		errors.Is(err, node.ErrSlotRunning), errors.Is(err, node.ErrSlotUnknown), errors.Is(err, node.ErrSpeedBusy):
 		return http.StatusConflict
 	case errors.Is(err, node.ErrNoSuchNode), errors.Is(err, node.ErrNoHistory), errors.Is(err, node.ErrNoClient), errors.Is(err, node.ErrNoVersion),
 		errors.Is(err, node.ErrNoSlots), errors.Is(err, node.ErrNoSuchSlot), errors.Is(err, node.ErrNoDevice):

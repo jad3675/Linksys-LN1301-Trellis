@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -299,6 +300,24 @@ func TestAuthFlow(t *testing.T) {
 		t.Fatalf("unknown client: %d", r.StatusCode)
 	}
 
+	// Device history and speed tests.
+	if r, m := do("GET", "/api/devices", "", false); r.StatusCode != 200 || m["usage"] == nil {
+		t.Fatalf("devices: %d %v", r.StatusCode, m)
+	}
+	if r, _ := do("GET", "/api/devices/aa:bb:cc:dd:ee:ff", "", false); r.StatusCode != 404 {
+		t.Fatalf("unknown device: %d", r.StatusCode)
+	}
+	if r, m := do("GET", "/api/speedtest", "", false); r.StatusCode != 200 || m["results"] == nil {
+		t.Fatalf("speed results: %d %v", r.StatusCode, m)
+	}
+	if r, _ := do("POST", "/api/speedtest", `{"from":"x","to":"x"}`, true); r.StatusCode != 400 {
+		t.Fatalf("same-node test: %d", r.StatusCode)
+	}
+	if r, m := do("POST", "/api/speedtest/device", "", true); r.StatusCode != 200 || m["nodes"] == nil {
+		t.Fatalf("device speed: %d %v", r.StatusCode, m)
+	}
+	testSpeedHandler(t, s, a)
+
 	if r, _ := do("POST", "/api/button", "", true); r.StatusCode != 404 && r.StatusCode != 405 {
 		t.Fatalf("button must be local-only, got %d", r.StatusCode)
 	}
@@ -307,5 +326,63 @@ func TestAuthFlow(t *testing.T) {
 	}
 	if r, _ := do("GET", "/api/view", "", false); r.StatusCode != 401 {
 		t.Fatal("session survived logout")
+	}
+}
+
+// testSpeedHandler exercises the device test endpoints on the plain-HTTP
+// side: token, ping, a short download and upload, the redirect for
+// everything else.
+func testSpeedHandler(t *testing.T, s *Server, a *node.Agent) {
+	ts := httptest.NewServer(s.speedHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "https://example/", http.StatusMovedPermanently)
+	})))
+	defer ts.Close()
+	c := ts.Client()
+	c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	get := func(path string) *http.Response {
+		r, err := c.Get(ts.URL + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	if r := get("/"); r.StatusCode != 301 {
+		t.Fatalf("redirect: %d", r.StatusCode)
+	}
+	if r := get("/speedtest"); r.StatusCode != 200 || !strings.Contains(r.Header.Get("Content-Type"), "text/html") {
+		t.Fatalf("page: %d", r.StatusCode)
+	}
+	if r := get("/speedtest/ping?k=nope"); r.StatusCode != 403 {
+		t.Fatalf("bad token: %d", r.StatusCode)
+	}
+	k := url.QueryEscape(a.SpeedToken(a.ID(), time.Minute))
+	if r := get("/speedtest/ping?k=" + k); r.StatusCode != 204 {
+		t.Fatalf("ping: %d", r.StatusCode)
+	}
+	r := get("/speedtest/down?ms=1000&k=" + k)
+	n, _ := io.Copy(io.Discard, r.Body)
+	r.Body.Close()
+	if r.StatusCode != 200 || n < 1<<20 {
+		t.Fatalf("download: %d, %d bytes", r.StatusCode, n)
+	}
+	up, err := c.Post(ts.URL+"/speedtest/up?k="+k, "application/octet-stream", bytes.NewReader(make([]byte, 3<<20)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got struct{ Bytes int64 }
+	_ = json.NewDecoder(up.Body).Decode(&got)
+	up.Body.Close()
+	if up.StatusCode != 200 || got.Bytes != 3<<20 {
+		t.Fatalf("upload: %d, %d bytes", up.StatusCode, got.Bytes)
+	}
+	// A second device while all streams are taken is told to wait.
+	for i := 0; i < cap(speedSem); i++ {
+		speedSem <- struct{}{}
+	}
+	if r := get("/speedtest/down?ms=1000&k=" + k); r.StatusCode != 503 {
+		t.Fatalf("busy: %d", r.StatusCode)
+	}
+	for i := 0; i < cap(speedSem); i++ {
+		<-speedSem
 	}
 }

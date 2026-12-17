@@ -2,6 +2,7 @@ package wifi
 
 import (
 	"math"
+	"strings"
 	"testing"
 	"time"
 )
@@ -246,4 +247,66 @@ func find(cs []Command, k string) *Command {
 		}
 	}
 	return nil
+}
+
+func TestPlanPower(t *testing.T) {
+	names := map[string]string{"a": "Office", "b": "Den", "c": "Garage"}
+	radios := func(cur int) []PowerRadio {
+		return []PowerRadio{{Node: "a", Name: "Office", Radio: "radio1", Band: Band2G, Current: cur, Max: 23}}
+	}
+	// Den is very close: 2.4 GHz sees -42+7 = -35 dBm: cut 6 dB; no clients.
+	in := PowerInput{Radios: radios(0), Coupling: map[string]int{PairKey("a", "b"): -42, PairKey("a", "c"): -70}, Names: names, Edges: map[string][]EdgeClient{}}
+	m := PlanPower(in)
+	if len(m) != 1 || m[0].ToPower != 17 || m[0].FromPower != 0 || !strings.Contains(m[0].Reason, "Den") {
+		t.Fatalf("want 23 → 17 near Den: %+v", m)
+	}
+	// A client with nowhere else to go at -68 limits the cut to 4 dB
+	// (floor is sticky -75 + 3 = -72).
+	in.Edges["a|2g"] = []EdgeClient{{MAC: "x", Signal: -68}, {MAC: "y", Signal: -80, Alternative: true}}
+	m = PlanPower(in)
+	if len(m) != 1 || m[0].ToPower != 19 {
+		t.Fatalf("want 23 → 19 for coverage: %+v", m)
+	}
+	// Already cut to 17 and a client is now at -76 with nowhere to go:
+	// power goes back up, by just enough (4 dB) to clear the floor.
+	in.Radios = radios(17)
+	in.Edges["a|2g"] = []EdgeClient{{MAC: "x", Signal: -76}}
+	m = PlanPower(in)
+	if len(m) != 1 || m[0].ToPower != 21 || m[0].FromPower != 17 || !strings.Contains(m[0].Reason, "-76") {
+		t.Fatalf("want power restored: %+v", m)
+	}
+	// Neighbours gone far away: back to maximum.
+	in.Coupling = map[string]int{PairKey("a", "b"): -80}
+	in.Edges = nil
+	if m := PlanPower(in); len(m) != 1 || m[0].ToPower != 0 {
+		t.Fatalf("want maximum again: %+v", m)
+	}
+	// Far neighbours on 5 GHz: nothing to do; driver ignoring power: skip.
+	in = PowerInput{Radios: []PowerRadio{{Node: "a", Band: Band5G, Max: 24}, {Node: "b", Band: Band2G, Max: 23, Ignored: true}}, Coupling: map[string]int{PairKey("a", "b"): -62}}
+	if m := PlanPower(in); len(m) != 0 {
+		t.Errorf("unexpected: %+v", m)
+	}
+	// Two close neighbours on 2.4: 9 dB, but never below the floor.
+	in = PowerInput{Radios: []PowerRadio{{Node: "a", Band: Band2G, Max: 16}}, Coupling: map[string]int{PairKey("a", "b"): -45, PairKey("a", "c"): -50}}
+	if m := PlanPower(in); len(m) != 1 || m[0].ToPower != 10 {
+		t.Errorf("want floor 10 dBm: %+v", m)
+	}
+}
+
+func TestEngineEdges(t *testing.T) {
+	aps, set := steerSetup()
+	e := NewEngine()
+	t0 := time.Date(2026, 12, 17, 3, 0, 0, 0, time.UTC)
+	for i := 0; i < 30; i++ {
+		sig := -60
+		if i%10 == 0 {
+			sig = -78
+		}
+		c := Client{MAC: "aa:00:00:00:00:01", Node: "main", Ifname: "a5", Band: Band5G, SSID: "home", Signal: sig, Connected: 600}
+		e.Step(Snapshot{At: t0.Add(time.Duration(i) * time.Minute), APs: aps, Clients: []Client{c}}, set)
+	}
+	ed := e.Edges(t0.Add(30*time.Minute), time.Hour, set)
+	if len(ed["main|5g"]) != 1 || ed["main|5g"][0].Signal != -78 {
+		t.Errorf("edges: %+v", ed)
+	}
 }

@@ -55,16 +55,17 @@ const (
 
 // RadioScan is one radio's survey on one node.
 type RadioScan struct {
-	Radio   string             `json:"radio"`
-	Ifname  string             `json:"ifname"`
-	Band    string             `json:"band"`
-	Role    string             `json:"role"` // client, backhaul or shared
-	Channel int                `json:"channel"`
-	Width   int                `json:"width"`
-	Allowed []int              `json:"allowed,omitempty"`
-	Nets    []platform.ScanBSS `json:"nets,omitempty"`
-	Survey  []platform.Survey  `json:"survey,omitempty"`
-	Error   string             `json:"error,omitempty"`
+	Radio    string             `json:"radio"`
+	Ifname   string             `json:"ifname"`
+	Band     string             `json:"band"`
+	Role     string             `json:"role"` // client, backhaul or shared
+	Channel  int                `json:"channel"`
+	Width    int                `json:"width"`
+	Allowed  []int              `json:"allowed,omitempty"`
+	MaxPower int                `json:"max_power,omitempty"`
+	Nets     []platform.ScanBSS `json:"nets,omitempty"`
+	Survey   []platform.Survey  `json:"survey,omitempty"`
+	Error    string             `json:"error,omitempty"`
 }
 
 // NodeScan is one node's part of a survey.
@@ -119,15 +120,17 @@ type nrDone struct {
 // only on the primary; the member half on every node.
 type wifiState struct {
 	// primary
-	loaded   bool
-	engine   *wifi.Engine
-	cmds     map[string][]wifi.Command
-	nbrs     map[string]map[string][]platform.NREntry // node -> ifname -> list
-	survey   *surveyRun
-	saved    wifiSaved
-	acked    map[string]string // node -> survey id received
-	radarLog map[string]time.Time
-	offSince map[string]time.Time // node|band -> first seen off its DFS channel
+	loaded     bool
+	engine     *wifi.Engine
+	cmds       map[string][]wifi.Command
+	nbrs       map[string]map[string][]platform.NREntry // node -> ifname -> list
+	survey     *surveyRun
+	saved      wifiSaved
+	acked      map[string]string // node -> survey id received
+	radarLog   map[string]time.Time
+	offSince   map[string]time.Time // node|band -> first seen off its DFS channel
+	powSince   map[string]time.Time // node|band -> first seen above its power cap
+	powIgnored map[string]bool      // node|band: the driver does not honour the cap
 
 	// every node
 	nr       map[string]nrDone
@@ -144,6 +147,8 @@ func (a *Agent) wifiInitLocked() {
 		w.acked = map[string]string{}
 		w.radarLog = map[string]time.Time{}
 		w.offSince = map[string]time.Time{}
+		w.powSince = map[string]time.Time{}
+		w.powIgnored = map[string]bool{}
 	}
 	if !w.loaded {
 		w.loaded = true
@@ -346,6 +351,41 @@ func (a *Agent) wifiStepLocked(now time.Time, statuses map[string]*platform.Stat
 			delete(w.offSince, k)
 		}
 	}
+
+	// Transmit power: a radio reporting more than its cap, on a node that
+	// applied the cap, has a driver that ignores it. The planner then
+	// leaves that radio alone.
+	powNow := map[string]bool{}
+	for id, st := range statuses {
+		n, ok := c.Node(id)
+		if !ok || applied[id] < c.Version {
+			continue
+		}
+		for _, ir := range st.Ifaces {
+			want := n.TxPower(ir.Band)
+			if ir.Role != "ap" || want == 0 || ir.TxPower == 0 {
+				continue
+			}
+			k := id + "|" + ir.Band
+			if ir.TxPower <= float64(want)+1.5 {
+				delete(w.powIgnored, k)
+				continue
+			}
+			powNow[k] = true
+			if w.powSince[k].IsZero() {
+				w.powSince[k] = now
+			}
+			if now.Sub(w.powSince[k]) >= radarConfirm && !w.powIgnored[k] {
+				w.powIgnored[k] = true
+				a.logf("%s %s: transmit power cap %d dBm not honoured (radio reports %.0f dBm)", a.nodeNameLocked(id), bandName(ir.Band), want, ir.TxPower)
+			}
+		}
+	}
+	for k := range w.powSince {
+		if !powNow[k] {
+			delete(w.powSince, k)
+		}
+	}
 	for id, m := range w.saved.Radar {
 		for ch, at := range m {
 			if now.Sub(at) > radarMemory {
@@ -532,13 +572,13 @@ func (a *Agent) finishSurveyLocked(now time.Time, statuses map[string]*platform.
 	if s.Auto && a.st.Cluster.Wifi.AutoApply && plan.Worth {
 		dfs := false
 		for _, m := range plan.Moves {
-			dfs = dfs || m.DFS
+			dfs = dfs || (m.Kind != wifi.MovePower && m.DFS)
 		}
 		if dfs {
 			a.logf("survey: plan moves a radio onto a DFS channel; leaving it for approval")
 			return
 		}
-		if err := a.applyPlanLocked(); err != nil {
+		if err := a.applyPlanLocked(SrcNightly); err != nil {
 			a.logf("survey: applying plan: %v", err)
 		}
 	}
@@ -670,6 +710,33 @@ func (a *Agent) buildPlanLocked(now time.Time, statuses map[string]*platform.Sta
 		}
 	}
 	plan := wifi.MakePlan(in, now)
+	if c.Wifi.PlanPower() {
+		pin := wifi.PowerInput{Coupling: in.Coupling, Edges: w.engine.Edges(now, 24*time.Hour, steerSettings(c)), Sticky: c.Wifi.Sticky(), Names: map[string]string{}}
+		for _, id := range ids {
+			n, ok := c.Node(id)
+			if !ok {
+				continue
+			}
+			pin.Names[id] = n.Name
+			for _, r := range w.saved.Results[id].Radios {
+				if r.Role != "client" || r.Error != "" {
+					continue
+				}
+				pin.Radios = append(pin.Radios, wifi.PowerRadio{Node: id, Name: n.Name, Radio: r.Radio, Band: r.Band,
+					Current: n.TxPower(r.Band), Max: r.MaxPower, Ignored: w.powIgnored[id+"|"+r.Band]})
+			}
+		}
+		if pm := wifi.PlanPower(pin); len(pm) > 0 {
+			nCh := len(plan.Moves)
+			plan.Moves = append(plan.Moves, pm...)
+			plan.Worth = true // power changes are made live and are each justified
+			chText := plan.Summary
+			if nCh == 0 {
+				chText = "Channels are fine."
+			}
+			plan.Summary = fmt.Sprintf("%s %d transmit power change%s.", chText, len(pm), plural(len(pm)))
+		}
+	}
 	var adv *wifi.BackhaulAdvice
 	if len(bh.Radios) > 0 {
 		// Only channels every scanned backhaul radio can use.
@@ -693,18 +760,26 @@ func (a *Agent) ApplyPlan() error {
 		return ErrNotPrimary
 	}
 	a.wifiInitLocked()
-	return a.applyPlanLocked()
+	return a.applyPlanLocked(SrcPlan)
 }
 
-func (a *Agent) applyPlanLocked() error {
+func (a *Agent) applyPlanLocked(source string) error {
 	p := a.wf.saved.Plan
 	if p == nil || len(p.Moves) == 0 {
 		return ErrNoPlan
 	}
-	_, err := a.mutateLocked(func(c *config.Cluster) error {
+	_, err := a.mutateAsLocked(source, func(c *config.Cluster) error {
 		for _, m := range p.Moves {
 			n, ok := c.Node(m.Node)
 			if !ok {
+				continue
+			}
+			if m.Kind == wifi.MovePower {
+				if m.Band == config.Band2G {
+					n.TxPower2G = m.ToPower
+				} else {
+					n.TxPower5G = m.ToPower
+				}
 				continue
 			}
 			v := strconv.Itoa(m.To)
@@ -721,6 +796,10 @@ func (a *Agent) applyPlanLocked() error {
 	}
 	var parts []string
 	for _, m := range p.Moves {
+		if m.Kind == wifi.MovePower {
+			parts = append(parts, fmt.Sprintf("%s %s power %s→%s", m.NodeName, bandName(m.Band), powerText(m.FromPower), powerText(m.ToPower)))
+			continue
+		}
 		parts = append(parts, fmt.Sprintf("%s %s %d→%d", m.NodeName, bandName(m.Band), m.From, m.To))
 	}
 	a.eventLocked(Event{Kind: EvPlanApplied, Detail: strings.Join(parts, ", ")})
@@ -756,7 +835,7 @@ func (a *Agent) ApplyBackhaulAdvice() error {
 		return ErrNoAdvice
 	}
 	from := a.st.Cluster.Backhaul.Channel
-	if _, err := a.mutateLocked(func(c *config.Cluster) error {
+	if _, err := a.mutateAsLocked(SrcBackhaul, func(c *config.Cluster) error {
 		c.Backhaul.Channel = adv.Best
 		return nil
 	}); err != nil {
@@ -766,6 +845,24 @@ func (a *Agent) ApplyBackhaulAdvice() error {
 	a.wf.saved.Backhaul = nil
 	a.wifiSaveLocked()
 	return nil
+}
+
+func powerText(p int) string {
+	if p == 0 {
+		return "max"
+	}
+	return fmt.Sprintf("%d dBm", p)
+}
+
+// ResetPower returns every client radio to maximum power.
+func (a *Agent) ResetPower() error {
+	_, err := a.Mutate(func(c *config.Cluster) error {
+		for i := range c.Nodes {
+			c.Nodes[i].TxPower2G, c.Nodes[i].TxPower5G = 0, 0
+		}
+		return nil
+	})
+	return err
 }
 
 func bandName(b string) string {
@@ -876,8 +973,9 @@ func (a *Agent) scanSelf(id string, backhaul bool) *NodeScan {
 		return sc
 	}
 	allowed := map[string][]int{}
+	maxPow := map[string]int{}
 	for _, r := range radios {
-		allowed[r.Name] = r.Channels
+		allowed[r.Name], maxPow[r.Name] = r.Channels, r.MaxPower
 	}
 	running := map[string]int{}
 	if st := a.status(); st != nil {
@@ -886,7 +984,7 @@ func (a *Agent) scanSelf(id string, backhaul bool) *NodeScan {
 		}
 	}
 	for _, r := range out.Radios {
-		rs := RadioScan{Radio: r.Name, Band: r.Band, Role: r.Role, Width: r.Width, Allowed: allowed[r.Name]}
+		rs := RadioScan{Radio: r.Name, Band: r.Band, Role: r.Role, Width: r.Width, Allowed: allowed[r.Name], MaxPower: maxPow[r.Name]}
 		ap := false
 		switch r.Role {
 		case "backhaul":
@@ -933,15 +1031,23 @@ func shortErr(err error) string {
 
 // ---------------------------------------------------------------- channel switch
 
-var reChannelLine = regexp.MustCompile(`(?m)^set wireless\.[A-Za-z0-9_]+\.channel=.*\n?`)
+var reLiveLine = regexp.MustCompile(`(?m)^set wireless\.[A-Za-z0-9_]+\.(channel|txpower)=.*\n?`)
 
-// channelMoves works out whether a new render differs from the last good
-// one only in client radio channels, and if so which, so they can be moved
-// live with a channel switch announcement instead of restarting the radios.
-// DFS targets need a channel availability check and are left to a restart.
-func channelMoves(prev, next *render.Output, radios []platform.Radio) ([]platform.ChanSwitch, []string, bool) {
-	if prev == nil || next == nil || reChannelLine.ReplaceAllString(prev.Script, "") != reChannelLine.ReplaceAllString(next.Script, "") || prev.Script == next.Script {
-		return nil, nil, false
+// liveOp is a radio change made on the running radio instead of by
+// restarting it: a channel switch announcement or a transmit power change.
+type liveOp struct {
+	ifname string
+	sw     *platform.ChanSwitch
+	power  *int // dBm, 0 = maximum
+}
+
+// liveChanges works out whether a new render differs from the last good one
+// only in client radio channels and transmit power, and if so how to make
+// those changes live. A DFS target needs a channel availability check, and
+// anything else in the difference needs the normal apply.
+func liveChanges(prev, next *render.Output, radios []platform.Radio) ([]liveOp, bool) {
+	if prev == nil || next == nil || prev.Script == next.Script || reLiveLine.ReplaceAllString(prev.Script, "") != reLiveLine.ReplaceAllString(next.Script, "") {
+		return nil, false
 	}
 	old := map[string]render.RadioOut{}
 	for _, r := range prev.Radios {
@@ -952,20 +1058,17 @@ func channelMoves(prev, next *render.Output, radios []platform.Radio) ([]platfor
 	for _, r := range radios {
 		fam[r.Name], maxW[r.Name] = r.HTFamily, r.MaxWidth
 	}
-	var sws []platform.ChanSwitch
-	var ifs []string
+	var ops []liveOp
 	for _, r := range next.Radios {
 		o, ok := old[r.Name]
 		if !ok {
-			return nil, nil, false
+			return nil, false
 		}
-		if o.Channel == r.Channel {
+		if o.Channel == r.Channel && o.TxPower == r.TxPower {
 			continue
 		}
-		ch, err1 := strconv.Atoi(r.Channel)
-		_, err2 := strconv.Atoi(o.Channel)
-		if r.Role != "client" || err1 != nil || err2 != nil || wifi.DFS(r.Band, ch) || o.Width != r.Width {
-			return nil, nil, false
+		if r.Role != "client" || o.Width != r.Width {
+			return nil, false
 		}
 		ifn := ""
 		for _, ap := range next.APs {
@@ -975,34 +1078,52 @@ func channelMoves(prev, next *render.Output, radios []platform.Radio) ([]platfor
 			}
 		}
 		if ifn == "" {
-			return nil, nil, false
+			return nil, false
 		}
-		width := r.Width
-		if maxW[r.Name] > 0 && width > maxW[r.Name] {
-			width = maxW[r.Name]
+		if o.Channel != r.Channel {
+			ch, err1 := strconv.Atoi(r.Channel)
+			_, err2 := strconv.Atoi(o.Channel)
+			if err1 != nil || err2 != nil || wifi.DFS(r.Band, ch) {
+				return nil, false
+			}
+			width := r.Width
+			if maxW[r.Name] > 0 && width > maxW[r.Name] {
+				width = maxW[r.Name]
+			}
+			f := fam[r.Name]
+			sw := platform.ChanSwitch{Freq: wifi.Freq(r.Band, ch), Center: wifi.Center(r.Band, ch, width), Width: width, SecOff: wifi.SecOffset(r.Band, ch),
+				HT: f != "NOHT" && f != "", VHT: (f == "VHT" || f == "HE") && r.Band != config.Band2G, HE: f == "HE"}
+			ops = append(ops, liveOp{ifname: ifn, sw: &sw})
 		}
-		f := fam[r.Name]
-		sw := platform.ChanSwitch{Freq: wifi.Freq(r.Band, ch), Center: wifi.Center(r.Band, ch, width), Width: width, SecOff: wifi.SecOffset(r.Band, ch),
-			HT: f != "NOHT" && f != "", VHT: f == "VHT" || f == "HE", HE: f == "HE"}
-		if r.Band == config.Band2G {
-			sw.VHT = false
+		if o.TxPower != r.TxPower {
+			p := r.TxPower
+			ops = append(ops, liveOp{ifname: ifn, power: &p})
 		}
-		sws = append(sws, sw)
-		ifs = append(ifs, ifn)
 	}
-	return sws, ifs, len(sws) > 0
+	return ops, len(ops) > 0
 }
 
-// switchChannels announces the moves; false means fall back to a restart.
-func (a *Agent) switchChannels(sws []platform.ChanSwitch, ifs []string) bool {
-	for i, sw := range sws {
-		if err := a.sys.SwitchChannel(ifs[i], sw); err != nil {
-			a.logf("channel switch on %s failed (%v); restarting the radio instead", ifs[i], err)
+// applyLive carries the changes out; false means fall back to a restart.
+func (a *Agent) applyLive(ops []liveOp) bool {
+	switched := false
+	for _, op := range ops {
+		var err error
+		switch {
+		case op.sw != nil:
+			err = a.sys.SwitchChannel(op.ifname, *op.sw)
+			switched = true
+		case op.power != nil:
+			err = a.sys.SetTxPower(op.ifname, *op.power)
+		}
+		if err != nil {
+			a.logf("live radio change on %s failed (%v); restarting the radio instead", op.ifname, err)
 			return false
 		}
 	}
-	// Clients follow after the announced beacon count (about a second).
-	time.Sleep(1500 * time.Millisecond)
+	if switched {
+		// Clients follow after the announced beacon count (about a second).
+		time.Sleep(1500 * time.Millisecond)
+	}
 	return true
 }
 
@@ -1021,15 +1142,18 @@ type SurveyStatus struct {
 
 // RadioView is one radio of one node, for the Wi-Fi page.
 type RadioView struct {
-	Ifname  string         `json:"ifname"`
-	Role    string         `json:"role"`
-	Band    string         `json:"band"`
-	SSID    string         `json:"ssid,omitempty"`
-	Channel int            `json:"channel"`
-	Width   int            `json:"width"`
-	Clients int            `json:"clients"`
-	Util    *platform.Util `json:"util,omitempty"`
-	DFS     bool           `json:"dfs,omitempty"`
+	Ifname       string         `json:"ifname"`
+	Role         string         `json:"role"`
+	Band         string         `json:"band"`
+	SSID         string         `json:"ssid,omitempty"`
+	Channel      int            `json:"channel"`
+	Width        int            `json:"width"`
+	Clients      int            `json:"clients"`
+	Util         *platform.Util `json:"util,omitempty"`
+	DFS          bool           `json:"dfs,omitempty"`
+	TxPower      float64        `json:"tx_power,omitempty"`  // as the driver reports it
+	PowerCap     int            `json:"power_cap,omitempty"` // configured, 0 = maximum
+	PowerIgnored bool           `json:"power_ignored,omitempty"`
 	// From the last survey.
 	Nets    []wifi.Net      `json:"nets,omitempty"`  // strongest foreign networks
 	NetsAll int             `json:"nets_all"`        // how many in total
@@ -1142,7 +1266,11 @@ func (a *Agent) Wifi() (*WifiView, error) {
 				}
 				seen[key] = true
 				rv := RadioView{Ifname: ir.Ifname, Role: ir.Role, Band: ir.Band, SSID: ir.SSID, Channel: ir.Channel, Width: ir.Width, Util: ir.Util,
-					DFS: wifi.DFS(ir.Band, ir.Channel)}
+					DFS: wifi.DFS(ir.Band, ir.Channel), TxPower: ir.TxPower}
+				if ir.Role == "ap" {
+					rv.PowerCap = n.TxPower(ir.Band)
+					rv.PowerIgnored = w.powIgnored[n.ID+"|"+ir.Band]
+				}
 				for _, x := range st.Ifaces {
 					if x.Band == ir.Band && x.Role == ir.Role {
 						rv.Clients += x.Clients
@@ -1280,6 +1408,12 @@ func (a *Agent) insightsLocked(now time.Time, statuses map[string]*platform.Stat
 					"Other networks or interference are using much of the airtime. A survey may find a clearer channel.", "survey")
 			}
 		}
+		for _, r := range nr.Radios {
+			if r.PowerIgnored {
+				add("info", fmt.Sprintf("%s %s ignores transmit power settings", nr.Name, bandName(r.Band)),
+					fmt.Sprintf("It was set to %d dBm but reports %.0f dBm. The planner leaves its power alone.", r.PowerCap, r.TxPower), "node:"+nr.Node)
+			}
+		}
 		for _, ch := range nr.Radar {
 			add("info", fmt.Sprintf("Radar moved %s off channel %d", nr.Name, ch), "The planner avoids that channel there for a week.", "node:"+nr.Node)
 		}
@@ -1362,4 +1496,14 @@ func plural(n int) string {
 		return ""
 	}
 	return "s"
+}
+
+// StickyCount is the number of sticky clients now (primary; 0 elsewhere).
+func (a *Agent) StickyCount() int {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.st.Role != RolePrimary || a.wf.engine == nil {
+		return 0
+	}
+	return a.wf.engine.Summary(time.Now()).Sticky
 }

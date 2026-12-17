@@ -24,12 +24,18 @@ IMPORTS
         FROM NET-SNMP-MIB;
 
 trellisMIB MODULE-IDENTITY
-    LAST-UPDATED "202612161300Z"
+    LAST-UPDATED "202612171900Z"
     ORGANIZATION "Trellis"
     CONTACT-INFO "https://github.com/jad3675/Linksys-LN1301-Trellis"
     DESCRIPTION
         "Status of a Trellis mesh node and, on the primary, of the whole
         network."
+    REVISION     "202612171900Z"
+    DESCRIPTION
+        "Radio management: trellisStickyClients, radio airtime and transmit
+        power (trellisRadioTable columns 11 to 13), client airtime cost
+        (trellisClientAirCost), and the trellisRadarDetected,
+        trellisRadioPlanApplied and trellisConfigRestored notifications."
     REVISION     "202612161300Z"
     DESCRIPTION
         "Link rates are the rates last seen while the link carried data;
@@ -163,6 +169,16 @@ trellisWiredClientCount OBJECT-TYPE
         five minutes."
     ::= { trellisNode 14 }
 
+trellisStickyClients OBJECT-TYPE
+    SYNTAX      Gauge32
+    UNITS       "clients"
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION
+        "Wi-Fi clients that have held on to a distant node at a weak signal
+        for at least two minutes. Known on the primary only; 0 elsewhere."
+    ::= { trellisNode 15 }
+
 -- Radios
 
 trellisRadioTable OBJECT-TYPE
@@ -190,7 +206,10 @@ TrellisRadioEntry ::= SEQUENCE {
     trellisRadioChannel     Integer32,
     trellisRadioWidth       Integer32,
     trellisRadioOperStatus  INTEGER,
-    trellisRadioClients     Gauge32
+    trellisRadioClients     Gauge32,
+    trellisRadioBusy        Gauge32,
+    trellisRadioBusyOther   Gauge32,
+    trellisRadioTxPower     Integer32
 }
 
 trellisRadioIndex OBJECT-TYPE
@@ -263,6 +282,36 @@ trellisRadioClients OBJECT-TYPE
     STATUS      current
     DESCRIPTION "Associated stations."
     ::= { trellisRadioEntry 10 }
+
+trellisRadioBusy OBJECT-TYPE
+    SYNTAX      Gauge32 (0..1000)
+    UNITS       "0.1 percent"
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION
+        "Share of time the radio's channel was busy over the last sample
+        (about 10 s), in tenths of a percent. Several SSIDs on one radio
+        report the same value."
+    ::= { trellisRadioEntry 11 }
+
+trellisRadioBusyOther OBJECT-TYPE
+    SYNTAX      Gauge32 (0..1000)
+    UNITS       "0.1 percent"
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION
+        "The part of trellisRadioBusy not caused by this radio's own
+        transmit and receive: other networks, interference and, on the
+        backhaul, other nodes talking to each other."
+    ::= { trellisRadioEntry 12 }
+
+trellisRadioTxPower OBJECT-TYPE
+    SYNTAX      Integer32 (0..40)
+    UNITS       "dBm"
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION "Transmit power as the driver reports it; 0 if unknown."
+    ::= { trellisRadioEntry 13 }
 
 -- Mesh links
 
@@ -421,7 +470,8 @@ TrellisClientEntry ::= SEQUENCE {
     trellisClientConnection     INTEGER,
     trellisClientVlan           Integer32,
     trellisClientIdle           TruthValue,
-    trellisClientPortSpeed      Gauge32
+    trellisClientPortSpeed      Gauge32,
+    trellisClientAirCost        Gauge32
 }
 
 trellisClientMac OBJECT-TYPE
@@ -557,6 +607,16 @@ trellisClientPortSpeed OBJECT-TYPE
     STATUS      current
     DESCRIPTION "Link speed of a wired client's port, 0 for Wi-Fi."
     ::= { trellisClientEntry 17 }
+
+trellisClientAirCost OBJECT-TYPE
+    SYNTAX      Gauge32
+    UNITS       "milliseconds per megabyte"
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION
+        "Airtime the radio spent on this client per megabyte moved since it
+        associated. 0 for wired clients and until a megabyte has moved."
+    ::= { trellisClientEntry 18 }
 
 -- Cluster
 
@@ -741,6 +801,29 @@ trellisTest NOTIFICATION-TYPE
     DESCRIPTION "Sent from the admin UI to check a trap receiver."
     ::= { trellisNotifications 8 }
 
+trellisRadarDetected NOTIFICATION-TYPE
+    OBJECTS     { trellisNotifyNodeName, trellisNotifyNodeId, trellisNotifyPeerName, trellisNotifyDetail }
+    STATUS      current
+    DESCRIPTION
+        "A radio on a DFS channel was moved off it by a radar detection.
+        The detail names the channel and where the radio went."
+    ::= { trellisNotifications 9 }
+
+trellisRadioPlanApplied NOTIFICATION-TYPE
+    OBJECTS     { trellisNotifyNodeName, trellisNotifyNodeId, trellisNotifyPeerName, trellisNotifyDetail }
+    STATUS      current
+    DESCRIPTION
+        "Channel or transmit power changes from a radio plan were applied,
+        by the admin or automatically after a nightly survey. The detail
+        lists them."
+    ::= { trellisNotifications 10 }
+
+trellisConfigRestored NOTIFICATION-TYPE
+    OBJECTS     { trellisNotifyNodeName, trellisNotifyNodeId, trellisNotifyPeerName, trellisNotifyDetail }
+    STATUS      current
+    DESCRIPTION "An earlier configuration version or an exported one was restored."
+    ::= { trellisNotifications 11 }
+
 -- Conformance
 
 trellisCompliances OBJECT IDENTIFIER ::= { trellisConformance 1 }
@@ -759,7 +842,7 @@ trellisNodeGroup OBJECT-GROUP
         trellisNetworkName, trellisConfigVersion, trellisConfigState,
         trellisPrimaryName, trellisClientCount, trellisMeshNeighborCount,
         trellisCpuLoad, trellisWiredUplink, trellisPrimaryContactAge,
-        trellisWiredClientCount
+        trellisWiredClientCount, trellisStickyClients
     }
     STATUS      current
     DESCRIPTION "Node scalars."
@@ -770,6 +853,7 @@ trellisTableGroup OBJECT-GROUP
         trellisRadioIfName, trellisRadioIfIndex, trellisRadioRole,
         trellisRadioBand, trellisRadioSsid, trellisRadioChannel,
         trellisRadioWidth, trellisRadioOperStatus, trellisRadioClients,
+        trellisRadioBusy, trellisRadioBusyOther, trellisRadioTxPower,
         trellisLinkPeerAddress, trellisLinkPeerName, trellisLinkPeerId,
         trellisLinkTq, trellisLinkSignal, trellisLinkTxRate,
         trellisLinkRxRate, trellisLinkLastSeen, trellisLinkIdle,
@@ -780,6 +864,7 @@ trellisTableGroup OBJECT-GROUP
         trellisClientConnectedTime, trellisClientIpAddress,
         trellisClientHostname, trellisClientConnection,
         trellisClientVlan, trellisClientIdle, trellisClientPortSpeed,
+        trellisClientAirCost,
         trellisClusterNodeId, trellisClusterNodeName, trellisClusterNodeRole,
         trellisClusterNodeOnline, trellisClusterNodeClients,
         trellisClusterNodeConfigVersion, trellisClusterNodeAddress,
@@ -802,7 +887,8 @@ trellisNotificationGroup NOTIFICATION-GROUP
     NOTIFICATIONS {
         trellisNodeDown, trellisNodeUp, trellisBackhaulDegraded,
         trellisBackhaulRecovered, trellisNodeJoined, trellisNodeRemoved,
-        trellisPrimaryChanged, trellisTest
+        trellisPrimaryChanged, trellisTest, trellisRadarDetected,
+        trellisRadioPlanApplied, trellisConfigRestored
     }
     STATUS      current
     DESCRIPTION "Notifications sent by the primary."

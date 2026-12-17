@@ -2,6 +2,7 @@ package node
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -174,32 +175,117 @@ func TestWifiAcrossCluster(t *testing.T) {
 	}
 }
 
-func TestChannelMovesOnlyForClientChannelChanges(t *testing.T) {
+func TestLiveChangesOnlyForClientChannelAndPower(t *testing.T) {
 	radios := []platform.Radio{{Name: "radio1", Band: "2g", HTFamily: "HE", MaxWidth: 40}, {Name: "radio0", Band: "5g", HTFamily: "HE", MaxWidth: 80}}
-	mk := func(ch2, ch5, extra string) *render.Output {
+	mk := func(ch2, ch5 string, p2 int, extra string) *render.Output {
+		pw := ""
+		if p2 > 0 {
+			pw = fmt.Sprintf("set wireless.radio1.txpower='%d'\n", p2)
+		}
 		return &render.Output{
-			Script: "set wireless.radio1.channel='" + ch2 + "'\nset wireless.radio0.channel='" + ch5 + "'\n" + extra,
-			Radios: []render.RadioOut{{Name: "radio1", Band: "2g", Role: "client", Channel: ch2, Width: 20}, {Name: "radio0", Band: "5g", Role: "client", Channel: ch5, Width: 80}},
+			Script: "set wireless.radio1.channel='" + ch2 + "'\n" + pw + "set wireless.radio0.channel='" + ch5 + "'\n" + extra,
+			Radios: []render.RadioOut{{Name: "radio1", Band: "2g", Role: "client", Channel: ch2, Width: 20, TxPower: p2}, {Name: "radio0", Band: "5g", Role: "client", Channel: ch5, Width: 80}},
 			APs:    []render.AP{{Ifname: "ap2", Radio: "radio1", Band: "2g"}, {Ifname: "ap5", Radio: "radio0", Band: "5g"}},
 		}
 	}
-	sws, ifs, ok := channelMoves(mk("1", "36", ""), mk("6", "44", ""), radios)
-	if _, _, ok := channelMoves(nil, mk("6", "44", ""), radios); ok {
-		t.Error("no previous render: restart")
+	ops, ok := liveChanges(mk("1", "36", 0, ""), mk("6", "44", 0, ""), radios)
+	if !ok || len(ops) != 2 || ops[0].ifname != "ap2" || ops[0].sw.Freq != 2437 || ops[1].sw.Freq != 5220 || ops[1].sw.Center != 5210 || ops[1].sw.Width != 80 || ops[0].sw.VHT {
+		t.Fatalf("channel moves wrong: %+v %v", ops, ok)
 	}
-	if !ok || len(sws) != 2 || ifs[0] != "ap2" || sws[0].Freq != 2437 || sws[1].Freq != 5220 || sws[1].Center != 5210 || sws[1].Width != 80 {
-		t.Fatalf("moves wrong: %+v %v %v", sws, ifs, ok)
+	// Power down, then back to maximum.
+	ops, ok = liveChanges(mk("1", "36", 0, ""), mk("1", "36", 17, ""), radios)
+	if !ok || len(ops) != 1 || ops[0].power == nil || *ops[0].power != 17 || ops[0].ifname != "ap2" {
+		t.Fatalf("power change wrong: %+v %v", ops, ok)
 	}
-	if _, _, ok := channelMoves(mk("1", "36", ""), mk("6", "36", "set wireless.x.ssid='new'\n"), radios); ok {
-		t.Error("other changes must restart normally")
+	ops, ok = liveChanges(mk("1", "36", 17, ""), mk("6", "36", 0, ""), radios)
+	if !ok || len(ops) != 2 || ops[0].sw == nil || ops[1].power == nil || *ops[1].power != 0 {
+		t.Fatalf("channel plus power wrong: %+v %v", ops, ok)
 	}
-	if _, _, ok := channelMoves(mk("1", "36", ""), mk("1", "52", ""), radios); ok {
-		t.Error("DFS target must restart normally")
+	for name, c := range map[string][2]*render.Output{
+		"other changes":      {mk("1", "36", 0, ""), mk("6", "36", 0, "set wireless.x.ssid='new'\n")},
+		"DFS target":         {mk("1", "36", 0, ""), mk("1", "52", 0, "")},
+		"from auto":          {mk("auto", "36", 0, ""), mk("6", "36", 0, "")},
+		"no change":          {mk("1", "36", 0, ""), mk("1", "36", 0, "")},
+		"no previous render": {nil, mk("6", "44", 0, "")},
+	} {
+		if _, ok := liveChanges(c[0], c[1], radios); ok {
+			t.Errorf("%s: must use a normal apply", name)
+		}
 	}
-	if _, _, ok := channelMoves(mk("auto", "36", ""), mk("6", "36", ""), radios); ok {
-		t.Error("from auto must restart normally")
+}
+
+func TestPowerPlanAppliedLive(t *testing.T) {
+	b := newBus()
+	p := start(t, b, "")
+	m := start(t, b, "")
+	setupPrimary(t, p)
+	if _, err := p.ButtonPressed(); err != nil {
+		t.Fatal(err)
 	}
-	if _, _, ok := channelMoves(mk("1", "36", ""), mk("1", "36", ""), radios); ok {
-		t.Error("no change is not a move")
+	waitEvent(t, p, EvNodeJoined, 5*time.Second)
+	// Pinned channels, so the only proposals are about power.
+	if _, err := p.Mutate(func(c *config.Cluster) error {
+		for i := range c.Nodes {
+			c.Nodes[i].Channel2G, c.Nodes[i].Channel5G = "1", "36"
+			if c.Nodes[i].ID == m.ID() {
+				c.Nodes[i].Channel2G, c.Nodes[i].Channel5G = "11", "52"
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
 	}
+	eventually(t, "applied", 5*time.Second, func() bool { return m.applied() == p.version() && p.applied() == p.version() })
+	const pMesh, mMesh = "02:00:00:00:10:01", "02:00:00:00:10:02"
+	// The two nodes hear each other at -42 dBm on the backhaul.
+	ps, ms := radioStatus(p, 1, pMesh, mMesh, 1, 36), radioStatus(m, 2, mMesh, pMesh, 11, 52)
+	ps.Neighbors[0].Signal, ms.Neighbors[0].Signal = -42, -42
+	p.sys.setStatus(ps)
+	m.sys.setStatus(ms)
+	if err := p.StartSurvey(); err != nil {
+		t.Fatal(err)
+	}
+	waitEvent(t, p, EvSurveyDone, 10*time.Second)
+	v, _ := p.Wifi()
+	var power int
+	for _, mv := range v.Plan.Moves {
+		if mv.Kind == "power" {
+			power++
+			if mv.Band != config.Band2G || mv.ToPower != 17 || mv.FromPower != 0 || mv.MaxPower != 23 {
+				t.Errorf("power move: %+v", mv)
+			}
+		} else {
+			t.Errorf("unexpected channel move: %+v", mv)
+		}
+	}
+	if power != 2 || !v.Plan.Worth || !strings.Contains(v.Plan.Summary, "2 transmit power changes") {
+		t.Fatalf("want two 2.4 GHz power cuts: %+v", v.Plan)
+	}
+	if err := p.ApplyPlan(); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "applied", 5*time.Second, func() bool { return m.applied() == p.version() && p.applied() == p.version() })
+	for _, n := range []*tnode{p, m} {
+		if !hasCall(n, "power ") || !hasCall(n, "quiet") {
+			t.Errorf("power not set live: %v", n.sys.calls())
+		}
+	}
+	nd, _ := p.st.Cluster.Node(m.ID())
+	if nd.TxPower2G != 17 {
+		t.Errorf("member 2.4 GHz cap: %d", nd.TxPower2G)
+	}
+	// Reset returns everything to maximum, also live.
+	if err := p.ResetPower(); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "member back at maximum", 5*time.Second, func() bool {
+		return m.applied() == p.version() && func() bool {
+			for _, c := range m.sys.calls() {
+				if strings.HasPrefix(c, "power ") && strings.HasSuffix(c, " 0") {
+					return true
+				}
+			}
+			return false
+		}()
+	})
 }

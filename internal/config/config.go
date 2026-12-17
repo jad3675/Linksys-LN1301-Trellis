@@ -80,7 +80,25 @@ type Node struct {
 	Channel2G     string    `json:"channel_2g,omitempty"`
 	Channel5G     string    `json:"channel_5g,omitempty"`
 	BackhaulRadio string    `json:"backhaul_radio,omitempty"`
+	// TxPower2G and TxPower5G cap the client radios' transmit power in dBm;
+	// 0 is the regulatory maximum.
+	TxPower2G int `json:"tx_power_2g,omitempty"`
+	TxPower5G int `json:"tx_power_5g,omitempty"`
 }
+
+// TxPower returns a node's client radio power setting for a band.
+func (n *Node) TxPower(band string) int {
+	if band == Band2G {
+		return n.TxPower2G
+	}
+	return n.TxPower5G
+}
+
+// Transmit power limits for an override.
+const (
+	MinTxPower = 5
+	MaxTxPower = 30
+)
 
 // Cluster is the replicated configuration document.
 type Cluster struct {
@@ -105,6 +123,7 @@ type Cluster struct {
 	Nodes     []Node        `json:"nodes"`
 	SNMP      SNMP          `json:"snmp"`
 	Wifi      Wifi          `json:"wifi"`
+	Alerts    Alerts        `json:"alerts"`
 }
 
 // Clone returns a deep copy.
@@ -436,6 +455,11 @@ func (c *Cluster) Validate() error {
 				add("node %s: %v", n.Name, err)
 			}
 		}
+		for _, p := range []int{n.TxPower2G, n.TxPower5G} {
+			if p != 0 && (p < MinTxPower || p > MaxTxPower) {
+				add("node %s: transmit power must be %d to %d dBm, or 0 for maximum", n.Name, MinTxPower, MaxTxPower)
+			}
+		}
 		if n.BackhaulRadio != "" && !regexp.MustCompile(`^[A-Za-z0-9_]{1,32}$`).MatchString(n.BackhaulRadio) {
 			add("node %s: backhaul radio name malformed", n.Name)
 		}
@@ -452,6 +476,7 @@ func (c *Cluster) Validate() error {
 
 	errs = append(errs, c.SNMP.validate()...)
 	errs = append(errs, c.Wifi.validate()...)
+	errs = append(errs, c.Alerts.validate()...)
 	return errors.Join(errs...)
 }
 

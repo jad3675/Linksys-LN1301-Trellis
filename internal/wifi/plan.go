@@ -61,8 +61,15 @@ func PairKey(a, b string) string {
 	return a + "|" + b
 }
 
-// Move is one proposed channel change.
+// Move kinds.
+const (
+	MoveChannel = "channel"
+	MovePower   = "power"
+)
+
+// Move is one proposed change to a radio: a channel, or a transmit power.
 type Move struct {
+	Kind     string `json:"kind"`
 	Node     string `json:"node"`
 	NodeName string `json:"node_name"`
 	Radio    string `json:"radio"`
@@ -73,6 +80,11 @@ type Move struct {
 	// Before and After describe the channel as the node measured it.
 	Before Quality `json:"before"`
 	After  Quality `json:"after"`
+	// Power moves: dBm, 0 meaning the radio's maximum, and why.
+	FromPower int    `json:"from_power,omitempty"`
+	ToPower   int    `json:"to_power,omitempty"`
+	MaxPower  int    `json:"max_power,omitempty"`
+	Reason    string `json:"reason,omitempty"`
 }
 
 // Quality summarises a channel at a node.
@@ -319,7 +331,7 @@ func MakePlan(in PlanInput, now time.Time) Plan {
 			continue
 		}
 		to := s.cands[best[i]]
-		m := Move{Node: s.node, NodeName: s.name, Radio: s.radio.Radio, Band: s.radio.Band, From: s.radio.Current, To: to.ch,
+		m := Move{Kind: MoveChannel, Node: s.node, NodeName: s.name, Radio: s.radio.Radio, Band: s.radio.Band, From: s.radio.Current, To: to.ch,
 			DFS: DFS(s.radio.Band, to.ch), After: to.q}
 		m.After.Shared = shared(best, i)
 		if s.current >= 0 {

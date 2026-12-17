@@ -126,6 +126,11 @@ items = [
     snmp_get('Wired uplink', '1.1.12.0', 'trellis.wired', valuemap='SNMPv2-TC::TruthValue', pre=heartbeat('1h'), component='network'),
     snmp_get('Time since contact with the primary', '1.1.13.0', 'trellis.primary.contact.age', units='s',
              desc='MIB: TRELLIS-MIB\nOn a member: seconds since the last successful exchange with the primary. Always 0 on the primary.'),
+    snmp_get('Sticky clients', '1.1.15.0', 'trellis.clients.sticky', component='wireless',
+             desc='MIB: TRELLIS-MIB\nWi-Fi clients holding on to a distant node at a weak signal for two minutes or more. Known on the primary only; 0 on members.',
+             triggers=[trig('Trellis: Sticky clients for over an hour', f'min({ref("trellis.clients.sticky")},1h)>={{$TRELLIS.STICKY.MAX}}', 'INFO',
+                            opdata='Sticky: {ITEM.LASTVALUE1}', scope='performance',
+                            desc='At least {$TRELLIS.STICKY.MAX} clients have been sticky for an hour. See Radios in the Trellis UI; turning client steering on may help.')]),
     {
         'uuid': uid('item', 'trellis.traps'), 'name': 'Trellis notifications', 'type': 'SNMP_TRAP',
         'key': 'snmptrap["trellis[A-Z]|4747[.]0[.][0-9]"]', 'delay': '0', 'history': '30d',
@@ -172,6 +177,12 @@ items[-1]['triggers'] = [
               'A node was promoted to primary. Acknowledge to close.', 'node', name_tag),
     trap_trig('Trellis: Test notification from {NODE} (trap)', 'trellisTest|4747[.]0[.]8[^0-9]', None, 'INFO',
               'Sent with "Send test trap" in the Trellis SNMP settings. Acknowledge to close.', 'node', name_tag),
+    trap_trig('Trellis: Radar moved {NODE} off its channel (trap)', 'trellisRadarDetected|4747[.]0[.]9[^0-9]', None, 'INFO',
+              'A radio on a DFS channel moved away after detecting radar. The channel planner avoids that channel on that node for a week. Acknowledge to close.', 'node', name_tag),
+    trap_trig('Trellis: Radio changes applied (trap)', 'trellisRadioPlanApplied|4747[.]0[.]10[^0-9]', None, 'INFO',
+              'Channel or transmit power changes from a radio plan were applied (by the admin or after a nightly survey). The trap text lists them. Acknowledge to close.', 'network', 'radio-plan'),
+    trap_trig('Trellis: Configuration restored (trap)', 'trellisConfigRestored|4747[.]0[.]11[^0-9]', None, 'WARNING',
+              'An earlier configuration version, or an exported configuration, was restored. Acknowledge to close.', 'network', 'config-restore'),
 ]
 
 # ------------------------------------------------------------------ tables
@@ -187,6 +198,21 @@ radio = lld('Radio discovery', 'trellis.radio.discovery', 'trellis.radio.walk',
     [('{#IFNAME}', '1.2.1.2', '0'), ('{#ROLE}', '1.2.1.4', '0'), ('{#BAND}', '1.2.1.5', '0'), ('{#SSID}', '1.2.1.6', '0')],
     [
         proto('radio', 'Radio {#IFNAME} ({#SSID}): Clients', 'trellis.radio.clients[{#IFNAME}]', 'trellis.radio.walk', '1.2.1.10', component='wireless', extra_tags={'interface': '{#IFNAME}'}),
+        proto('radio', 'Radio {#IFNAME} ({#SSID}): Airtime busy', 'trellis.radio.busy[{#IFNAME}]', 'trellis.radio.walk', '1.2.1.11', value_type='FLOAT', units='%',
+              component='wireless', extra_tags={'interface': '{#IFNAME}'}, pre_extra=[{'type': 'MULTIPLIER', 'parameters': ['0.1']}],
+              desc='MIB: TRELLIS-MIB\nShare of time the channel was busy over the last sample, by this radio and everything else.'),
+        proto('radio', 'Radio {#IFNAME} ({#SSID}): Airtime used by other traffic', 'trellis.radio.busy.other[{#IFNAME}]', 'trellis.radio.walk', '1.2.1.12', value_type='FLOAT', units='%',
+              component='wireless', extra_tags={'interface': '{#IFNAME}'}, pre_extra=[{'type': 'MULTIPLIER', 'parameters': ['0.1']}],
+              desc='MIB: TRELLIS-MIB\nThe part of the busy time not caused by this radio: other networks, interference and, on the backhaul, other nodes talking to each other.',
+              triggers=[{'uuid': uid('tproto', 'radio-other'), 'expression': f'min({ref("trellis.radio.busy.other[{#IFNAME}]")},30m)>{{$TRELLIS.AIRTIME.OTHER.MAX}}',
+                         'name': 'Trellis: Radio {#IFNAME} ({#SSID}) channel busy with other traffic', 'priority': 'WARNING',
+                         'event_name': 'Trellis: Radio {#IFNAME} ({#SSID}) channel over {$TRELLIS.AIRTIME.OTHER.MAX}% busy with other traffic for 30m',
+                         'opdata': 'Other: {ITEM.LASTVALUE1}',
+                         'description': 'Other networks or interference use much of this channel. A channel survey in the Trellis UI may find a clearer one.',
+                         'tags': tags(scope='performance')}]),
+        proto('radio', 'Radio {#IFNAME} ({#SSID}): Transmit power', 'trellis.radio.txpower[{#IFNAME}]', 'trellis.radio.walk', '1.2.1.13', units='dBm',
+              component='wireless', extra_tags={'interface': '{#IFNAME}'}, pre_extra=heartbeat('1h'),
+              desc='MIB: TRELLIS-MIB\nTransmit power as the driver reports it.'),
         proto('radio', 'Radio {#IFNAME} ({#SSID}): Channel', 'trellis.radio.channel[{#IFNAME}]', 'trellis.radio.walk', '1.2.1.7', component='wireless',
               pre_extra=heartbeat('1h'), extra_tags={'interface': '{#IFNAME}'}),
         proto('radio', 'Radio {#IFNAME} ({#SSID}): Width', 'trellis.radio.width[{#IFNAME}]', 'trellis.radio.walk', '1.2.1.8', units='MHz', component='wireless',
@@ -284,6 +310,7 @@ def graph(kind, name, keys, ymin0=False, ymax100=False, sides=None, gtype=None):
 
 radio['graph_prototypes'] = [
     graph('gproto', 'Radio {#IFNAME} ({#SSID}): Clients', ['trellis.radio.clients[{#IFNAME}]'], ymin0=True),
+    graph('gproto', 'Radio {#IFNAME} ({#SSID}): Airtime', ['trellis.radio.busy[{#IFNAME}]', 'trellis.radio.busy.other[{#IFNAME}]'], ymin0=True, ymax100=True),
 ]
 link['graph_prototypes'] = [
     graph('gproto', 'Mesh link {#PEERNAME} ({#PEERMAC}): Quality and signal',
@@ -386,7 +413,9 @@ dashboard = {'uuid': uid('dashboard', 'Trellis node'), 'name': 'Trellis node', '
         w_proto('Mesh link {#PEERNAME} ({#PEERMAC}): PHY rate', 0, 10, h=10, columns=2, rows=2),
     ]),
     page('Radios', [
-        w_proto('Radio {#IFNAME} ({#SSID}): Clients', 0, 0, h=10, columns=3, rows=2),
+        w_item('trellis.clients.sticky', 0, 0),
+        w_proto('Radio {#IFNAME} ({#SSID}): Airtime', 0, 3, h=10, columns=3, rows=2),
+        w_proto('Radio {#IFNAME} ({#SSID}): Clients', 0, 13, h=10, columns=3, rows=2),
     ]),
     page('Network (primary only)', [
         w_proto('Node {#NODENAME}: Clients', 0, 0, h=10, columns=3, rows=2),
@@ -402,17 +431,19 @@ template = {
         'Link this template to every node, polled at its own address. Also link "Linux by SNMP" for CPU, memory, '
         'storage and interface counters. The primary additionally reports every node (cluster node discovery) and '
         'sends notifications (Trellis notifications item); configure snmptrapd as shown in the Trellis SNMP settings.'),
-    'vendor': {'name': 'Trellis', 'version': '7.0-2'},
+    'vendor': {'name': 'Trellis', 'version': '7.0-3'},
     'groups': [{'name': 'Templates/Network devices'}],
     'items': items,
     'discovery_rules': [radio, link, client, wired, cluster],
     'tags': tags(**{'class': 'network'}) + [{'tag': 'target', 'value': 'trellis'}],
     'macros': [
+        {'macro': '{$TRELLIS.AIRTIME.OTHER.MAX}', 'value': '50', 'description': 'Share of a radio\'s airtime (%) used by other traffic above which to warn (30 minute minimum).'},
         {'macro': '{$TRELLIS.CPU.MAX}', 'value': '90', 'description': 'CPU busy % above which to warn (5 minute minimum).'},
         {'macro': '{$TRELLIS.MESH.NEIGHBORS.MIN}', 'value': '1', 'description': 'Minimum mesh neighbours. Set to 0 for single-node networks or wired-only nodes.'},
         {'macro': '{$TRELLIS.MESH.SIGNAL.MIN}', 'value': '-80', 'description': 'Mesh signal in dBm below which to warn.'},
         {'macro': '{$TRELLIS.MESH.TQ.MIN}', 'value': '150', 'description': 'Mesh TQ (0-255) below which a link is degraded. Same scale as the Trellis SNMP settings.'},
         {'macro': '{$TRELLIS.PRIMARY.CONTACT.MAX}', 'value': '180', 'description': 'Seconds a member may go without reaching the primary.'},
+        {'macro': '{$TRELLIS.STICKY.MAX}', 'value': '3', 'description': 'Sticky clients (primary only) that, held for an hour, raise an informational problem.'},
     ],
     'dashboards': [dashboard],
     'valuemaps': [

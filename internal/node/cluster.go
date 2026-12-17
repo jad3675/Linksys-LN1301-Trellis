@@ -175,7 +175,7 @@ func (a *Agent) admitLocked(id, name string) error {
 		name = "trellis-" + short(id)
 	}
 	name = uniqueName(c, name)
-	_, err := a.mutateLocked(func(d *config.Cluster) error {
+	_, err := a.mutateAsLocked(SrcAdoption, func(d *config.Cluster) error {
 		d.Nodes = append(d.Nodes, config.Node{ID: id, Name: name, Added: time.Now().UTC()})
 		return nil
 	})

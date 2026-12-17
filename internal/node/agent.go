@@ -13,6 +13,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/jad3675/Linksys-LN1301-Trellis/internal/alerts"
 	"log"
 	"net"
 	"net/http"
@@ -53,6 +54,7 @@ type System interface {
 	BeaconRequest(ifname, mac string, opClass, ch int, ssid string) error
 	Scan(ifname string, ap bool) ([]platform.ScanBSS, []platform.Survey, error)
 	SwitchChannel(ifname string, sw platform.ChanSwitch) error
+	SetTxPower(ifname string, dBm int) error
 	// ApplyQuiet commits like Apply without restarting the radios, after
 	// they were moved live by SwitchChannel.
 	ApplyQuiet(script string, keys []string) (*platform.ApplyResult, error)
@@ -215,6 +217,9 @@ type Agent struct {
 	diagMu sync.Mutex
 
 	wf       wifiState      // radio management, guarded by mu
+	hist     historyState   // configuration history (primary), guarded by mu
+	alerts   *alerts.Sender // started by Run
+	alertsFP string         // fingerprint of the configured targets
 	hkick    chan struct{}  // wakes the health loop early
 	lastGood *render.Output // last render applied without error
 }
@@ -287,6 +292,7 @@ func (a *Agent) Identity() *identity.Identity { return a.id }
 func (a *Agent) Run(ctx context.Context) error {
 	a.mu.Lock()
 	a.runCtx = ctx
+	a.alerts = alerts.New(ctx, a.logf)
 	a.mu.Unlock()
 	ln, err := net.Listen("tcp", a.opt.ClusterAddr)
 	if err != nil {

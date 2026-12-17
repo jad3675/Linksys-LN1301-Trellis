@@ -107,7 +107,7 @@ func (s *Server) snmpTest(w http.ResponseWriter, r *http.Request) {
 
 // snmpData feeds the pass_persist helper (local socket only).
 func (s *Server) snmpData(w http.ResponseWriter, r *http.Request) {
-	d := snmp.Data{Firmware: s.Firmware, Local: s.a.Local(), Nodes: []node.NodeView{}}
+	d := snmp.Data{Firmware: s.Firmware, Local: s.a.Local(), Nodes: []node.NodeView{}, Sticky: s.a.StickyCount()}
 	if v, err := s.a.View(); err == nil {
 		d.Nodes = v.Nodes
 	}

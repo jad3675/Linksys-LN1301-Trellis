@@ -120,6 +120,9 @@ func (f *fakeSys) SwitchChannel(ifname string, sw platform.ChanSwitch) error {
 	defer f.mu.Unlock()
 	return f.switchErr
 }
+func (f *fakeSys) SetTxPower(ifname string, dBm int) error {
+	return f.wcall("power %s %d", ifname, dBm)
+}
 func (f *fakeSys) ApplyQuiet(script string, keys []string) (*platform.ApplyResult, error) {
 	_ = f.wcall("quiet")
 	return f.Apply(script, keys)
@@ -198,7 +201,7 @@ var highBand = append(chans(100, 144), chans(149, 165)...)
 func (f *fakeSys) Radios(*uci.Config) ([]platform.Radio, error) {
 	return []platform.Radio{
 		{Name: "radio0", Index: 0, Band: "5g", HTFamily: "HE", MaxWidth: 160, Channels: chans(36, 64)},
-		{Name: "radio1", Index: 1, Band: "2g", HTFamily: "HE", MaxWidth: 40},
+		{Name: "radio1", Index: 1, Band: "2g", HTFamily: "HE", MaxWidth: 40, MaxPower: 23},
 		{Name: "radio2", Index: 2, Band: "5g", HTFamily: "HE", MaxWidth: 160, Channels: highBand},
 	}, nil
 }

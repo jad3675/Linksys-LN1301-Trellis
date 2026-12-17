@@ -423,3 +423,18 @@ func (p *Platform) SwitchChannel(ifname string, sw ChanSwitch) error {
 	}
 	return p.ubusCall(ifname, "switch_chan", arg)
 }
+
+// SetTxPower sets a radio's transmit power live through one of its
+// interfaces; 0 returns it to the regulatory maximum. It does not prove
+// the driver honoured it: the status reading does.
+func (p *Platform) SetTxPower(ifname string, dBm int) error {
+	if dBm < 0 || dBm > 30 {
+		return fmt.Errorf("transmit power %d dBm out of range", dBm)
+	}
+	if dBm == 0 {
+		_, err := p.run("", "iw", "dev", ifname, "set", "txpower", "auto")
+		return err
+	}
+	_, err := p.run("", "iw", "dev", ifname, "set", "txpower", "fixed", strconv.Itoa(dBm*100))
+	return err
+}

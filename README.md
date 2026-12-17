@@ -17,7 +17,13 @@ network. It's a single Go daemon plus a few small scripts. Everything else
 - **Backhaul:** 802.11s mesh links with batman-adv routing over them. Wired
   backhaul works too, and several nodes can be wired into the same LAN at
   once (batman-adv bridge loop avoidance).
-- **Roaming:** 802.11r (fast transition), 802.11k and 802.11v on every SSID.
+- **Roaming:** 802.11r (fast transition), 802.11k and 802.11v on every SSID,
+  with every node's access points advertised as neighbours.
+- **Radio management.** Airtime per radio, a channel survey of every node
+  with a channel plan applied live (clients follow the channel switch), a
+  backhaul channel suggestion, radar detection, sticky-client detection and
+  polite 802.11v steering, and each client's airtime cost and signal
+  history. See [Radios](#radios-airtime-channels-and-steering).
 - **VLANs:** each SSID can go to its own VLAN. VLANs are carried tagged on
   every Ethernet port and across the mesh.
 - **Staged changes.** Changing the mesh channel or key updates the members
@@ -44,6 +50,10 @@ network. It's a single Go daemon plus a few small scripts. Everything else
   the web UI, the app or `trellis diag`. Keys, passwords, SNMP secrets and
   password hashes are replaced with `<redacted>` on each node before
   anything leaves it, so a bundle can be shared.
+
+![Radios tab: insights, channel plan and survey](docs/screenshots/web-radios.png)
+
+More in [Screenshots](#screenshots).
 
 Trellis assumes there's a real router upstream (a MikroTik, pfSense or
 similar) that handles DHCP, DNS and the firewall. Trellis nodes are access
@@ -183,6 +193,8 @@ time of day.
 The **Radios** tab (app: **More → Radios**) is where the Wi-Fi itself is
 managed. The overview shows its most important findings as **Insights**.
 
+![Overview with insights](docs/screenshots/web-overview-insights.png)
+
 **Airtime.** Every radio shows how busy its channel is over the last
 10 seconds, split into its own traffic and everything else: neighbours'
 networks, interference and, on the backhaul, other nodes talking to each
@@ -230,6 +242,8 @@ at a poor signal when a closer one is available. Trellis flags these as
   clients that are known to support 5 GHz. 2.4 GHz-only devices are never
   touched.
 
+![Per-node airtime, a node's survey, steering decisions and settings](docs/screenshots/web-radios-steering.png)
+
 Steering starts in **Observe** mode: Trellis records what it *would* ask,
 and asks sticky clients for beacon reports (a measurement that doesn't
 disturb them), but never asks anyone to move. Watch the decisions for a
@@ -239,6 +253,8 @@ capabilities (Wi-Fi generation, 802.11k/v) and its **airtime cost**: how
 many milliseconds of airtime each megabyte costs. A slow, distant client
 can cost twenty times more than a nearby one, and everyone on that radio
 waits for it.
+
+![Client detail: signal history with the moment it moved, steering record](docs/screenshots/web-client.png)
 
 ## Troubleshooting
 
@@ -301,6 +317,29 @@ changes from stock: `trellis`, `kmod-batman-adv`, `batctl-default`, the
 full `wpad-mbedtls` (for 802.11s + SAE) and `iw` are added; `dnsmasq`,
 `odhcpd`, `firewall4`, `nftables` and `ppp` are removed. GitHub Actions runs
 the same script (`.github/workflows/build.yml`).
+
+## Screenshots
+
+These are rendered from test data, not from a real network: the app's by
+its unit tests (Roborazzi, see [android/README.md](android/README.md)), the
+web UI's by `python3 tools/screenshots/web.py`, which serves the UI against
+mock API data in a headless browser.
+
+**Web UI**
+
+| | |
+|---|---|
+| ![Radios](docs/screenshots/web-radios.png) | ![Steering and settings](docs/screenshots/web-radios-steering.png) |
+| ![Client detail](docs/screenshots/web-client.png) | ![Airtime graphs](docs/screenshots/web-airtime.png) |
+| ![Overview insights](docs/screenshots/web-overview-insights.png) | ![Radios on a phone, dark](docs/screenshots/web-radios-phone-dark.png) |
+
+**Android app**
+
+| | | | |
+|---|---|---|---|
+| ![Overview](docs/screenshots/app-overview.png) | ![Overview, dark](docs/screenshots/app-overview-dark.png) | ![Insights](docs/screenshots/app-overview-insights.png) | ![Radios](docs/screenshots/app-radios.png) |
+| ![Radios, dark](docs/screenshots/app-radios-dark.png) | ![Clients](docs/screenshots/app-clients.png) | ![Client sheet](docs/screenshots/app-client-sheet.png) | ![Nodes](docs/screenshots/app-nodes.png) |
+| ![Graphs](docs/screenshots/app-graphs.png) | ![Scheduled firmware rollout](docs/screenshots/app-firmware-scheduled.png) | ![Diagnostics](docs/screenshots/app-diagnostics.png) | ![More](docs/screenshots/app-more.png) |
 
 ## License
 

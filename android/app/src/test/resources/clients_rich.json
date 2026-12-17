@@ -1,7 +1,7 @@
 {
  "clients": [
   {
-   "mac": "b6:4b:bb:36:ad:7f",
+   "mac": "b6:00:00:00:00:01",
    "ifname": "x",
    "ssid": "Home",
    "band": "5g",
@@ -15,8 +15,8 @@
    "connected": 3000,
    "inactive": 10,
    "hostname": "Pixel-9",
-   "node": "00000000000000000000000000000000",
-   "node_name": "Main",
+   "node": "f803b6da0499eb2aeb11f6e89a0cf376",
+   "node_name": "office",
    "roams": 1,
    "air_cost": 52,
    "caps": {
@@ -30,7 +30,7 @@
    "steer": {
     "sticky": true,
     "target": {
-     "node": "01010101010101010101010101010101",
+     "node": "2ef53ee1aa0499eb2aeb11f6e89a0c11",
      "band": "5g",
      "bssid": "",
      "signal": -61,
@@ -42,7 +42,7 @@
    }
   },
   {
-   "mac": "08:7c:39:e1:7f:05",
+   "mac": "08:00:00:00:00:04",
    "ifname": "x",
    "ssid": "Home",
    "band": "5g",
@@ -56,8 +56,8 @@
    "connected": 3000,
    "inactive": 10,
    "hostname": "living-room-tv",
-   "node": "00000000000000000000000000000000",
-   "node_name": "Main",
+   "node": "f803b6da0499eb2aeb11f6e89a0cf376",
+   "node_name": "office",
    "roams": 1,
    "air_cost": 863,
    "caps": {
@@ -77,7 +77,7 @@
    }
   },
   {
-   "mac": "8c:2a:85:e7:80:b8",
+   "mac": "8c:00:00:00:00:03",
    "ifname": "x",
    "ssid": "Home",
    "band": "5g",
@@ -91,8 +91,8 @@
    "connected": 3000,
    "inactive": 10,
    "hostname": "macbook",
-   "node": "00000000000000000000000000000000",
-   "node_name": "Main",
+   "node": "f803b6da0499eb2aeb11f6e89a0cf376",
+   "node_name": "office",
    "roams": 1,
    "air_cost": 41,
    "caps": {
@@ -112,7 +112,7 @@
    }
   },
   {
-   "mac": "2e:6e:52:d1:fd:94",
+   "mac": "2e:00:00:00:00:02",
    "ifname": "x",
    "ssid": "Home",
    "band": "2g",
@@ -127,7 +127,7 @@
    "inactive": 10,
    "hostname": "",
    "node": "05050505050505050505050505050505",
-   "node_name": "Attic",
+   "node_name": "Bedroom",
    "roams": 1,
    "air_cost": 38,
    "caps": {

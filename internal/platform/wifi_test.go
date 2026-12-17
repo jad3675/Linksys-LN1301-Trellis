@@ -44,12 +44,12 @@ func TestParseHostapdClientsReal(t *testing.T) {
 			t.Errorf("%s: all four clients advertise 802.11k/v: %+v", mac, c.Caps)
 		}
 	}
-	weak := cs["08:7c:39:e1:7f:05"]
+	weak := cs["08:00:00:00:00:04"]
 	if weak.Caps.HE || !weak.Caps.VHT || weak.Caps.Streams != 1 || weak.AirUs != 24999278+21169585 {
-		t.Errorf("08:7c:39 parsed wrong: %+v", weak)
+		t.Errorf("08:00:00 parsed wrong: %+v", weak)
 	}
-	if cs["8c:2a:85:e7:80:b8"].Caps.Streams != 2 || !cs["8c:2a:85:e7:80:b8"].Caps.HE {
-		t.Errorf("8c:2a:85 parsed wrong: %+v", cs["8c:2a:85:e7:80:b8"])
+	if cs["8c:00:00:00:00:03"].Caps.Streams != 2 || !cs["8c:00:00:00:00:03"].Caps.HE {
+		t.Errorf("8c:00:00 parsed wrong: %+v", cs["8c:00:00:00:00:03"])
 	}
 }
 

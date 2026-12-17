@@ -530,7 +530,7 @@ func (r *renderer) wireless(plan *radioPlan) error {
 			if c.Roaming {
 				b.SetBool("wireless", sec, "ieee80211k", true)
 				b.SetBool("wireless", sec, "bss_transition", true)
-				if s.Security != config.SecOpen {
+				if s.Security != config.SecOpen && !s.NoFastRoaming {
 					b.SetBool("wireless", sec, "ieee80211r", true)
 					b.Set("wireless", sec, "mobility_domain", c.MobilityDomain(s.ID))
 					b.SetBool("wireless", sec, "ft_over_ds", false)

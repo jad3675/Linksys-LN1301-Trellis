@@ -405,3 +405,26 @@ func TestSNMPRender(t *testing.T) {
 	out, _ = Render(in)
 	mustNot(t, out.Script, "snmpd")
 }
+
+func TestFastRoamingPerNetwork(t *testing.T) {
+	in := input(t)
+	in.Cluster = doc(t)
+	in.SelfID = self
+	in.Hostname = "office"
+	// Guests (WPA2) gets 802.11k/v but not 802.11r.
+	for i := range in.Cluster.SSIDs {
+		if in.Cluster.SSIDs[i].ID == "bbb222" {
+			in.Cluster.SSIDs[i].NoFastRoaming = true
+		}
+	}
+	out, err := Render(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustHave(t, out.Script,
+		"set wireless.tr_ap_aaa111_0.ieee80211r='1'",
+		"set wireless.tr_ap_bbb222_1.ieee80211k='1'",
+		"set wireless.tr_ap_bbb222_1.bss_transition='1'",
+	)
+	mustNot(t, out.Script, "tr_ap_bbb222_1.ieee80211r", "tr_ap_bbb222_1.mobility_domain")
+}

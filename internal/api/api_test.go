@@ -72,8 +72,16 @@ func TestAuthFlow(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	go func() { _ = a.Run(ctx) }()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = a.Run(ctx)
+	}()
+	// The agent saves state as it stops: wait, before the directory goes.
+	defer func() {
+		cancel()
+		<-done
+	}()
 
 	s := New(a)
 	ts := httptest.NewTLSServer(s.routes(false))

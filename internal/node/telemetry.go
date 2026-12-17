@@ -339,6 +339,13 @@ func (a *Agent) healthOnce(now time.Time) {
 			delete(a.tel.nodeUp, id)
 		}
 	}
+	a.devicesStepLocked(now, func(id string) bool {
+		if id == a.id.ID {
+			return true
+		}
+		r := a.reports[id]
+		return r != nil && now.Sub(r.At) < a.t.Online
+	})
 
 	// Backhaul: judge each node pair by the worse of its two directions.
 	minTQ, minSig := c.SNMP.TQThreshold(), c.SNMP.SignalThreshold()
@@ -470,6 +477,7 @@ func (a *Agent) observeClientsLocked(node string, at time.Time, cs []platform.Cl
 			a.tel.hosts[mac] = h
 		}
 	}
+	a.devicesObserveLocked(node, at, cs)
 }
 
 func (a *Agent) pruneClientsLocked(now time.Time) {

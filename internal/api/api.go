@@ -75,6 +75,8 @@ func (s *Server) routes(local bool) http.Handler {
 	mux.HandleFunc("DELETE /api/nodes/{id}", s.auth(s.forget))
 	mux.HandleFunc("POST /api/nodes/{id}/reboot", s.auth(s.reboot))
 	mux.HandleFunc("POST /api/nodes/{id}/slot", s.auth(s.switchSlot))
+	mux.HandleFunc("GET /api/devices", s.auth(s.devices))
+	mux.HandleFunc("GET /api/devices/{mac}", s.auth(s.device))
 	mux.HandleFunc("POST /api/password", s.auth(s.password))
 	mux.HandleFunc("POST /api/promote", s.auth(s.promote))
 	mux.HandleFunc("POST /api/leave", s.auth(s.leave))
@@ -221,7 +223,7 @@ func errCode(err error) int {
 		errors.Is(err, node.ErrSlotRunning), errors.Is(err, node.ErrSlotUnknown):
 		return http.StatusConflict
 	case errors.Is(err, node.ErrNoSuchNode), errors.Is(err, node.ErrNoHistory), errors.Is(err, node.ErrNoClient), errors.Is(err, node.ErrNoVersion),
-		errors.Is(err, node.ErrNoSlots), errors.Is(err, node.ErrNoSuchSlot):
+		errors.Is(err, node.ErrNoSlots), errors.Is(err, node.ErrNoSuchSlot), errors.Is(err, node.ErrNoDevice):
 		return http.StatusNotFound
 	case errors.Is(err, node.ErrUnreachable):
 		return http.StatusBadGateway
@@ -519,6 +521,24 @@ func (s *Server) reboot(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *Server) devices(w http.ResponseWriter, r *http.Request) {
+	v, err := s.a.Devices()
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, v)
+}
+
+func (s *Server) device(w http.ResponseWriter, r *http.Request) {
+	v, err := s.a.Device(r.PathValue("mac"))
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, v)
 }
 
 // switchSlot reboots a node into its other firmware slot.

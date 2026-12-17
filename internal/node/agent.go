@@ -227,6 +227,7 @@ type Agent struct {
 	hkick    chan struct{}  // wakes the health loop early
 	started  time.Time      // when Run began
 	slots    slotState
+	devs     devState
 	// recovering is set while the primary fetches a newer configuration
 	// from a member after its own firmware fell back.
 	recovering bool
@@ -338,6 +339,9 @@ func (a *Agent) Run(ctx context.Context) error {
 	go a.slotLoop(ctx)
 	a.kickReconcile()
 	<-ctx.Done()
+	a.mu.Lock()
+	a.devicesSaveLocked(time.Now())
+	a.mu.Unlock()
 	return nil
 }
 

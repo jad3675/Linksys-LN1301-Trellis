@@ -368,8 +368,25 @@ func startWith(t *testing.T, b *bus, dir string, tm Timings, setup ...func(*fake
 		t.Fatal(err)
 	}
 	tmp.id = a.ID()
-	ctx, cancel := context.WithCancel(context.Background())
-	go func() { _ = a.Run(ctx) }()
+	ctx, cancelCtx := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = a.Run(ctx)
+	}()
+	// Stopping waits for Run to return: it saves state on the way out,
+	// which must not race a restart on the same directory or its removal.
+	var once sync.Once
+	cancel := func() {
+		once.Do(func() {
+			cancelCtx()
+			select {
+			case <-done:
+			case <-time.After(5 * time.Second):
+				t.Errorf("agent did not stop")
+			}
+		})
+	}
 	n := &tnode{Agent: a, sys: sys, cancel: cancel, dir: dir, events: events}
 	t.Cleanup(cancel)
 	return n

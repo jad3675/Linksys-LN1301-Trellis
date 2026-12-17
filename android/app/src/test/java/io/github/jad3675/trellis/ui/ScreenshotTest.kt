@@ -8,6 +8,9 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onRoot
 import androidx.test.core.app.ApplicationProvider
 import com.github.takahirom.roborazzi.captureRoboImage
+import com.github.takahirom.roborazzi.captureScreenRoboImage
+import io.github.jad3675.trellis.net.WifiView
+import io.github.jad3675.trellis.net.ClientDetail
 import io.github.jad3675.trellis.net.ClientList
 import io.github.jad3675.trellis.net.DashboardView
 import io.github.jad3675.trellis.net.EventList
@@ -103,6 +106,26 @@ class ScreenshotTest {
             now = now.toString(), clockSynced = false,
         )))
     }
+    // Radio management (0.7.0): a rich mock shaped like a seven-node house.
+    private fun wifiRich() = TrellisJson.decodeFromString(WifiView.serializer(), res("wifi_rich.json"))
+    @Test fun radios() = primary(Tab.Radios, "18-radios", view2(), UiState(tab = Tab.Radios, wifi = wifiRich()))
+    @Test fun radiosDark() = primary(Tab.Radios, "d18-radios", view2(), UiState(tab = Tab.Radios, wifi = wifiRich()), dark = true)
+    @Test fun overviewInsights() = primary(Tab.Overview, "19-overview-insights", view2(), UiState(tab = Tab.Overview, events = eventList(), wifi = wifiRich()))
+    @Test fun clientsSticky() = primary(Tab.Clients, "20-clients-sticky", view2(),
+        UiState(tab = Tab.Clients, clients = TrellisJson.decodeFromString(ClientList.serializer(), res("clients_rich.json"))))
+    @Test fun clientSheet() {
+        val d = TrellisJson.decodeFromString(ClientDetail.serializer(), res("client_rich.json"))
+        val vm = AppViewModel(ApplicationProvider.getApplicationContext<Application>())
+        rule.setContent {
+            TrellisTheme(false) {
+                PrimaryScreen(view2(), UiState(tab = Tab.Clients, clientMac = d.mac, clientDetail = d,
+                    clients = TrellisJson.decodeFromString(ClientList.serializer(), res("clients_rich.json"))), vm, remember { SnackbarHostState() })
+            }
+        }
+        rule.waitForIdle()
+        captureScreenRoboImage("build/outputs/roborazzi/21-client-sheet.png")
+    }
+
     @Test fun diagnostics() = primary(Tab.Diagnostics, "15-diagnostics", view2(), UiState(tab = Tab.Diagnostics, diag = DIAG_ALL))
     @Test fun diagnosticsDark() = primary(Tab.Diagnostics, "d15-diagnostics", view2(), UiState(tab = Tab.Diagnostics), dark = true)
     @Test fun accountDark() = primary(Tab.Account, "d14-account", view2(), UiState(tab = Tab.Account, theme = ThemeMode.Dark), dark = true)

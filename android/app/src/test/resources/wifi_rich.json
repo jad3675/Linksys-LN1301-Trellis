@@ -1,0 +1,1209 @@
+{
+ "settings": {
+  "steer": "",
+  "survey_at": "03:30",
+  "tz": "America/New_York",
+  "auto_apply": false,
+  "scan_backhaul": true
+ },
+ "roaming": true,
+ "mode": "observe",
+ "nodes": [
+  {
+   "node": "00000000000000000000000000000000",
+   "name": "Main",
+   "online": true,
+   "radar": [],
+   "radios": [
+    {
+     "ifname": "x",
+     "role": "ap",
+     "band": "2g",
+     "channel": 1,
+     "width": 20,
+     "clients": 4,
+     "util": {
+      "busy": 7.9,
+      "self": 2.5,
+      "other": 5.4
+     },
+     "dfs": false,
+     "nets_all": 4,
+     "nets": [
+      {
+       "bssid": "aa:bb:cc:00:00:00",
+       "ssid": "NETGEAR42",
+       "channel": 6,
+       "width": 20,
+       "signal": -58
+      },
+      {
+       "bssid": "aa:bb:cc:00:00:01",
+       "ssid": "xfinitywifi",
+       "channel": 11,
+       "width": 20,
+       "signal": -63
+      },
+      {
+       "bssid": "aa:bb:cc:00:00:02",
+       "ssid": "DIRECT-roku",
+       "channel": 11,
+       "width": 20,
+       "signal": -71
+      },
+      {
+       "bssid": "aa:bb:cc:00:00:03",
+       "ssid": "",
+       "channel": 1,
+       "width": 20,
+       "signal": -80
+      }
+     ],
+     "busy": [
+      {
+       "channel": 1,
+       "busy": 8
+      },
+      {
+       "channel": 2,
+       "busy": 6
+      },
+      {
+       "channel": 3,
+       "busy": 5
+      },
+      {
+       "channel": 4,
+       "busy": 9
+      },
+      {
+       "channel": 5,
+       "busy": 12
+      },
+      {
+       "channel": 6,
+       "busy": 21
+      },
+      {
+       "channel": 7,
+       "busy": 14
+      },
+      {
+       "channel": 8,
+       "busy": 6
+      },
+      {
+       "channel": 9,
+       "busy": 4
+      },
+      {
+       "channel": 10,
+       "busy": 7
+      },
+      {
+       "channel": 11,
+       "busy": 31
+      }
+     ]
+    },
+    {
+     "ifname": "x",
+     "role": "ap",
+     "band": "5g",
+     "channel": 48,
+     "width": 80,
+     "clients": 3,
+     "util": {
+      "busy": 4,
+      "self": 2,
+      "other": 2
+     },
+     "dfs": false,
+     "nets_all": 2,
+     "nets": [
+      {
+       "bssid": "aa:bb:cc:00:01:00",
+       "ssid": "NETGEAR42-5G",
+       "channel": 36,
+       "width": 80,
+       "signal": -72
+      },
+      {
+       "bssid": "aa:bb:cc:00:01:01",
+       "ssid": "Spectrum",
+       "channel": 149,
+       "width": 80,
+       "signal": -81
+      }
+     ],
+     "busy": [
+      {
+       "channel": 36,
+       "busy": 4
+      },
+      {
+       "channel": 40,
+       "busy": 3
+      },
+      {
+       "channel": 44,
+       "busy": 1
+      },
+      {
+       "channel": 48,
+       "busy": 2
+      },
+      {
+       "channel": 52,
+       "busy": 0
+      },
+      {
+       "channel": 56,
+       "busy": 0
+      },
+      {
+       "channel": 60,
+       "busy": 1
+      },
+      {
+       "channel": 64,
+       "busy": 0
+      }
+     ]
+    },
+    {
+     "ifname": "x",
+     "role": "mesh",
+     "band": "5g",
+     "channel": 149,
+     "width": 80,
+     "clients": 0,
+     "util": {
+      "busy": 15.4,
+      "self": 8.4,
+      "other": 7.0
+     },
+     "dfs": false,
+     "nets_all": 0,
+     "nets": [],
+     "busy": []
+    }
+   ]
+  },
+  {
+   "node": "01010101010101010101010101010101",
+   "name": "Den",
+   "online": true,
+   "radar": [],
+   "radios": [
+    {
+     "ifname": "x",
+     "role": "ap",
+     "band": "2g",
+     "channel": 6,
+     "width": 20,
+     "clients": 4,
+     "util": {
+      "busy": 22,
+      "self": 4,
+      "other": 18
+     },
+     "dfs": false,
+     "nets_all": 0,
+     "nets": [],
+     "busy": [
+      {
+       "channel": 1,
+       "busy": 8
+      },
+      {
+       "channel": 2,
+       "busy": 6
+      },
+      {
+       "channel": 3,
+       "busy": 5
+      },
+      {
+       "channel": 4,
+       "busy": 9
+      },
+      {
+       "channel": 5,
+       "busy": 12
+      },
+      {
+       "channel": 6,
+       "busy": 21
+      },
+      {
+       "channel": 7,
+       "busy": 14
+      },
+      {
+       "channel": 8,
+       "busy": 6
+      },
+      {
+       "channel": 9,
+       "busy": 4
+      },
+      {
+       "channel": 10,
+       "busy": 7
+      },
+      {
+       "channel": 11,
+       "busy": 31
+      }
+     ]
+    },
+    {
+     "ifname": "x",
+     "role": "ap",
+     "band": "5g",
+     "channel": 36,
+     "width": 80,
+     "clients": 3,
+     "util": {
+      "busy": 6,
+      "self": 3,
+      "other": 3
+     },
+     "dfs": false,
+     "nets_all": 0,
+     "nets": [],
+     "busy": [
+      {
+       "channel": 36,
+       "busy": 4
+      },
+      {
+       "channel": 40,
+       "busy": 3
+      },
+      {
+       "channel": 44,
+       "busy": 1
+      },
+      {
+       "channel": 48,
+       "busy": 2
+      },
+      {
+       "channel": 52,
+       "busy": 0
+      },
+      {
+       "channel": 56,
+       "busy": 0
+      },
+      {
+       "channel": 60,
+       "busy": 1
+      },
+      {
+       "channel": 64,
+       "busy": 0
+      }
+     ]
+    },
+    {
+     "ifname": "x",
+     "role": "mesh",
+     "band": "5g",
+     "channel": 149,
+     "width": 80,
+     "clients": 0,
+     "util": {
+      "busy": 12,
+      "self": 6,
+      "other": 6
+     },
+     "dfs": false,
+     "nets_all": 0,
+     "nets": [],
+     "busy": []
+    }
+   ]
+  },
+  {
+   "node": "02020202020202020202020202020202",
+   "name": "Office",
+   "online": true,
+   "radar": [],
+   "radios": [
+    {
+     "ifname": "x",
+     "role": "ap",
+     "band": "2g",
+     "channel": 11,
+     "width": 20,
+     "clients": 4,
+     "util": {
+      "busy": 48,
+      "self": 6,
+      "other": 42
+     },
+     "dfs": false,
+     "nets_all": 4,
+     "nets": [
+      {
+       "bssid": "aa:bb:cc:00:00:00",
+       "ssid": "NETGEAR42",
+       "channel": 6,
+       "width": 20,
+       "signal": -58
+      },
+      {
+       "bssid": "aa:bb:cc:00:00:01",
+       "ssid": "xfinitywifi",
+       "channel": 11,
+       "width": 20,
+       "signal": -63
+      },
+      {
+       "bssid": "aa:bb:cc:00:00:02",
+       "ssid": "DIRECT-roku",
+       "channel": 11,
+       "width": 20,
+       "signal": -71
+      },
+      {
+       "bssid": "aa:bb:cc:00:00:03",
+       "ssid": "",
+       "channel": 1,
+       "width": 20,
+       "signal": -80
+      }
+     ],
+     "busy": [
+      {
+       "channel": 1,
+       "busy": 8
+      },
+      {
+       "channel": 2,
+       "busy": 6
+      },
+      {
+       "channel": 3,
+       "busy": 5
+      },
+      {
+       "channel": 4,
+       "busy": 9
+      },
+      {
+       "channel": 5,
+       "busy": 12
+      },
+      {
+       "channel": 6,
+       "busy": 21
+      },
+      {
+       "channel": 7,
+       "busy": 14
+      },
+      {
+       "channel": 8,
+       "busy": 6
+      },
+      {
+       "channel": 9,
+       "busy": 4
+      },
+      {
+       "channel": 10,
+       "busy": 7
+      },
+      {
+       "channel": 11,
+       "busy": 31
+      }
+     ]
+    },
+    {
+     "ifname": "x",
+     "role": "ap",
+     "band": "5g",
+     "channel": 48,
+     "width": 80,
+     "clients": 3,
+     "util": {
+      "busy": 9,
+      "self": 4,
+      "other": 5
+     },
+     "dfs": false,
+     "nets_all": 0,
+     "nets": [],
+     "busy": [
+      {
+       "channel": 36,
+       "busy": 4
+      },
+      {
+       "channel": 40,
+       "busy": 3
+      },
+      {
+       "channel": 44,
+       "busy": 1
+      },
+      {
+       "channel": 48,
+       "busy": 2
+      },
+      {
+       "channel": 52,
+       "busy": 0
+      },
+      {
+       "channel": 56,
+       "busy": 0
+      },
+      {
+       "channel": 60,
+       "busy": 1
+      },
+      {
+       "channel": 64,
+       "busy": 0
+      }
+     ]
+    },
+    {
+     "ifname": "x",
+     "role": "mesh",
+     "band": "5g",
+     "channel": 149,
+     "width": 80,
+     "clients": 0,
+     "util": {
+      "busy": 19,
+      "self": 7,
+      "other": 12
+     },
+     "dfs": false,
+     "nets_all": 0,
+     "nets": [],
+     "busy": []
+    }
+   ]
+  },
+  {
+   "node": "03030303030303030303030303030303",
+   "name": "basement",
+   "online": true,
+   "radar": [],
+   "radios": [
+    {
+     "ifname": "x",
+     "role": "ap",
+     "band": "2g",
+     "channel": 1,
+     "width": 20,
+     "clients": 4,
+     "util": {
+      "busy": 11,
+      "self": 3,
+      "other": 8
+     },
+     "dfs": false,
+     "nets_all": 0,
+     "nets": [],
+     "busy": [
+      {
+       "channel": 1,
+       "busy": 8
+      },
+      {
+       "channel": 2,
+       "busy": 6
+      },
+      {
+       "channel": 3,
+       "busy": 5
+      },
+      {
+       "channel": 4,
+       "busy": 9
+      },
+      {
+       "channel": 5,
+       "busy": 12
+      },
+      {
+       "channel": 6,
+       "busy": 21
+      },
+      {
+       "channel": 7,
+       "busy": 14
+      },
+      {
+       "channel": 8,
+       "busy": 6
+      },
+      {
+       "channel": 9,
+       "busy": 4
+      },
+      {
+       "channel": 10,
+       "busy": 7
+      },
+      {
+       "channel": 11,
+       "busy": 31
+      }
+     ]
+    },
+    {
+     "ifname": "x",
+     "role": "ap",
+     "band": "5g",
+     "channel": 44,
+     "width": 80,
+     "clients": 3,
+     "util": {
+      "busy": 3,
+      "self": 1,
+      "other": 2
+     },
+     "dfs": false,
+     "nets_all": 0,
+     "nets": [],
+     "busy": [
+      {
+       "channel": 36,
+       "busy": 4
+      },
+      {
+       "channel": 40,
+       "busy": 3
+      },
+      {
+       "channel": 44,
+       "busy": 1
+      },
+      {
+       "channel": 48,
+       "busy": 2
+      },
+      {
+       "channel": 52,
+       "busy": 0
+      },
+      {
+       "channel": 56,
+       "busy": 0
+      },
+      {
+       "channel": 60,
+       "busy": 1
+      },
+      {
+       "channel": 64,
+       "busy": 0
+      }
+     ]
+    },
+    {
+     "ifname": "x",
+     "role": "mesh",
+     "band": "5g",
+     "channel": 149,
+     "width": 80,
+     "clients": 0,
+     "util": {
+      "busy": 14,
+      "self": 7,
+      "other": 7
+     },
+     "dfs": false,
+     "nets_all": 0,
+     "nets": [],
+     "busy": []
+    }
+   ]
+  },
+  {
+   "node": "04040404040404040404040404040404",
+   "name": "DiningRoom",
+   "online": true,
+   "radar": [],
+   "radios": [
+    {
+     "ifname": "x",
+     "role": "ap",
+     "band": "2g",
+     "channel": 6,
+     "width": 20,
+     "clients": 4,
+     "util": {
+      "busy": 14,
+      "self": 6,
+      "other": 8
+     },
+     "dfs": false,
+     "nets_all": 0,
+     "nets": [],
+     "busy": [
+      {
+       "channel": 1,
+       "busy": 8
+      },
+      {
+       "channel": 2,
+       "busy": 6
+      },
+      {
+       "channel": 3,
+       "busy": 5
+      },
+      {
+       "channel": 4,
+       "busy": 9
+      },
+      {
+       "channel": 5,
+       "busy": 12
+      },
+      {
+       "channel": 6,
+       "busy": 21
+      },
+      {
+       "channel": 7,
+       "busy": 14
+      },
+      {
+       "channel": 8,
+       "busy": 6
+      },
+      {
+       "channel": 9,
+       "busy": 4
+      },
+      {
+       "channel": 10,
+       "busy": 7
+      },
+      {
+       "channel": 11,
+       "busy": 31
+      }
+     ]
+    },
+    {
+     "ifname": "x",
+     "role": "ap",
+     "band": "5g",
+     "channel": 40,
+     "width": 80,
+     "clients": 3,
+     "util": {
+      "busy": 5,
+      "self": 2,
+      "other": 3
+     },
+     "dfs": false,
+     "nets_all": 0,
+     "nets": [],
+     "busy": [
+      {
+       "channel": 36,
+       "busy": 4
+      },
+      {
+       "channel": 40,
+       "busy": 3
+      },
+      {
+       "channel": 44,
+       "busy": 1
+      },
+      {
+       "channel": 48,
+       "busy": 2
+      },
+      {
+       "channel": 52,
+       "busy": 0
+      },
+      {
+       "channel": 56,
+       "busy": 0
+      },
+      {
+       "channel": 60,
+       "busy": 1
+      },
+      {
+       "channel": 64,
+       "busy": 0
+      }
+     ]
+    },
+    {
+     "ifname": "x",
+     "role": "mesh",
+     "band": "5g",
+     "channel": 149,
+     "width": 80,
+     "clients": 0,
+     "util": {
+      "busy": 13,
+      "self": 6,
+      "other": 7
+     },
+     "dfs": false,
+     "nets_all": 0,
+     "nets": [],
+     "busy": []
+    }
+   ]
+  },
+  {
+   "node": "05050505050505050505050505050505",
+   "name": "Attic",
+   "online": true,
+   "radar": [],
+   "radios": [
+    {
+     "ifname": "x",
+     "role": "ap",
+     "band": "2g",
+     "channel": 11,
+     "width": 20,
+     "clients": 4,
+     "util": {
+      "busy": 9,
+      "self": 2,
+      "other": 7
+     },
+     "dfs": false,
+     "nets_all": 0,
+     "nets": [],
+     "busy": [
+      {
+       "channel": 1,
+       "busy": 8
+      },
+      {
+       "channel": 2,
+       "busy": 6
+      },
+      {
+       "channel": 3,
+       "busy": 5
+      },
+      {
+       "channel": 4,
+       "busy": 9
+      },
+      {
+       "channel": 5,
+       "busy": 12
+      },
+      {
+       "channel": 6,
+       "busy": 21
+      },
+      {
+       "channel": 7,
+       "busy": 14
+      },
+      {
+       "channel": 8,
+       "busy": 6
+      },
+      {
+       "channel": 9,
+       "busy": 4
+      },
+      {
+       "channel": 10,
+       "busy": 7
+      },
+      {
+       "channel": 11,
+       "busy": 31
+      }
+     ]
+    },
+    {
+     "ifname": "x",
+     "role": "ap",
+     "band": "5g",
+     "channel": 36,
+     "width": 80,
+     "clients": 3,
+     "util": {
+      "busy": 4,
+      "self": 2,
+      "other": 2
+     },
+     "dfs": false,
+     "nets_all": 0,
+     "nets": [],
+     "busy": [
+      {
+       "channel": 36,
+       "busy": 4
+      },
+      {
+       "channel": 40,
+       "busy": 3
+      },
+      {
+       "channel": 44,
+       "busy": 1
+      },
+      {
+       "channel": 48,
+       "busy": 2
+      },
+      {
+       "channel": 52,
+       "busy": 0
+      },
+      {
+       "channel": 56,
+       "busy": 0
+      },
+      {
+       "channel": 60,
+       "busy": 1
+      },
+      {
+       "channel": 64,
+       "busy": 0
+      }
+     ]
+    },
+    {
+     "ifname": "x",
+     "role": "mesh",
+     "band": "5g",
+     "channel": 149,
+     "width": 80,
+     "clients": 0,
+     "util": {
+      "busy": 16,
+      "self": 8,
+      "other": 8
+     },
+     "dfs": false,
+     "nets_all": 0,
+     "nets": [],
+     "busy": []
+    }
+   ]
+  },
+  {
+   "node": "06060606060606060606060606060606",
+   "name": "LivingRoom",
+   "online": true,
+   "radar": [
+    60
+   ],
+   "radios": [
+    {
+     "ifname": "x",
+     "role": "ap",
+     "band": "2g",
+     "channel": 1,
+     "width": 20,
+     "clients": 4,
+     "util": {
+      "busy": 12,
+      "self": 4,
+      "other": 8
+     },
+     "dfs": false,
+     "nets_all": 0,
+     "nets": [],
+     "busy": [
+      {
+       "channel": 1,
+       "busy": 8
+      },
+      {
+       "channel": 2,
+       "busy": 6
+      },
+      {
+       "channel": 3,
+       "busy": 5
+      },
+      {
+       "channel": 4,
+       "busy": 9
+      },
+      {
+       "channel": 5,
+       "busy": 12
+      },
+      {
+       "channel": 6,
+       "busy": 21
+      },
+      {
+       "channel": 7,
+       "busy": 14
+      },
+      {
+       "channel": 8,
+       "busy": 6
+      },
+      {
+       "channel": 9,
+       "busy": 4
+      },
+      {
+       "channel": 10,
+       "busy": 7
+      },
+      {
+       "channel": 11,
+       "busy": 31
+      }
+     ]
+    },
+    {
+     "ifname": "x",
+     "role": "ap",
+     "band": "5g",
+     "channel": 52,
+     "width": 80,
+     "clients": 3,
+     "util": {
+      "busy": 7,
+      "self": 3,
+      "other": 4
+     },
+     "dfs": true,
+     "nets_all": 0,
+     "nets": [],
+     "busy": [
+      {
+       "channel": 36,
+       "busy": 4
+      },
+      {
+       "channel": 40,
+       "busy": 3
+      },
+      {
+       "channel": 44,
+       "busy": 1
+      },
+      {
+       "channel": 48,
+       "busy": 2
+      },
+      {
+       "channel": 52,
+       "busy": 0
+      },
+      {
+       "channel": 56,
+       "busy": 0
+      },
+      {
+       "channel": 60,
+       "busy": 1
+      },
+      {
+       "channel": 64,
+       "busy": 0
+      }
+     ]
+    },
+    {
+     "ifname": "x",
+     "role": "mesh",
+     "band": "5g",
+     "channel": 149,
+     "width": 80,
+     "clients": 0,
+     "util": {
+      "busy": 18,
+      "self": 7,
+      "other": 11
+     },
+     "dfs": false,
+     "nets_all": 0,
+     "nets": [],
+     "busy": []
+    }
+   ]
+  }
+ ],
+ "survey": {
+  "running": false,
+  "done": 0,
+  "total": 0,
+  "last": "2026-12-16T09:44:49.574845+00:00"
+ },
+ "plan": {
+  "at": "2026-12-17T03:44:49.574845+00:00",
+  "moves": [
+   {
+    "node": "02020202020202020202020202020202",
+    "node_name": "Office",
+    "radio": "radio1",
+    "band": "2g",
+    "from": 11,
+    "to": 1,
+    "before": {
+     "networks": 2,
+     "strong": 1,
+     "busy": 31,
+     "shared": 1
+    },
+    "after": {
+     "networks": 1,
+     "strong": 0,
+     "busy": 8,
+     "shared": 0
+    }
+   },
+   {
+    "node": "01010101010101010101010101010101",
+    "node_name": "Den",
+    "radio": "radio0",
+    "band": "5g",
+    "from": 36,
+    "to": 52,
+    "dfs": true,
+    "before": {
+     "networks": 0,
+     "strong": 0,
+     "busy": 4,
+     "shared": 2
+    },
+    "after": {
+     "networks": 0,
+     "strong": 0,
+     "busy": 0,
+     "shared": 1
+    }
+   }
+  ],
+  "cost_now": 5.1,
+  "cost_plan": 3.2,
+  "worth": true,
+  "summary": "2 radios to move; about 37% less interference overall."
+ },
+ "backhaul": {
+  "current": 149,
+  "best": 149,
+  "worth": false,
+  "nodes": 7,
+  "summary": "Channel 149 is fine for the backhaul."
+ },
+ "steering": {
+  "asked": 0,
+  "moved": 0,
+  "stayed": 0,
+  "observed": 3,
+  "sticky": 2,
+  "wont_steer": 0
+ },
+ "recent": [
+  {
+   "at": "2026-12-17T03:40:49.574845+00:00",
+   "mac": "b6:4b:bb:36:ad:7f",
+   "kind": "roam",
+   "from_node": "00000000000000000000000000000000",
+   "from_band": "5g",
+   "to_node": "01010101010101010101010101010101",
+   "to_band": "5g",
+   "to_bssid": "",
+   "signal": -80,
+   "expected": -61,
+   "sent": false,
+   "outcome": "observed",
+   "name": "Pixel-9",
+   "from_name": "Main",
+   "to_name": "Den"
+  },
+  {
+   "at": "2026-12-17T03:13:49.574845+00:00",
+   "mac": "08:7c:39:e1:7f:05",
+   "kind": "roam",
+   "from_node": "00000000000000000000000000000000",
+   "from_band": "5g",
+   "to_node": "02020202020202020202020202020202",
+   "to_band": "5g",
+   "to_bssid": "",
+   "signal": -74,
+   "expected": -63,
+   "sent": false,
+   "outcome": "observed",
+   "name": "living-room-tv",
+   "from_name": "Main",
+   "to_name": "Office"
+  },
+  {
+   "at": "2026-12-17T02:34:49.574845+00:00",
+   "mac": "2e:6e:52:d1:fd:94",
+   "kind": "band",
+   "from_node": "05050505050505050505050505050505",
+   "from_band": "2g",
+   "to_node": "05050505050505050505050505050505",
+   "to_band": "5g",
+   "to_bssid": "",
+   "signal": -48,
+   "expected": -58,
+   "sent": false,
+   "outcome": "observed",
+   "name": "",
+   "from_name": "Attic",
+   "to_name": "Attic"
+  }
+ ],
+ "insights": [
+  {
+   "level": "warn",
+   "title": "Office \u2194 LivingRoom: strong signal, poor delivery",
+   "detail": "Quality 38% at -66 dBm. A good signal with many lost frames usually means interference near one end; a survey with the backhaul included will show it.",
+   "action": "survey"
+  },
+  {
+   "level": "warn",
+   "title": "Office 2.4 GHz channel is 42% busy with other traffic",
+   "detail": "Other networks or interference are using much of the airtime. A survey may find a clearer channel.",
+   "action": "survey"
+  },
+  {
+   "level": "warn",
+   "title": "A better channel layout is available",
+   "detail": "2 radios to move; about 37% less interference overall.",
+   "action": "plan"
+  },
+  {
+   "level": "warn",
+   "title": "2 sticky clients",
+   "detail": "Holding on to a distant node at weak signal: Pixel-9, living-room-tv. Steering is in observe mode.",
+   "action": "clients"
+  },
+  {
+   "level": "info",
+   "title": "living-room-tv is expensive on the air",
+   "detail": "863 ms of airtime per MB, 21\u00d7 the typical client. Slow, distant clients use airtime everyone else on the radio waits for.",
+   "action": "client:08:7c:39:e1:7f:05"
+  },
+  {
+   "level": "info",
+   "title": "Radar moved LivingRoom off channel 60",
+   "detail": "The planner avoids that channel there for a week.",
+   "action": "node:06060606060606060606060606060606"
+  }
+ ]
+}

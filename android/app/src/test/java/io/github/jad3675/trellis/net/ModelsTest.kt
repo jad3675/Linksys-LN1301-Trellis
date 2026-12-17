@@ -116,4 +116,30 @@ class ModelsTest {
         assertEquals(setOf("channel", "width", "rotate_key"), obj["backhaul"]!!.jsonObject.keys)
         assertFalse(obj.containsKey("sshKeys"))
     }
+
+    // Radio management (0.7.0), dumped from the Go integration test.
+    @Test
+    fun decodesWifi() {
+        val w = TrellisJson.decodeFromString(WifiView.serializer(), res("wifi.json"))
+        assertEquals("on", w.mode)
+        assertTrue(w.roaming)
+        val member = w.nodes.single { it.radios.any { r -> r.nets.any { n -> n.ssid == "Loud" } } }
+        val r = member.radios.first { it.band == "2g" }
+        assertEquals(1, r.netsAll)
+        assertEquals(-45, r.nets.single().signal)
+        assertTrue(member.radios.first { it.band == "5g" }.dfs)
+        assertFalse(w.survey.running)
+        assertTrue(w.recent.isEmpty() || w.recent.first().mac.isNotBlank())
+
+        val c = TrellisJson.decodeFromString(ClientDetail.serializer(), res("client.json"))
+        assertEquals("aa:bb:cc:00:00:01", c.mac)
+        assertTrue(c.caps!!.btm)
+        assertTrue(c.nodeName.isNotBlank())
+        assertTrue(c.steer.signals.isNotEmpty())
+
+        val rich = TrellisJson.decodeFromString(WifiView.serializer(), res("wifi_rich.json"))
+        assertEquals(2, rich.plan!!.moves.size)
+        assertTrue(rich.plan!!.moves.any { it.dfs && it.to == 52 })
+        assertEquals(15.4, rich.nodes.first().radios.first { it.role == "mesh" }.util!!.busy, 0.01)
+    }
 }

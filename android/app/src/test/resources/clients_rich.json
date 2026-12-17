@@ -1,0 +1,151 @@
+{
+ "clients": [
+  {
+   "mac": "b6:4b:bb:36:ad:7f",
+   "ifname": "x",
+   "ssid": "Home",
+   "band": "5g",
+   "signal": -80,
+   "tx_rate": 27,
+   "rx_rate": 1,
+   "tx_bytes": 1,
+   "rx_bytes": 1,
+   "tx_bps": 12000,
+   "rx_bps": 800,
+   "connected": 3000,
+   "inactive": 10,
+   "hostname": "Pixel-9",
+   "node": "00000000000000000000000000000000",
+   "node_name": "Main",
+   "roams": 1,
+   "air_cost": 52,
+   "caps": {
+    "btm": true,
+    "beacon": true,
+    "nr": true,
+    "vht": true,
+    "he": true,
+    "streams": 2
+   },
+   "steer": {
+    "sticky": true,
+    "target": {
+     "node": "01010101010101010101010101010101",
+     "band": "5g",
+     "bssid": "",
+     "signal": -61,
+     "source": "report"
+    },
+    "steerable": true,
+    "asked": 1,
+    "moved": 0
+   }
+  },
+  {
+   "mac": "08:7c:39:e1:7f:05",
+   "ifname": "x",
+   "ssid": "Home",
+   "band": "5g",
+   "signal": -74,
+   "tx_rate": 27,
+   "rx_rate": 1,
+   "tx_bytes": 1,
+   "rx_bytes": 1,
+   "tx_bps": 12000,
+   "rx_bps": 800,
+   "connected": 3000,
+   "inactive": 10,
+   "hostname": "living-room-tv",
+   "node": "00000000000000000000000000000000",
+   "node_name": "Main",
+   "roams": 1,
+   "air_cost": 863,
+   "caps": {
+    "btm": true,
+    "beacon": true,
+    "nr": true,
+    "vht": true,
+    "he": false,
+    "streams": 1
+   },
+   "steer": {
+    "sticky": true,
+    "target": null,
+    "steerable": true,
+    "asked": 1,
+    "moved": 0
+   }
+  },
+  {
+   "mac": "8c:2a:85:e7:80:b8",
+   "ifname": "x",
+   "ssid": "Home",
+   "band": "5g",
+   "signal": -47,
+   "tx_rate": 27,
+   "rx_rate": 1,
+   "tx_bytes": 1,
+   "rx_bytes": 1,
+   "tx_bps": 12000,
+   "rx_bps": 800,
+   "connected": 3000,
+   "inactive": 10,
+   "hostname": "macbook",
+   "node": "00000000000000000000000000000000",
+   "node_name": "Main",
+   "roams": 1,
+   "air_cost": 41,
+   "caps": {
+    "btm": true,
+    "beacon": true,
+    "nr": true,
+    "vht": true,
+    "he": true,
+    "streams": 2
+   },
+   "steer": {
+    "sticky": false,
+    "target": null,
+    "steerable": true,
+    "asked": 1,
+    "moved": 0
+   }
+  },
+  {
+   "mac": "2e:6e:52:d1:fd:94",
+   "ifname": "x",
+   "ssid": "Home",
+   "band": "2g",
+   "signal": -48,
+   "tx_rate": 27,
+   "rx_rate": 1,
+   "tx_bytes": 1,
+   "rx_bytes": 1,
+   "tx_bps": 12000,
+   "rx_bps": 800,
+   "connected": 3000,
+   "inactive": 10,
+   "hostname": "",
+   "node": "05050505050505050505050505050505",
+   "node_name": "Attic",
+   "roams": 1,
+   "air_cost": 38,
+   "caps": {
+    "btm": true,
+    "beacon": true,
+    "nr": true,
+    "vht": true,
+    "he": true,
+    "streams": 2
+   },
+   "steer": {
+    "sticky": false,
+    "target": null,
+    "steerable": true,
+    "asked": 1,
+    "moved": 0
+   }
+  }
+ ],
+ "roams": []
+}

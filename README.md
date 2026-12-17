@@ -178,6 +178,68 @@ set time when the primary checks it (the clock jumped, or the service was
 stopped), the rollout is skipped and logged rather than run at the wrong
 time of day.
 
+## Radios: airtime, channels and steering
+
+The **Radios** tab (app: **More → Radios**) is where the Wi-Fi itself is
+managed. The overview shows its most important findings as **Insights**.
+
+**Airtime.** Every radio shows how busy its channel is over the last
+10 seconds, split into its own traffic and everything else: neighbours'
+networks, interference and, on the backhaul, other nodes talking to each
+other. The node's **Graphs** keep the history.
+
+**Channel survey.** **Survey now** has each node in turn scan its client
+radios for a few seconds (clients may notice a short pause) and records
+the networks around it and how busy each channel is. With **Include the
+backhaul radio** it scans the mesh radio too, which drops that node's mesh
+links for a few seconds. A survey can also run every night at a set time.
+
+**Channel plan.** After a survey Trellis proposes a channel for every
+client radio. It weighs the networks each node hears, the measured busy
+time, and how strongly your own nodes hear each other: two nodes that hear
+each other well should not share a channel. It prefers to leave radios
+alone and only calls a plan worth applying when the gain is clear.
+
+- Moves to a non-DFS channel are made with a channel switch announcement:
+  connected clients follow the radio and are not dropped.
+- A move onto a DFS channel restarts that radio: it must listen for radar
+  for about a minute first. **Apply clear improvements automatically**
+  never makes a DFS move by itself.
+- If radar moves a radio, the event is recorded and the planner avoids
+  that channel on that node for a week.
+- The backhaul channel is shared by every node, so it is only ever a
+  *suggestion*, and applying it is the usual staged backhaul change.
+
+**Neighbour lists (802.11k).** With fast roaming on, every access point
+tells clients about every other node's access points on the same network,
+so clients that roam on their own pick a sensible next node.
+
+**Client steering (802.11v).** Some clients stay connected to a distant node
+at a poor signal when a closer one is available. Trellis flags these as
+**sticky** and can ask them to move:
+
+- It looks for a node that would be clearly better (8 dB or more), from
+  what the client itself reports (802.11k beacon reports) or how well other
+  nodes hear it. The condition must hold for 30 seconds.
+- Clients that are busy (more than 2 Mbit/s), that only just connected or
+  that don't support 802.11v are left alone.
+- The request is a polite BSS transition request. Nobody is disconnected.
+  A client that ignores three requests is left alone for a day; requests
+  back off from 2 minutes to an hour.
+- **Band steering** (off by default) does the same for strong 2.4 GHz
+  clients that are known to support 5 GHz. 2.4 GHz-only devices are never
+  touched.
+
+Steering starts in **Observe** mode: Trellis records what it *would* ask,
+and asks sticky clients for beacon reports (a measurement that doesn't
+disturb them), but never asks anyone to move. Watch the decisions for a
+few days, then switch it **On**. Every decision and its outcome is listed,
+and each client's page in **Clients** shows its signal history, roams,
+capabilities (Wi-Fi generation, 802.11k/v) and its **airtime cost**: how
+many milliseconds of airtime each megabyte costs. A slow, distant client
+can cost twenty times more than a nearby one, and everyone on that radio
+waits for it.
+
 ## Troubleshooting
 
 **Download logs** is on every node card, on **Events** (all nodes at once)

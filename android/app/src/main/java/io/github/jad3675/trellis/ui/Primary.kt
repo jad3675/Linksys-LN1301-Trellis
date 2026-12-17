@@ -124,8 +124,9 @@ fun PrimaryScreen(view: DashboardView, state: UiState, vm: AppViewModel, snackba
         Column(Modifier.padding(pad).fillMaxSize()) {
             if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
             when (state.tab) {
-                Tab.Overview -> OverviewTab(view, state.events, vm)
-                Tab.Clients -> ClientsTab(state.clients)
+                Tab.Overview -> OverviewTab(view, state.events, vm, state.wifi)
+                Tab.Clients -> ClientsTab(state.clients, vm)
+                Tab.Radios -> RadiosTab(state.wifi, vm)
                 Tab.Nodes -> NodesTab(view, vm, state.diag)
                 Tab.Graphs -> GraphsTab(view, state, vm)
                 Tab.More -> MoreTab(vm)
@@ -137,6 +138,9 @@ fun PrimaryScreen(view: DashboardView, state: UiState, vm: AppViewModel, snackba
                 Tab.Diagnostics -> DiagnosticsTab(view, state.diag, vm::saveDiag)
                 Tab.Account -> AccountTab(vm, state.theme)
             }
+        }
+        state.clientMac?.let { mac ->
+            ClientSheet(mac, state.clientDetail, { id -> view.nodes.find { it.id == id }?.name ?: id.take(8) }, vm::closeClient)
         }
     }
 }

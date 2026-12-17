@@ -229,18 +229,23 @@ type ClientCaps struct {
 	VHT    bool `json:"vht,omitempty"`
 	HE     bool `json:"he,omitempty"`
 	MFP    bool `json:"mfp,omitempty"`
+	// FT: the client associated using fast roaming (802.11r). It sent the
+	// Mobility Domain element, which a client only does when it picked an
+	// FT key management suite.
+	FT bool `json:"ft,omitempty"`
 	// Streams is the highest number of spatial streams the client receives.
 	Streams int `json:"streams,omitempty"`
 }
 
 type hapdClient struct {
-	RRM    []int `json:"rrm"`
-	ExtCap []int `json:"extended_capabilities"`
-	HT     bool  `json:"ht"`
-	VHT    bool  `json:"vht"`
-	HE     bool  `json:"he"`
-	MBO    bool  `json:"mbo"`
-	MFP    bool  `json:"mfp"`
+	RRM    []int  `json:"rrm"`
+	ExtCap []int  `json:"extended_capabilities"`
+	HT     bool   `json:"ht"`
+	VHT    bool   `json:"vht"`
+	HE     bool   `json:"he"`
+	MBO    bool   `json:"mbo"`
+	MFP    bool   `json:"mfp"`
+	Sig    string `json:"signature"`
 	Air    struct {
 		Rx uint64 `json:"rx"`
 		Tx uint64 `json:"tx"`
@@ -252,6 +257,48 @@ type hapdClient struct {
 			} `json:"mcs_map"`
 		} `json:"vht"`
 	} `json:"capabilities"`
+}
+
+// assocHasIE reports whether a hostapd taxonomy signature
+// ("wifi4|probe:0,1,...|assoc:0,1,33,...,221(0050f2,2),htcap:...") lists
+// element id among those the client sent in its association request.
+func assocHasIE(sig string, id int) bool {
+	_, rest, ok := strings.Cut(sig, "|assoc:")
+	if !ok {
+		return false
+	}
+	if i := strings.IndexByte(rest, '|'); i >= 0 {
+		rest = rest[:i]
+	}
+	want := strconv.Itoa(id)
+	depth, start := 0, 0
+	for i := 0; i <= len(rest); i++ {
+		if i < len(rest) {
+			switch rest[i] {
+			case '(':
+				depth++
+				continue
+			case ')':
+				depth--
+				continue
+			case ',':
+				if depth > 0 {
+					continue
+				}
+			default:
+				continue
+			}
+		}
+		tok := rest[start:i]
+		start = i + 1
+		if strings.Contains(tok, ":") {
+			return false // past the element list (htcap:..., extcap:...)
+		}
+		if tok == want {
+			return true
+		}
+	}
+	return false
 }
 
 // HostapdClient is a station as hostapd reports it.
@@ -270,7 +317,7 @@ func ParseHostapdClients(out string) map[string]HostapdClient {
 	}
 	res := map[string]HostapdClient{}
 	for mac, c := range doc.Clients {
-		caps := ClientCaps{HT: c.HT, VHT: c.VHT, HE: c.HE, MBO: c.MBO, MFP: c.MFP}
+		caps := ClientCaps{HT: c.HT, VHT: c.VHT, HE: c.HE, MBO: c.MBO, MFP: c.MFP, FT: assocHasIE(c.Sig, 54)}
 		// RRM enabled capabilities, octet 0: bit 1 neighbour report, bits
 		// 4-6 beacon passive/active/table measurement.
 		if len(c.RRM) > 0 {

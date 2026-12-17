@@ -1402,6 +1402,7 @@ func (a *Agent) insightsLocked(now time.Time, statuses map[string]*platform.Stat
 	add := func(level, title, detail, action string) {
 		out = append(out, Insight{Level: level, Title: title, Detail: detail, Action: action})
 	}
+	a.dropInsightsLocked(now, add)
 	if !c.Roaming {
 		add("warn", "Fast roaming is off", "802.11k/v/r lets clients move between nodes smoothly; neighbour lists and steering need it.", "settings")
 	}

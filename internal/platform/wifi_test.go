@@ -51,6 +51,33 @@ func TestParseHostapdClientsReal(t *testing.T) {
 	if cs["8c:00:00:00:00:03"].Caps.Streams != 2 || !cs["8c:00:00:00:00:03"].Caps.HE {
 		t.Errorf("8c:00:00 parsed wrong: %+v", cs["8c:00:00:00:00:03"])
 	}
+	for mac, c := range cs {
+		if c.Caps.FT != ftWant[mac] {
+			t.Errorf("%s: fast roaming %v, want %v", mac, c.Caps.FT, ftWant[mac])
+		}
+	}
+}
+
+// Which of the four real clients associated with 802.11r.
+var ftWant = map[string]bool{"b6:00:00:00:00:01": true, "2e:00:00:00:00:02": true}
+
+func TestAssocHasIE(t *testing.T) {
+	sig := "wifi4|probe:0,1,54,221(0050f2,8)|assoc:0,1,33,36,48,70,54,55,59,45,127,221(00904c,4),221(001018,2),htcap:006f,extcap:04000800"
+	for _, c := range []struct {
+		id   int
+		want bool
+	}{{54, true}, {48, true}, {0, true}, {221, false}, {4, false}, {2, false}, {191, false}} {
+		if got := assocHasIE(sig, c.id); got != c.want {
+			t.Errorf("IE %d: %v", c.id, got)
+		}
+	}
+	// 54 only in the probe: not used in the association.
+	if assocHasIE("wifi4|probe:0,1,54|assoc:0,1,48,htcap:00", 54) {
+		t.Error("probe IE counted as association IE")
+	}
+	if assocHasIE("", 54) || assocHasIE("wifi4|probe:54", 54) {
+		t.Error("no association part")
+	}
 }
 
 const scanOut = `BSS 11:22:33:44:55:66(on tr-c6dd71-0)

@@ -51,6 +51,10 @@ type SSID struct {
 	Hidden   bool     `json:"hidden,omitempty"`
 	Isolate  bool     `json:"isolate,omitempty"`
 	Disabled bool     `json:"disabled,omitempty"`
+	// NoFastRoaming turns 802.11r off for this network while roaming
+	// (802.11k/v) stays on. Some older devices mishandle networks that
+	// offer FT key management alongside the plain one.
+	NoFastRoaming bool `json:"no_fast_roaming,omitempty"`
 }
 
 // Backhaul is the 802.11s mesh carried over batman-adv. Every node must agree

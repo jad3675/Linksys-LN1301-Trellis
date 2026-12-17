@@ -132,3 +132,4 @@ svg.sigchart { max-width: 100%; height: auto; display: block; }
 #nav { display: flex; flex-wrap: wrap; gap: .1rem; min-width: 0; max-width: 100%; }
 .evgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: .1rem .8rem; margin-bottom: .6rem; }
 td.wrap { white-space: normal; min-width: 260px; }
+td.nowrap { white-space: nowrap; }

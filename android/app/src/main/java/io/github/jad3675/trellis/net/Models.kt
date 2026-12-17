@@ -46,6 +46,7 @@ data class Ssid(
     val hidden: Boolean = false,
     val isolate: Boolean = false,
     val disabled: Boolean = false,
+    @SerialName("no_fast_roaming") val noFastRoaming: Boolean = false,
 )
 
 @Serializable
@@ -465,7 +466,75 @@ data class ClientCaps(
     val ht: Boolean = false,
     val vht: Boolean = false,
     val he: Boolean = false,
+    /** Associated using fast roaming (802.11r). */
+    val ft: Boolean = false,
     val streams: Int = 0,
+)
+
+/** One device in the two-week history. */
+@Serializable
+data class DeviceSummary(
+    val mac: String = "",
+    val name: String = "",
+    val connected: Boolean = false,
+    val last: String = "",
+    val node: String = "",
+    @SerialName("node_name") val nodeName: String = "",
+    val ft: Boolean = false,
+    @SerialName("roams_24h") val roams24h: Int = 0,
+    @SerialName("drops_1h") val drops1h: Int = 0,
+    @SerialName("drops_24h") val drops24h: Int = 0,
+)
+
+@Serializable
+data class HistoryUsage(val devices: Int = 0, val bytes: Long = 0, val oldest: String = "", val limit: Long = 0, val days: Int = 14)
+
+@Serializable
+data class DevicesView(val devices: List<DeviceSummary> = emptyList(), val usage: HistoryUsage = HistoryUsage())
+
+@Serializable
+data class DevEvent(
+    val at: String = "",
+    val kind: String = "",
+    val node: String = "",
+    val band: String = "",
+    val from: String = "",
+    @SerialName("from_band") val fromBand: String = "",
+    val signal: Int = 0,
+    val ft: Boolean = false,
+    val gap: Int = 0,
+    val detail: String = "",
+)
+
+@Serializable
+data class DevHour(
+    val t: Long = 0,
+    val node: String = "",
+    val band: String = "",
+    val n: Int = 0,
+    @SerialName("sig_min") val sigMin: Int = 0,
+    @SerialName("sig_max") val sigMax: Int = 0,
+    val avg: Int = 0,
+    val roams: Int = 0,
+    val drops: Int = 0,
+)
+
+/** A device's two-week history. */
+@Serializable
+data class DeviceDetail(
+    val mac: String = "",
+    val name: String = "",
+    val connected: Boolean = false,
+    val last: String = "",
+    @SerialName("node_name") val nodeName: String = "",
+    val ft: Boolean = false,
+    @SerialName("roams_24h") val roams24h: Int = 0,
+    @SerialName("drops_1h") val drops1h: Int = 0,
+    @SerialName("drops_24h") val drops24h: Int = 0,
+    val first: String = "",
+    val events: List<DevEvent> = emptyList(),
+    val hours: List<DevHour> = emptyList(),
+    val nodes: Map<String, String> = emptyMap(),
 )
 
 @Serializable

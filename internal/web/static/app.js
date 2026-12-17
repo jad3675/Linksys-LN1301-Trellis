@@ -318,7 +318,7 @@ async function refresh() {
   if (t === 'graphs' && state.tick % 6) return; // history moves slowly: every 30 s
   try {
     state.view = await api('GET', '/api/view');
-    if (t === 'clients') { state.clients = await api('GET', '/api/clients'); await loadClientDetail(); }
+    if (t === 'clients') { state.clients = await api('GET', '/api/clients'); await Promise.all([loadClientDetail(), loadDevices()]); }
     if (t === 'events' || t === 'overview') state.events = (await api('GET', '/api/events')).events;
     if (t === 'radio' || (t === 'overview' && state.tick % 3 === 0)) await loadWifi();
     if (t === 'graphs') await loadMetrics();
@@ -527,13 +527,23 @@ function wifiTab() {
       type: 'checkbox', checked: !!s[k], onchange: (e) => { s[k] = e.target.checked; mark(); },
     }), label);
     const vlan = h('input', { type: 'number', min: 0, max: 4094, value: s.vlan || 0, oninput: (e) => { s.vlan = parseInt(e.target.value || '0', 10); mark(); } });
+    // 802.11r needs a password and the network-wide roaming switch.
+    const ftOff = s.security === 'open' || !v.cluster.roaming;
+    const fast = h('label', {
+      class: 'inline',
+      title: ftOff ? (s.security === 'open' ? 'Fast roaming needs a password.' : 'Turn on roaming in Settings first.')
+        : 'Phones and laptops move between nodes in tens of milliseconds instead of hundreds. Some older devices mishandle it; turn it off here if one keeps dropping.',
+    }, h('input', {
+      type: 'checkbox', disabled: ftOff, checked: !ftOff && !s.no_fast_roaming,
+      onchange: (e) => { s.no_fast_roaming = !e.target.checked; mark(); },
+    }), 'Fast roaming (802.11r)');
     return h('div', { class: 'ssid' },
       h('div', { class: 'row' }, h('div', {}, h('label', {}, 'Name'), name), h('div', {}, h('label', {}, 'Security'), sec)),
       h('label', {}, 'Password'), h('div', { class: 'row' }, key, h('div', { style: 'flex:0 0 auto' }, show)),
       h('div', { class: 'row' },
         h('div', {}, h('label', {}, 'Bands'), band('2g', '2.4 GHz'), band('5g', '5 GHz')),
         h('div', {}, h('label', {}, 'VLAN (0 = untagged LAN)'), vlan)),
-      h('div', {}, flag('hidden', 'Hidden'), flag('isolate', 'Isolate clients'), flag('disabled', 'Disabled')),
+      h('div', {}, flag('hidden', 'Hidden'), flag('isolate', 'Isolate clients'), flag('disabled', 'Disabled'), fast),
       h('div', { class: 'btns' }, h('button', { class: 'danger', onclick: () => { list.splice(idx, 1); mark(); draw(); } }, 'Delete')));
   }
   function draw() { box.replaceChildren(...list.map(row)); }
@@ -651,7 +661,7 @@ function openTab(t) {
       try {
         if (t === 'alerts') { state.alertEdit = null; await loadAlerts(); }
         if (t === 'settings') await loadHistory();
-        if (t === 'clients') { state.clients = await api('GET', '/api/clients'); await loadClientDetail(); }
+        if (t === 'clients') { state.clients = await api('GET', '/api/clients'); await Promise.all([loadClientDetail(), loadDevices()]); }
         if (t === 'radio' || t === 'overview') await loadWifi();
         if (t === 'events' || t === 'overview') state.events = (await api('GET', '/api/events')).events;
         if (t === 'graphs') await loadMetrics();
@@ -1165,11 +1175,31 @@ function clientsTab() {
     h('div', { class: 'panel scroll' }, h('table', { class: 'data' }, h('thead', {}, head), h('tbody', {}, body)),
       rows.length ? null : h('p', { class: 'muted small' }, 'No clients.')),
     h('p', { class: 'muted small' }, 'IP addresses and names are learned from each client\'s own ARP and DHCP traffic, so a client may show no IP until it renews or talks to the network. PHY rate is towards / from the client. Airtime per MB is how long the radio spent on the client for each megabyte moved since it connected: slow, distant clients cost everyone else airtime. Click a client for its history. Wired devices are those on a node\'s edge ports (ports leading to neither your router nor another node); a device behind a switch shared with another node is not listed. Wired traffic is not counted per device; see the node\'s graphs for port totals.'),
+    recentDevicesPanel(data, open),
     h('div', { class: 'panel' }, h('h3', {}, 'Recent roams'),
       roams.length ? h('table', {}, h('tbody', {}, roams.map((r) => h('tr', {},
         h('td', { class: 'small muted' }, new Date(r.at).toLocaleString()), h('td', {}, who(r.mac)),
         h('td', {}, `${r.from_name || short(r.from)} → ${r.to_name || short(r.to)}`)))))
         : h('p', { class: 'muted small' }, 'No roams recorded yet.')));
+}
+
+// Devices seen in the last two weeks that are not connected now, and how
+// much room the history takes.
+function recentDevicesPanel(data, open) {
+  const dv = state.devices;
+  if (!dv) return null;
+  const now = new Set((data.clients || []).map((c) => c.mac));
+  const away = dv.devices.filter((d) => !d.connected && !now.has(d.mac));
+  const u = dv.usage || {};
+  return h('div', { class: 'panel' }, h('h3', {}, 'Recently seen'),
+    away.length ? h('table', { class: 'data' }, h('tbody', {}, away.slice(0, 50).map((d) => h('tr', { class: 'click' + (state.clientMac === d.mac ? ' sel' : ''), onclick: () => open(d) },
+      h('td', {}, d.name || h('span', { class: 'mono' }, d.mac)),
+      h('td', { class: 'small muted' }, fmtAgo(d.last)),
+      h('td', { class: 'small' }, d.node_name || ''),
+      h('td', { class: 'small' }, d.drops_24h ? h('span', { class: 'badge warn' }, `${d.drops_24h} drops`) : null)))))
+      : h('p', { class: 'muted small' }, 'Every device seen recently is connected now.'),
+    h('p', { class: 'muted small' }, `History covers ${u.devices || 0} device${u.devices === 1 ? '' : 's'} over the last ${u.days || 14} days and takes ${fmtBytes(u.bytes || 0)} of the primary's storage (limit ${fmtBytes(u.limit || 0)}). ` +
+      'It records events and hourly summaries, not every reading, and the oldest days go first. It is kept on the primary: if another node takes over, its history starts from there.'));
 }
 
 // ------------------------------------------------------------------ graphs
@@ -1791,8 +1821,90 @@ function radioTab() {
 // ------------------------------------------------------------------ client detail
 
 async function loadClientDetail() {
-  if (!state.clientMac) { state.clientDetail = null; return; }
-  try { state.clientDetail = await api('GET', `/api/clients/${encodeURIComponent(state.clientMac)}`); } catch (e) { state.clientDetail = { error: e.message, mac: state.clientMac }; }
+  if (!state.clientMac) { state.clientDetail = null; state.deviceHist = null; return; }
+  const mac = encodeURIComponent(state.clientMac);
+  const [live, hist] = await Promise.allSettled([api('GET', `/api/clients/${mac}`), api('GET', `/api/devices/${mac}`)]);
+  state.deviceHist = hist.status === 'fulfilled' ? hist.value : null;
+  if (live.status === 'fulfilled') state.clientDetail = live.value;
+  else if (state.deviceHist) state.clientDetail = { mac: state.clientMac, hostname: state.deviceHist.name, offline: true };
+  else state.clientDetail = { error: live.reason.message, mac: state.clientMac };
+}
+
+async function loadDevices() {
+  try { state.devices = await api('GET', '/api/devices'); } catch (e) { state.devices = null; }
+}
+
+// What happened to a device, in words.
+function devEventText(e, nodes) {
+  const nn = (id) => nodes[id] || nodeName(id) || short(id || '');
+  const ft = e.ft ? ' · fast roaming' : '';
+  const sig = e.signal ? `, ${e.signal} dBm` : '';
+  switch (e.kind) {
+    case 'connect': return `Connected to ${nn(e.node)} (${bandName(e.band)}${sig})${ft}`;
+    case 'disconnect': return `Left ${nn(e.node)}${e.signal ? ` (last at ${e.signal} dBm)` : ''}`;
+    case 'reconnect': return e.gap ? `Dropped off ${nn(e.node)} and was back after ${e.gap} s` : `Reconnected to ${nn(e.node)} (${bandName(e.band)})`;
+    case 'roam': return `Roamed ${nn(e.from)} → ${nn(e.node)} (${bandName(e.band)}${sig})${ft}`;
+    case 'band': return `Moved from ${bandName(e.from_band)} to ${bandName(e.band)} on ${nn(e.node)}`;
+    case 'steer': return `Steering: ${e.detail}`;
+  }
+  return e.kind;
+}
+
+// Two weeks of hourly signal: the bar spans the hour's weakest and strongest
+// reading, the dot is the mean, the colour is the node it was on.
+function deviceHistChart(hd) {
+  const hours = hd.hours || [];
+  if (!hours.length) return h('p', { class: 'muted small' }, 'No hourly history yet: it builds up while the device is connected.');
+  const now = Date.now() / 1000;
+  const t0 = Math.min(hours[0].t, now - 24 * 3600);
+  const span = Math.max(3600, now - t0);
+  const W = 640, H = 140, pad = 30;
+  const x = (t) => pad + (t - t0) / span * (W - pad - 6);
+  const y = (v) => 6 + (-30 - Math.max(-95, Math.min(-30, v))) / 65 * (H - 24);
+  const order = [];
+  hours.forEach((hr) => { if (hr.node && !order.includes(hr.node)) order.push(hr.node); });
+  const col = (id) => palette[Math.max(0, order.indexOf(id)) % palette.length];
+  const bw = Math.max(1.5, (W - pad) / (span / 3600) - 0.5);
+  const marks = hours.filter((hr) => hr.n > 0).map((hr) => {
+    const cx = x(hr.t + 1800);
+    return s('g', {},
+      s('line', { x1: cx, x2: cx, y1: y(hr.sig_max), y2: y(hr.sig_min), stroke: col(hr.node), 'stroke-width': bw, 'stroke-opacity': 0.35 }),
+      s('circle', { cx, cy: y(hr.avg), r: Math.min(2.5, bw), fill: col(hr.node) }),
+      s('title', {}, `${new Date(hr.t * 1000).toLocaleString([], { weekday: 'short', hour: 'numeric' })}: ${hd.nodes[hr.node] || ''} ${bandName(hr.band)}, ` +
+        `${hr.avg} dBm (${hr.sig_min} to ${hr.sig_max})` + (hr.roams ? `, ${hr.roams} roam${hr.roams > 1 ? 's' : ''}` : '') + (hr.drops ? `, ${hr.drops} drop${hr.drops > 1 ? 's' : ''}` : '')));
+  });
+  const days = [];
+  for (let d = new Date(t0 * 1000); d.getTime() / 1000 < now; d.setDate(d.getDate() + 1)) {
+    const mid = new Date(d); mid.setHours(0, 0, 0, 0);
+    if (mid.getTime() / 1000 > t0) days.push(mid.getTime() / 1000);
+  }
+  const step = Math.ceil(days.length / 7);
+  return h('div', {},
+    s('svg', { viewBox: `0 0 ${W} ${H}`, width: W, height: H, class: 'chart sigchart', role: 'img', 'aria-label': 'Signal by hour, last two weeks' },
+      [-40, -60, -75, -90].map((v) => [s('line', { x1: pad, x2: W, y1: y(v), y2: y(v), class: 'grid' }), s('text', { x: 2, y: y(v) + 3, class: 'axis' }, String(v))]).flat(),
+      days.map((t, i) => [s('line', { x1: x(t), x2: x(t), y1: 6, y2: H - 18, class: 'grid' }),
+        i % step === 0 ? s('text', { x: x(t) + 2, y: H - 4, class: 'axis' }, new Date(t * 1000).toLocaleDateString([], { month: 'short', day: 'numeric' })) : null]).flat(),
+      marks),
+    h('div', { class: 'legend small' }, order.map((id) => h('span', {}, h('span', { class: 'swatch', style: `background:${col(id)}` }), hd.nodes[id] || short(id)))));
+}
+
+function deviceHistPanel(hd) {
+  if (!hd) return null;
+  const all = state.histAll === hd.mac;
+  const evs = all ? hd.events : hd.events.slice(0, 40);
+  const facts = [];
+  if (hd.drops_1h) facts.push(`${hd.drops_1h} drop${hd.drops_1h > 1 ? 's' : ''} in the last hour`);
+  if (hd.drops_24h) facts.push(`${hd.drops_24h} in the last day`);
+  if (hd.roams_24h) facts.push(`${hd.roams_24h} roam${hd.roams_24h > 1 ? 's' : ''} in the last day`);
+  return [
+    h('div', { class: 'heading' }, 'Last two weeks', h('span', { class: 'muted small' }, ` · first seen ${new Date(hd.first).toLocaleDateString()}`)),
+    facts.length ? h('p', { class: 'small' }, facts.join(' · ')) : null,
+    deviceHistChart(hd),
+    h('table', { class: 'data' }, h('tbody', {}, evs.map((e) => h('tr', {},
+      h('td', { class: 'small muted nowrap' }, new Date(e.at).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })),
+      h('td', { class: 'small wrap' }, devEventText(e, hd.nodes)))))),
+    hd.events.length > 40 ? h('button', { class: 'small', onclick: () => { state.histAll = all ? '' : hd.mac; renderPrimary(); } }, all ? 'Show fewer' : `Show all ${hd.events.length}`) : null,
+  ];
 }
 
 function capBadges(c) {
@@ -1803,6 +1915,7 @@ function capBadges(c) {
   if (k.streams) b.push(`${k.streams}×${k.streams}`);
   if (k.nr || k.beacon) b.push('11k');
   if (k.btm) b.push('11v');
+  if (k.ft) b.push('11r');
   return b.map((x) => h('span', { class: 'badge' }, x));
 }
 
@@ -1829,6 +1942,16 @@ function clientDetailPanel() {
   const close = h('button', { onclick: () => { state.clientMac = ''; state.clientDetail = null; renderPrimary(); } }, 'Close');
   if (!d) return h('div', { class: 'panel' }, h('p', { class: 'muted' }, 'Loading…'), close);
   if (d.error) return h('div', { class: 'panel' }, h('p', { class: 'error' }, d.error), close);
+  const hd = state.deviceHist;
+  if (d.offline) {
+    return h('div', { class: 'panel' },
+      h('h3', {}, hd.name || hd.mac, h('span', { class: 'badge' }, 'not connected'), hd.ft ? h('span', { class: 'badge' }, '11r') : null),
+      h('dl', { class: 'kv' },
+        h('dt', {}, 'MAC'), h('dd', { class: 'mono' }, hd.mac),
+        h('dt', {}, 'Last seen'), h('dd', {}, `${fmtAgo(hd.last)}${hd.node_name ? ` on ${hd.node_name}` : ''}`)),
+      deviceHistPanel(hd),
+      h('div', { class: 'btns' }, close));
+  }
   const st = d.steer || {};
   const title = d.hostname || d.mac;
   return h('div', { class: 'panel' },
@@ -1845,8 +1968,8 @@ function clientDetailPanel() {
       !d.wired ? [h('dt', {}, 'Steering'), h('dd', {}, st.steerable ? `supports 802.11v · asked ${st.asked || 0}, moved ${st.moved || 0}` : 'does not support 802.11v transition requests')] : null),
     !d.wired ? [h('div', { class: 'heading' }, 'Signal'), signalChart(st.signals)] : null,
     (st.attempts || []).length ? [h('div', { class: 'heading' }, 'Steering'), steerRows(st.attempts.map((a) => ({ ...a, from_name: nodeName(a.from_node), to_name: nodeName(a.to_node) })), false)] : null,
-    (d.roams_log || []).length ? [h('div', { class: 'heading' }, 'Roams'), h('table', {}, h('tbody', {}, d.roams_log.slice(0, 20).map((r) => h('tr', {},
-      h('td', { class: 'small muted' }, new Date(r.at).toLocaleString()), h('td', {}, `${r.from_name || short(r.from)} → ${r.to_name || short(r.to)}`)))))] : null,
+    hd ? deviceHistPanel(hd) : ((d.roams_log || []).length ? [h('div', { class: 'heading' }, 'Roams'), h('table', {}, h('tbody', {}, d.roams_log.slice(0, 20).map((r) => h('tr', {},
+      h('td', { class: 'small muted' }, new Date(r.at).toLocaleString()), h('td', {}, `${r.from_name || short(r.from)} → ${r.to_name || short(r.to)}`)))))] : null),
     h('div', { class: 'btns' }, close));
 }
 

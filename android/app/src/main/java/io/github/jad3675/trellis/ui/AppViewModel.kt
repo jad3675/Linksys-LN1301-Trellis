@@ -89,6 +89,11 @@ data class UiState(
     /** The client whose detail sheet is open, and its detail once loaded. */
     val clientMac: String? = null,
     val clientDetail: ClientDetail? = null,
+    /** The open device's two-week history; [clientGone] when it is not connected now. */
+    val deviceHist: io.github.jad3675.trellis.net.DeviceDetail? = null,
+    val clientGone: Boolean = false,
+    /** Devices the history knows (Clients tab, "Recently seen"). */
+    val devices: io.github.jad3675.trellis.net.DevicesView? = null,
     /** Configuration history (Settings) and alert targets. */
     val history: List<io.github.jad3675.trellis.net.HistEntry>? = null,
     val alerts: io.github.jad3675.trellis.net.AlertsView? = null,
@@ -182,8 +187,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         when (t) {
             Tab.Clients -> {
                 val c = a.clients()
-                _state.update { it.copy(clients = c) }
-                _state.value.clientMac?.let { mac -> runCatching { a.client(mac) }.onSuccess { d -> _state.update { it.copy(clientDetail = d) } } }
+                val dv = runCatching { a.devices() }.getOrNull()
+                _state.update { it.copy(clients = c, devices = dv ?: it.devices) }
+                _state.value.clientMac?.let { mac ->
+                    runCatching { a.client(mac) }.onSuccess { d -> _state.update { it.copy(clientDetail = d, clientGone = false) } }
+                    runCatching { a.device(mac) }.onSuccess { h -> _state.update { it.copy(deviceHist = h) } }
+                }
             }
             Tab.Overview, Tab.Events -> {
                 val e = a.events()
@@ -434,14 +443,22 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun saveWifi(s: WifiSettingsRequest) = wifiAct("Saved") { it.saveWifi(s) }
 
     fun openClient(mac: String) {
-        _state.update { it.copy(clientMac = mac, clientDetail = null) }
+        _state.update { it.copy(clientMac = mac, clientDetail = null, deviceHist = null, clientGone = false) }
         viewModelScope.launch {
-            runCatching { api?.client(mac) }.onSuccess { d -> if (_state.value.clientMac == mac) _state.update { it.copy(clientDetail = d) } }
-                .onFailure { e -> say(errorText(e)); _state.update { it.copy(clientMac = null) } }
+            val a = api ?: return@launch
+            val live = runCatching { a.client(mac) }
+            val hist = runCatching { a.device(mac) }.getOrNull()
+            if (_state.value.clientMac != mac) return@launch
+            live.onSuccess { d -> _state.update { it.copy(clientDetail = d, deviceHist = hist) } }
+                .onFailure { e ->
+                    // Not connected now: show its history if there is one.
+                    if (hist != null) _state.update { it.copy(deviceHist = hist, clientGone = true) }
+                    else { say(errorText(e)); _state.update { it.copy(clientMac = null) } }
+                }
         }
     }
 
-    fun closeClient() = _state.update { it.copy(clientMac = null, clientDetail = null) }
+    fun closeClient() = _state.update { it.copy(clientMac = null, clientDetail = null, deviceHist = null, clientGone = false) }
 
     fun resetPower() = wifiAct("Power reset; nodes are applying it") { it.resetPower() }
 

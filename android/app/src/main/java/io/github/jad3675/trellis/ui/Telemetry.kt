@@ -183,7 +183,7 @@ private enum class Kind { All, Wifi, Wired }
 private enum class Sort(val label: String) { Node("Node"), Name("Name"), Signal("Signal"), Traffic("Traffic now"), Connected("Connected"), Airtime("Airtime per MB") }
 
 @Composable
-fun ClientsTab(data: io.github.jad3675.trellis.net.ClientList?, vm: AppViewModel) {
+fun ClientsTab(data: io.github.jad3675.trellis.net.ClientList?, vm: AppViewModel, devices: io.github.jad3675.trellis.net.DevicesView? = null) {
     if (data == null) {
         Text("Loading clients…", Modifier.padding(16.dp)); return
     }
@@ -237,6 +237,7 @@ fun ClientsTab(data: io.github.jad3675.trellis.net.ClientList?, vm: AppViewModel
                 style = MaterialTheme.typography.bodySmall,
             )
         }
+        item { RecentDevices(devices, data, vm::openClient) }
         item {
             Section("Recent roams") {
                 if (data.roams.isEmpty()) Text("No roams recorded yet.", style = MaterialTheme.typography.bodySmall)

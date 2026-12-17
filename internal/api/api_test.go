@@ -55,6 +55,9 @@ func (sys) Scan(string, bool) ([]platform.ScanBSS, []platform.Survey, error) {
 }
 func (sys) SwitchChannel(string, platform.ChanSwitch) error { return nil }
 func (sys) SetTxPower(string, int) error                    { return nil }
+func (sys) Slots() (*platform.SlotInfo, error)              { return nil, nil }
+func (sys) SetEnv(map[string]string) error                  { return nil }
+func (sys) SlotConfirm() error                              { return nil }
 func (sys) ApplyQuiet(string, []string) (*platform.ApplyResult, error) {
 	return &platform.ApplyResult{}, nil
 }

@@ -116,13 +116,25 @@ PACKAGES="trellis kmod-batman-adv batctl-default wpad-mbedtls iw \
 	-wpad-basic-mbedtls -dnsmasq -odhcpd-ipv6only -firewall4 -nftables \
 	-kmod-nft-offload -ppp -ppp-mod-pppoe"
 
+# Files laid over the root filesystem: OpenWrt's bootcount with the Linksys
+# dual-boot branch handed to Trellis (trial boots, see trellis-slot).
+FILES_DIR="$ROOT/openwrt/image-files"
+
 for profile in "${PROFILES[@]}"; do
-	make image PROFILE="$profile" PACKAGES="$PACKAGES" EXTRA_IMAGE_NAME=trellis \
+	make image PROFILE="$profile" PACKAGES="$PACKAGES" EXTRA_IMAGE_NAME=trellis FILES="$FILES_DIR" \
 		> "$WORKDIR/ib-$profile.log" 2>&1 || {
 		tail -n 60 "$WORKDIR/ib-$profile.log"
 		exit 1
 	}
 done
+
+# The overlay must have replaced upstream's script, or trial boots silently
+# stop working.
+ROOTDIR=$(find "$IB/build_dir" -maxdepth 5 -type f -path '*/root-*/etc/init.d/bootcount' -printf '%h\n' | head -n1 | sed 's,/etc/init.d$,,')
+grep -q trellis-slot "$ROOTDIR/etc/init.d/bootcount" || {
+	echo "image root has upstream's bootcount, not the Trellis one" >&2
+	exit 1
+}
 
 log "Marking the images as Trellis builds"
 # The node refuses to roll out an image without this marker, so a stock

@@ -64,6 +64,8 @@ import io.github.jad3675.trellis.net.BackhaulSettings
 import io.github.jad3675.trellis.net.DashboardView
 import io.github.jad3675.trellis.net.NodeUpdate
 import io.github.jad3675.trellis.net.NodeView
+import io.github.jad3675.trellis.net.Slot
+import io.github.jad3675.trellis.net.SlotInfo
 import io.github.jad3675.trellis.net.RadioDefaults
 import io.github.jad3675.trellis.net.SettingsRequest
 import io.github.jad3675.trellis.net.Ssid
@@ -186,6 +188,14 @@ private fun NodesTab(view: DashboardView, vm: AppViewModel, diagBusy: String?) {
                 onEdit = { editing = n },
                 onGraphs = { vm.showGraphs(n.id) },
                 onReboot = { confirm = "Reboot ${n.name}?" to { vm.reboot(n.id) } },
+                onSlot = { s ->
+                    val known = s.version.isNotBlank()
+                    val what = if (known) "Trellis ${s.version}" else
+                        "firmware Trellis does not recognise (possibly the original Linksys firmware, which takes the node out of the mesh)"
+                    confirm = ("Reboot ${n.name} into slot ${s.n} ($what)? It is offline for about two minutes." +
+                        if (known) " If that firmware cannot rejoin, the node comes back to this slot by itself." else "") to
+                        { vm.switchSlot(n.id, s.n, !known) }
+                },
                 onRemove = { confirm = "Remove ${n.name}? It resets itself and waits to be adopted again." to { vm.forget(n.id) } },
                 logs = { DiagButton(n.id, n.name, "Logs", diagBusy, vm::saveDiag) },
             )
@@ -199,6 +209,7 @@ private fun NodesTab(view: DashboardView, vm: AppViewModel, diagBusy: String?) {
 @OptIn(ExperimentalLayoutApi::class)
 private fun NodeCard(
     n: NodeView, version: Long, onEdit: () -> Unit, onGraphs: () -> Unit, onReboot: () -> Unit, onRemove: () -> Unit,
+    onSlot: (Slot) -> Unit = {},
     logs: @Composable () -> Unit = {},
 ) {
     val r = n.report
@@ -242,6 +253,7 @@ private fun NodeCard(
         KeyValue("Last report", if (n.self) "this node" else ago(n.lastSeen))
         KeyValue("Firmware", r?.firmware?.ifBlank { "unknown" } ?: "unknown")
         KeyValue("Release", st?.release.orEmpty())
+        r?.slots?.let { si -> SlotsBlock(si, n.online, onSlot) }
         KeyValue("Node ID", groupId(n.id), mono = true)
         if (r?.applyError?.isNotBlank() == true) Text(r.applyError, color = Bad, style = MaterialTheme.typography.bodySmall)
         r?.warnings?.forEach { Text(it, color = Warn, style = MaterialTheme.typography.bodySmall) }
@@ -253,6 +265,34 @@ private fun NodeCard(
             OutlinedButton(onClick = onReboot) { Text("Reboot") }
             if (!n.self) OutlinedButton(onClick = onRemove) { Text("Remove", color = Bad) }
         }
+    }
+}
+
+/** Dual-boot firmware slots: what each holds, which runs, and a way to boot the other. */
+@Composable
+@OptIn(ExperimentalLayoutApi::class)
+private fun SlotsBlock(si: SlotInfo, online: Boolean, onSlot: (Slot) -> Unit) {
+    Text("Firmware slots", style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(top = 6.dp))
+    si.slots.forEach { s ->
+        FlowRow(verticalArrangement = Arrangement.Center, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text("Slot ${s.n}: ${s.version.ifBlank { "unknown" }}", style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.align(Alignment.CenterVertically))
+            if (s.active) Pill("running", Ok)
+            if (s.next && !s.active) Pill("boots next", Warn)
+            if (s.trial) Pill(if (s.active) "on trial" else "trial", Warn)
+            if (s.failed) Pill("did not come up", Bad)
+            if (!s.active && online) TextButton(onClick = { onSlot(s) }) { Text("Boot slot ${s.n}") }
+        }
+    }
+    if (si.slots.any { it.active && it.trial }) {
+        Text(
+            "New firmware on probation: it stays once the node rejoins, otherwise the node goes back to the other slot.",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+    if (!si.recovery) {
+        Text("Automatic recovery is off in the bootloader: a firmware that cannot boot will not fall back by itself.",
+            style = MaterialTheme.typography.bodySmall, color = Warn)
     }
 }
 

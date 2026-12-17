@@ -52,6 +52,8 @@ type Report struct {
 	Upgrade *UpgradeProgress `json:"upgrade,omitempty"`
 	// Scan is this node's part of a channel survey, sent until acknowledged.
 	Scan *NodeScan `json:"scan,omitempty"`
+	// Slots are the node's firmware slots (dual-boot units only).
+	Slots *platform.SlotInfo `json:"slots,omitempty"`
 }
 
 // ReportResponse can carry instructions back.
@@ -77,6 +79,8 @@ func (a *Agent) clusterServer() *http.Server {
 	mux.HandleFunc("POST /v1/upgrade", a.hUpgrade)
 	mux.HandleFunc("GET /v1/firmware", a.hFirmware)
 	mux.HandleFunc("GET /v1/diag", a.hDiag)
+	mux.HandleFunc("POST /v1/slot", a.hSlot)
+	mux.HandleFunc("GET /v1/config/current", a.hConfigCurrent)
 	return &http.Server{
 		Handler: mux,
 		TLSConfig: &tls.Config{
@@ -286,9 +290,13 @@ func (a *Agent) hReport(w http.ResponseWriter, r *http.Request) {
 	}
 	now := time.Now()
 	a.reports[pid] = &MemberReport{Report: rep, At: now, Addr: r.RemoteAddr}
+	var uptime int64
 	if rep.Status != nil {
 		a.observeClientsLocked(pid, now, rep.Status.Clients)
+		uptime = rep.Status.Uptime
 	}
+	a.slotReportLocked(pid, rep.Slots, uptime)
+	a.recoverConfigLocked(pid, &rep, now)
 	a.wifiReportLocked(pid, rep.Scan)
 	resp := ReportResponse{Wifi: a.wifiDirectivesLocked(pid)}
 	if a.reboots[pid] {

@@ -74,6 +74,7 @@ func (s *Server) routes(local bool) http.Handler {
 	mux.HandleFunc("PUT /api/nodes/{id}", s.auth(s.updateNode))
 	mux.HandleFunc("DELETE /api/nodes/{id}", s.auth(s.forget))
 	mux.HandleFunc("POST /api/nodes/{id}/reboot", s.auth(s.reboot))
+	mux.HandleFunc("POST /api/nodes/{id}/slot", s.auth(s.switchSlot))
 	mux.HandleFunc("POST /api/password", s.auth(s.password))
 	mux.HandleFunc("POST /api/promote", s.auth(s.promote))
 	mux.HandleFunc("POST /api/leave", s.auth(s.leave))
@@ -216,9 +217,11 @@ func decode(r *http.Request, v any) error {
 func errCode(err error) int {
 	switch {
 	case errors.Is(err, node.ErrNotPrimary), errors.Is(err, node.ErrNotSeeking), errors.Is(err, node.ErrNotMember),
-		errors.Is(err, node.ErrSurveyRunning), errors.Is(err, node.ErrNoPlan), errors.Is(err, node.ErrNoAdvice), errors.Is(err, node.ErrNoChange):
+		errors.Is(err, node.ErrSurveyRunning), errors.Is(err, node.ErrNoPlan), errors.Is(err, node.ErrNoAdvice), errors.Is(err, node.ErrNoChange),
+		errors.Is(err, node.ErrSlotRunning), errors.Is(err, node.ErrSlotUnknown):
 		return http.StatusConflict
-	case errors.Is(err, node.ErrNoSuchNode), errors.Is(err, node.ErrNoHistory), errors.Is(err, node.ErrNoClient), errors.Is(err, node.ErrNoVersion):
+	case errors.Is(err, node.ErrNoSuchNode), errors.Is(err, node.ErrNoHistory), errors.Is(err, node.ErrNoClient), errors.Is(err, node.ErrNoVersion),
+		errors.Is(err, node.ErrNoSlots), errors.Is(err, node.ErrNoSuchSlot):
 		return http.StatusNotFound
 	case errors.Is(err, node.ErrUnreachable):
 		return http.StatusBadGateway
@@ -512,6 +515,23 @@ func (s *Server) forget(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) reboot(w http.ResponseWriter, r *http.Request) {
 	if err := s.a.Reboot(r.PathValue("id")); err != nil {
+		fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+// switchSlot reboots a node into its other firmware slot.
+func (s *Server) switchSlot(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Slot  int  `json:"slot"`
+		Force bool `json:"force,omitempty"`
+	}
+	if err := decode(r, &req); err != nil {
+		httpError(w, http.StatusBadRequest, "bad request")
+		return
+	}
+	if err := s.a.SwitchSlot(r.Context(), r.PathValue("id"), req.Slot, req.Force); err != nil {
 		fail(w, err)
 		return
 	}

@@ -615,12 +615,18 @@ func versionChange(from, to string) string {
 
 func (a *Agent) upgradeSelf(nu *NodeUpgrade) {
 	a.mu.Lock()
+	ver := ""
+	if a.fw.image != nil && a.fw.image.Info != nil {
+		ver = a.fw.image.Info.Trellis
+	}
 	nu.Started = time.Now()
 	a.setNodeLocked(nu, UpInstalling, "this node reboots now; reload the page in a few minutes")
 	a.mu.Unlock()
 	// Give the admin UI a poll to show the state before the daemon stops.
 	time.Sleep(a.t.Report / 10)
+	a.prepareTrial(ver)
 	if err := a.sys.Flash(a.imagePath()); err != nil {
+		a.cancelTrial()
 		a.mu.Lock()
 		a.setNodeLocked(nu, UpFailed, err.Error())
 		a.eventLocked(Event{Kind: EvUpgradeFailed, Node: a.id.ID, Detail: err.Error()})
@@ -740,7 +746,9 @@ func (a *Agent) memberUpgrade(ctx context.Context, primary string, req UpgradeRe
 		return
 	}
 	a.setProgress(ctx, UpInstalling, "")
+	a.prepareTrial(info.Trellis)
 	if err := a.sys.Flash(path); err != nil {
+		a.cancelTrial()
 		fail("sysupgrade: " + err.Error())
 	}
 }

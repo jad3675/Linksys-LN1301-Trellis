@@ -65,6 +65,7 @@ define Package/trellis/install
 	$(INSTALL_DIR) $(1)/etc/init.d $(1)/etc/uci-defaults $(1)/etc/rc.wps $(1)/lib/upgrade/keep.d
 	$(INSTALL_DIR) $(1)/usr/libexec $(1)/usr/share/snmp/mibs
 	$(INSTALL_BIN) ./files/trellis-snmp $(1)/usr/libexec/trellis-snmp
+	$(INSTALL_BIN) ./files/trellis-slot $(1)/usr/libexec/trellis-slot
 	$(INSTALL_DATA) $(PKG_BUILD_DIR)/mibs/TRELLIS-MIB.txt $(1)/usr/share/snmp/mibs/
 	$(INSTALL_BIN) ./files/trellis.init $(1)/etc/init.d/trellis
 	$(INSTALL_BIN) ./files/trellis.uci-defaults $(1)/etc/uci-defaults/90-trellis

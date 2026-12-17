@@ -211,6 +211,45 @@ data class Slot(
 @Serializable
 data class SlotSwitch(val slot: Int, val force: Boolean = false)
 
+/** A node-to-node speed test. */
+@Serializable
+data class LinkResult(
+    val at: String = "",
+    val from: String = "",
+    val to: String = "",
+    @SerialName("from_name") val fromName: String = "",
+    @SerialName("to_name") val toName: String = "",
+    @SerialName("down_mbps") val downMbps: Double = 0.0,
+    @SerialName("up_mbps") val upMbps: Double = 0.0,
+    @SerialName("idle_ms") val idleMs: Double = 0.0,
+    @SerialName("down_ms") val downMs: Double = 0.0,
+    @SerialName("up_ms") val upMs: Double = 0.0,
+    val path: String = "",
+    val error: String = "",
+)
+
+@Serializable
+data class LinkResults(val results: List<LinkResult> = emptyList())
+
+@Serializable
+data class LinkTestRequest(val from: String, val to: String)
+
+@Serializable
+data class SpeedNode(val id: String = "", val name: String = "", val ip: String = "", val token: String = "")
+
+/** Where this phone can run the Wi-Fi test. */
+@Serializable
+data class DeviceSpeed(
+    val node: String = "",
+    val mac: String = "",
+    val band: String = "",
+    val signal: Int = 0,
+    val wired: Boolean = false,
+    val nodes: List<SpeedNode> = emptyList(),
+    val mesh: LinkResult? = null,
+    val port: Int = 80,
+)
+
 @Serializable
 data class NeighborView(
     val mac: String = "",

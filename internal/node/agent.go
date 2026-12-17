@@ -228,6 +228,7 @@ type Agent struct {
 	started  time.Time      // when Run began
 	slots    slotState
 	devs     devState
+	speed    speedState
 	// recovering is set while the primary fetches a newer configuration
 	// from a member after its own firmware fell back.
 	recovering bool

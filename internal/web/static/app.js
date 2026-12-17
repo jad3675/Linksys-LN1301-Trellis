@@ -472,7 +472,91 @@ function nodesTab() {
     h('div', { class: 'heading' },
       h('h2', {}, `Nodes (${v.nodes.length})`, h('span', { class: 'muted small' }, ` · config v${v.cluster.version}`)),
       diagButton('all', 'Download logs from all nodes', renderPrimary)),
-    h('div', { class: 'grid' }, v.nodes.map(nodeCard)));
+    h('div', { class: 'grid' }, v.nodes.map(nodeCard)),
+    meshSpeedPanel());
+}
+
+// ------------------------------------------------------------------ speed tests
+
+async function loadSpeed() {
+  try { state.speed = (await api('GET', '/api/speedtest')).results; } catch (e) { state.speed = null; }
+}
+
+const mbps = (v) => (v >= 100 ? Math.round(v) : v.toFixed(1));
+
+// Node-to-node throughput and latency over the mesh, one pair at a time.
+function meshSpeedPanel() {
+  const v = state.view;
+  const sp = state.speedRun || {};
+  const primary = v.nodes.find((n) => n.primary) || v.nodes[0];
+  const sel = (key, def) => h('select', { onchange: (e) => { state.speedPick = { ...(state.speedPick || {}), [key]: e.target.value }; } },
+    v.nodes.map((n) => h('option', { value: n.id, selected: ((state.speedPick || {})[key] || def) === n.id }, n.name)));
+  const others = v.nodes.filter((n) => n.id !== primary.id && n.online);
+  const from = sel('from', (others[0] || primary).id), to = sel('to', primary.id);
+  const run = async (pairs) => {
+    state.speedRun = { busy: true, left: pairs.length };
+    renderPrimary();
+    for (const [f, t] of pairs) {
+      try { await api('POST', '/api/speedtest', { from: f, to: t }); } catch (e) { toast(e.message); }
+      state.speedRun.left--;
+      await loadSpeed();
+      renderPrimary();
+    }
+    state.speedRun = {};
+    renderPrimary();
+  };
+  const rows = (state.speed || []).map((r) => h('tr', {},
+    h('td', { class: 'small muted nowrap' }, new Date(r.at).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })),
+    h('td', {}, `${r.from_name} → ${r.to_name}`, r.path ? h('div', { class: 'small muted' }, r.path) : null),
+    r.error ? h('td', { class: 'error small', colspan: 3 }, r.error) : [
+      h('td', { class: 'nowrap' }, `${mbps(r.down_mbps)} / ${mbps(r.up_mbps)}`),
+      h('td', { class: 'nowrap' }, `${r.idle_ms.toFixed(1)} ms`),
+      h('td', { class: 'nowrap' }, `${r.down_ms.toFixed(1)} / ${r.up_ms.toFixed(1)} ms`)]));
+  return h('div', { class: 'panel' },
+    h('h3', {}, 'Mesh speed'),
+    h('p', { class: 'muted small' }, 'Measures the path between two nodes: the first pulls from and pushes to the second for 8 seconds each way while timing small requests. ' +
+      'Wi-Fi clients on a node share what its path to the wired node can carry. One test at a time; it briefly loads the mesh.'),
+    h('div', { class: 'toolbar' }, from, h('span', {}, '→'), to,
+      h('button', {
+        class: 'primary', disabled: sp.busy,
+        onclick: () => {
+          const p = state.speedPick || {};
+          run([[p.from || from.value, p.to || to.value]]);
+        },
+      }, 'Test'),
+      h('button', { disabled: sp.busy || !others.length, onclick: () => run(others.map((n) => [n.id, primary.id])) }, `Test every node to ${primary.name}`),
+      sp.busy ? h('span', { class: 'muted small' }, `Testing… ${sp.left} left, about 20 s each`) : null),
+    rows.length ? h('div', { class: 'scroll' }, h('table', { class: 'data' },
+      h('thead', {}, h('tr', {}, h('th', {}, 'When'), h('th', {}, 'Path'), h('th', {}, 'Mbit/s down / up'), h('th', {}, 'Idle'), h('th', {}, 'Busy down / up'))),
+      h('tbody', {}, rows)))
+      : h('p', { class: 'muted small' }, 'No tests yet.'));
+}
+
+// Test this device's Wi-Fi: the primary works out which node it is on and
+// hands out a pass; the test runs in a new tab against that node directly.
+async function testThisDevice() {
+  let d;
+  try { d = await api('POST', '/api/speedtest/device'); } catch (e) { toast(e.message); return; }
+  state.deviceSpeed = d;
+  renderPrimary();
+}
+
+function deviceSpeedPanel() {
+  const d = state.deviceSpeed;
+  if (!d) return null;
+  const link = (n) => `http://${n.ip}${d.port && d.port !== 80 ? `:${d.port}` : ''}/speedtest?k=${encodeURIComponent(n.token)}&n=${encodeURIComponent(n.name)}`;
+  const on = d.nodes.find((n) => n.id === d.node);
+  let where;
+  if (on && !d.wired) where = `This device is on ${on.name}${d.band ? ` (${bandName(d.band)}${d.signal ? `, ${d.signal} dBm` : ''})` : ''}.`;
+  else if (d.wired) where = 'This device is wired, so there is no Wi-Fi link to test. You can still test against a node.';
+  else where = 'Could not tell which node this device is on (it may not have sent any traffic Trellis has seen yet). Pick the nearest one.';
+  return h('div', { class: 'panel' },
+    h('h3', {}, 'Test this device'),
+    h('p', {}, where),
+    d.mesh ? h('p', { class: 'small muted' }, `For comparison, the last mesh test from that node: ${mbps(d.mesh.down_mbps)} / ${mbps(d.mesh.up_mbps)} Mbit/s (${d.mesh.from_name} → ${d.mesh.to_name}).`) : null,
+    h('div', { class: 'btns' }, d.nodes.map((n) => h('a', { class: 'button' + (n.id === d.node ? ' primary' : ''), href: link(n), target: '_blank', rel: 'noopener' }, `Test with ${n.name}`))),
+    h('p', { class: 'muted small' }, 'Opens in a new tab, served over plain HTTP by the node itself so nothing but the Wi-Fi link is measured. The pass in the link lasts 15 minutes.'),
+    h('div', { class: 'btns' }, h('button', { onclick: () => { state.deviceSpeed = null; renderPrimary(); } }, 'Close')));
 }
 
 function editNode(n) {
@@ -656,9 +740,10 @@ function openTab(t) {
   state.dirty = false;
   renderPrimary();
   // Load the tab's data now rather than at the next tick.
-  if (t === 'clients' || t === 'graphs' || t === 'events' || t === 'overview' || t === 'firmware' || t === 'radio' || t === 'alerts' || t === 'settings') {
+  if (t === 'clients' || t === 'graphs' || t === 'events' || t === 'overview' || t === 'firmware' || t === 'radio' || t === 'alerts' || t === 'settings' || t === 'nodes') {
     (async () => {
       try {
+        if (t === 'nodes') await loadSpeed();
         if (t === 'alerts') { state.alertEdit = null; await loadAlerts(); }
         if (t === 'settings') await loadHistory();
         if (t === 'clients') { state.clients = await api('GET', '/api/clients'); await Promise.all([loadClientDetail(), loadDevices()]); }
@@ -1167,11 +1252,13 @@ function clientsTab() {
   const roams = (data.roams || []).slice(0, 30);
   const who = (mac) => { const c = data.clients.find((x) => x.mac === mac); return c && c.hostname ? `${c.hostname} (${mac})` : mac; };
   return h('div', {},
+    deviceSpeedPanel(),
     clientDetailPanel(),
     h('div', { class: 'toolbar' }, filter,
       h('span', { class: 'seg' }, [['all', 'All'], ['wifi', 'Wi-Fi'], ['wired', 'Wired']].map(([k, label]) =>
         h('button', { class: kind === k ? 'on' : '', onclick: () => { state.clientKind = k; renderPrimary(); } }, label))),
-      h('span', { class: 'muted small' }, `${rows.length} of ${data.clients.length} clients`)),
+      h('span', { class: 'muted small' }, `${rows.length} of ${data.clients.length} clients`),
+      h('button', { onclick: testThisDevice }, 'Test this device')),
     h('div', { class: 'panel scroll' }, h('table', { class: 'data' }, h('thead', {}, head), h('tbody', {}, body)),
       rows.length ? null : h('p', { class: 'muted small' }, 'No clients.')),
     h('p', { class: 'muted small' }, 'IP addresses and names are learned from each client\'s own ARP and DHCP traffic, so a client may show no IP until it renews or talks to the network. PHY rate is towards / from the client. Airtime per MB is how long the radio spent on the client for each megabyte moved since it connected: slow, distant clients cost everyone else airtime. Click a client for its history. Wired devices are those on a node\'s edge ports (ports leading to neither your router nor another node); a device behind a switch shared with another node is not listed. Wired traffic is not counted per device; see the node\'s graphs for port totals.'),

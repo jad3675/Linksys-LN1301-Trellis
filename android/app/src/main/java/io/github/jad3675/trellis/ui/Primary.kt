@@ -131,7 +131,7 @@ fun PrimaryScreen(view: DashboardView, state: UiState, vm: AppViewModel, snackba
                 Tab.Clients -> ClientsTab(state.clients, vm, state.devices)
                 Tab.Radios -> RadiosTab(state.wifi, vm)
                 Tab.Alerts -> AlertsTab(state.alerts, vm)
-                Tab.Nodes -> NodesTab(view, vm, state.diag)
+                Tab.Nodes -> NodesTab(view, vm, state.diag, state.speed, state.speedLeft)
                 Tab.Graphs -> GraphsTab(view, state, vm)
                 Tab.More -> MoreTab(vm)
                 Tab.Events -> EventsTab(state.events)
@@ -144,6 +144,7 @@ fun PrimaryScreen(view: DashboardView, state: UiState, vm: AppViewModel, snackba
             }
         }
         state.pendingRestore?.let { p -> RestoreDialog(p, vm) }
+        state.deviceSpeed?.let { d -> DeviceSpeedDialog(d, vm::closeDeviceSpeed) }
         state.clientMac?.let { mac ->
             ClientSheet(mac, state.clientDetail, state.deviceHist, state.clientGone, { id -> view.nodes.find { it.id == id }?.name ?: id.take(8) }, vm::closeClient)
         }
@@ -153,7 +154,10 @@ fun PrimaryScreen(view: DashboardView, state: UiState, vm: AppViewModel, snackba
 // ------------------------------------------------------------------ nodes
 
 @Composable
-private fun NodesTab(view: DashboardView, vm: AppViewModel, diagBusy: String?) {
+private fun NodesTab(
+    view: DashboardView, vm: AppViewModel, diagBusy: String?,
+    speed: List<io.github.jad3675.trellis.net.LinkResult>? = null, speedLeft: Int = 0,
+) {
     var editing by remember { mutableStateOf<NodeView?>(null) }
     var confirm by remember { mutableStateOf<Pair<String, () -> Unit>?>(null) }
     LazyColumn(contentPadding = PaddingValues(12.dp)) {
@@ -201,6 +205,7 @@ private fun NodesTab(view: DashboardView, vm: AppViewModel, diagBusy: String?) {
                 logs = { DiagButton(n.id, n.name, "Logs", diagBusy, vm::saveDiag) },
             )
         }
+        item { MeshSpeedCard(view, speed, speedLeft, vm::testLinks) }
     }
     editing?.let { n -> EditNodeDialog(n, onSave = { vm.updateNode(n.id, it) }) { editing = null } }
     confirm?.let { (text, action) -> Confirm("Are you sure?", text, "Yes", action) { confirm = null } }

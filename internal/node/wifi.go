@@ -41,8 +41,16 @@ const (
 	nrRefresh         = 10 * time.Minute // re-apply neighbour lists (hostapd restarts lose them)
 	radarMemory       = 7 * 24 * time.Hour
 	radarRepeat       = 6 * time.Hour
-	nightlyWindow     = 30 * time.Minute
-	wifiFile          = "wifi.json"
+	// radarConfirm is how long a DFS radio must stay off its configured
+	// channel, on a node running the current config, before it counts as
+	// radar: longer than a restart plus the 60 s channel availability check.
+	radarConfirm = 3 * time.Minute
+	// radarFormat marks radar history recorded with the confirmation rule;
+	// 0.7.0 recorded false hits during channel moves and its history is
+	// discarded.
+	radarFormat   = 2
+	nightlyWindow = 30 * time.Minute
+	wifiFile      = "wifi.json"
 )
 
 // RadioScan is one radio's survey on one node.
@@ -98,6 +106,7 @@ type wifiSaved struct {
 	Backhaul *wifi.BackhaulAdvice         `json:"backhaul,omitempty"`
 	Radar    map[string]map[int]time.Time `json:"radar,omitempty"`   // node -> channel -> when
 	Nightly  string                       `json:"nightly,omitempty"` // date of the last nightly survey
+	RadarV   int                          `json:"radar_v,omitempty"`
 	LastRun  time.Time                    `json:"last_run,omitempty"`
 }
 
@@ -118,6 +127,7 @@ type wifiState struct {
 	saved    wifiSaved
 	acked    map[string]string // node -> survey id received
 	radarLog map[string]time.Time
+	offSince map[string]time.Time // node|band -> first seen off its DFS channel
 
 	// every node
 	nr       map[string]nrDone
@@ -133,6 +143,7 @@ func (a *Agent) wifiInitLocked() {
 		w.cmds = map[string][]wifi.Command{}
 		w.acked = map[string]string{}
 		w.radarLog = map[string]time.Time{}
+		w.offSince = map[string]time.Time{}
 	}
 	if !w.loaded {
 		w.loaded = true
@@ -142,8 +153,9 @@ func (a *Agent) wifiInitLocked() {
 		if w.saved.Results == nil {
 			w.saved.Results = map[string]*NodeScan{}
 		}
-		if w.saved.Radar == nil {
+		if w.saved.Radar == nil || w.saved.RadarV < radarFormat {
 			w.saved.Radar = map[string]map[int]time.Time{}
+			w.saved.RadarV = radarFormat
 		}
 	}
 }
@@ -291,15 +303,30 @@ func (a *Agent) wifiStepLocked(now time.Time, statuses map[string]*platform.Stat
 		w.nbrs = nil
 	}
 
-	// Radar: a DFS radio found off its configured channel was moved by a
-	// radar detection.
+	// Radar: a DFS radio that stays off its configured channel, on a node
+	// that has applied the current config, was moved by a radar detection.
+	// Right after a channel change the radio is still on its old channel or
+	// listening for radar, which is not a hit.
+	applied := map[string]uint64{a.id.ID: a.appliedVer}
+	for id, r := range a.reports {
+		applied[id] = r.AppliedVersion
+	}
+	offNow := map[string]bool{}
 	for id, st := range statuses {
 		for _, ir := range st.Ifaces {
 			if ir.Role != "ap" || ir.Band != config.Band5G || ir.Channel == 0 {
 				continue
 			}
 			want := configuredChannel(c, id, ir.Band)
-			if want == 0 || ir.Channel == want || !wifi.DFS(wifi.Band5G, want) {
+			if want == 0 || ir.Channel == want || !wifi.DFS(wifi.Band5G, want) || applied[id] < c.Version {
+				continue
+			}
+			k := id + "|" + ir.Band
+			offNow[k] = true
+			if w.offSince[k].IsZero() {
+				w.offSince[k] = now
+			}
+			if now.Sub(w.offSince[k]) < radarConfirm {
 				continue
 			}
 			if w.saved.Radar[id] == nil {
@@ -312,6 +339,11 @@ func (a *Agent) wifiStepLocked(now time.Time, statuses map[string]*platform.Stat
 				a.eventLocked(Event{Kind: EvRadar, Node: id, Detail: fmt.Sprintf("radar on channel %d; the radio moved to %d", want, ir.Channel)})
 				a.wifiSaveLocked()
 			}
+		}
+	}
+	for k := range w.offSince {
+		if !offNow[k] {
+			delete(w.offSince, k)
 		}
 	}
 	for id, m := range w.saved.Radar {

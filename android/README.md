@@ -20,6 +20,15 @@ the web UI does:
   per-target events, a test send and each target's delivery status.
 - **Settings** also holds the configuration history: what changed and by
   whom, restore with a preview, export and import.
+- **Nodes** shows each node's two firmware slots (which runs, which is on
+  trial, which did not come up) with a button to boot the other, and a
+  **Mesh speed** card that tests the path between two nodes, or every node
+  to the primary.
+- **Clients**: a client's sheet shows its last two weeks (signal by hour,
+  coloured by node, and every connect, drop, roam and steering request);
+  **Recently seen** lists devices not connected now; **Test this phone**
+  opens the node's own Wi-Fi test page in the browser. Each network has a
+  fast roaming (802.11r) switch.
 - **More**: Events, Wi-Fi networks, network settings, SNMP (v3, v2c, trap
   targets and a test trap), Firmware (upload an image, roll it out across the
   mesh, watch progress, stop after the current node), Diagnostics (download
@@ -32,7 +41,8 @@ A member node shows its own status and last-hour graphs, plus promote and leave.
 
 Clients, graphs, events and SNMP need nodes on 0.2.0 or newer; wired clients
 and firmware rollout need 0.3.0; Radios needs 0.7.0; alerts, history and
-transmit power need 0.8.0.
+transmit power need 0.8.0; firmware slots, speed tests, device history and
+the per-network fast roaming switch need 0.9.0.
 
 | | | | |
 |---|---|---|---|

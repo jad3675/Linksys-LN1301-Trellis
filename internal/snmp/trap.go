@@ -30,6 +30,7 @@ var notifyNum = map[string]uint32{
 	node.EvRadar:             9,
 	node.EvPlanApplied:       10,
 	node.EvConfigRestored:    11,
+	node.EvFirmwareFallback:  12,
 }
 
 // engineTimeBase makes snmpEngineTime a function of wall-clock time. All

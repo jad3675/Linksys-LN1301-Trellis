@@ -183,6 +183,8 @@ items[-1]['triggers'] = [
               'Channel or transmit power changes from a radio plan were applied (by the admin or after a nightly survey). The trap text lists them. Acknowledge to close.', 'network', 'radio-plan'),
     trap_trig('Trellis: Configuration restored (trap)', 'trellisConfigRestored|4747[.]0[.]11[^0-9]', None, 'WARNING',
               'An earlier configuration version, or an exported configuration, was restored. Acknowledge to close.', 'network', 'config-restore'),
+    trap_trig('Trellis: Firmware fell back on {NODE} (trap)', 'trellisFirmwareFallback|4747[.]0[.]12[^0-9]', None, 'HIGH',
+              'New firmware did not come up on the node (it could not rejoin in time, or did not boot), and the node went back to its previous firmware. The trap text names both versions. Check the node\'s logs before trying that firmware again. Acknowledge to close.', 'node', name_tag),
 ]
 
 # ------------------------------------------------------------------ tables
@@ -431,7 +433,7 @@ template = {
         'Link this template to every node, polled at its own address. Also link "Linux by SNMP" for CPU, memory, '
         'storage and interface counters. The primary additionally reports every node (cluster node discovery) and '
         'sends notifications (Trellis notifications item); configure snmptrapd as shown in the Trellis SNMP settings.'),
-    'vendor': {'name': 'Trellis', 'version': '7.0-3'},
+    'vendor': {'name': 'Trellis', 'version': '7.0-4'},
     'groups': [{'name': 'Templates/Network devices'}],
     'items': items,
     'discovery_rules': [radio, link, client, wired, cluster],

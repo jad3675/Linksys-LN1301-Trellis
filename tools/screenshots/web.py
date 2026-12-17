@@ -52,7 +52,18 @@ wifi={"settings":{"steer":"","survey_at":"03:30","tz":"America/New_York","auto_a
    {"level":"warn","title":"2 sticky clients","detail":"Holding on to a distant node at weak signal: Pixel-9, living-room-tv. Steering is in observe mode.","action":"clients"},
    {"level":"info","title":"living-room-tv is expensive on the air","detail":"863 ms of airtime per MB, 21× the typical client. Slow, distant clients use airtime everyone else on the radio waits for.","action":"client:08:00:00:00:00:04"},
    {"level":"info","title":"Radar moved LivingRoom off channel 60","detail":"The planner avoids that channel there for a week.","action":"node:"+ids["LivingRoom"]}]}
-def nd(n, primary=False): return {"id":ids[n],"name":n,"primary":primary,"self":primary,"online":True,"report":{"firmware":"0.7.0-r1","status":{"clients":[],"uptime":100}},"neighbors":[]}
+def slots(n):
+    s = [{"n":1,"version":"0.9.0-r1","active":True,"next":True},{"n":2,"version":"0.8.1-r1"}]
+    if n == "Upstairs":   # just upgraded, on probation
+        s = [{"n":1,"version":"0.8.1-r1"},{"n":2,"version":"0.9.0-r1","active":True,"next":True,"trial":True}]
+    if n == "Basement":   # 0.9.0 did not come up; back on 0.8.1
+        s = [{"n":1,"version":"0.8.1-r1","active":True,"next":True},{"n":2,"version":"0.9.0-r1","failed":True}]
+    out = {"current":[x["n"] for x in s if x.get("active")][0],"next":1,"recovery":True,"slots":s}
+    if n == "Upstairs": out["trial"] = "2:0.9.0-r1"
+    if n == "Basement": out["failed"] = "2:0.9.0-r1"
+    return out
+def nd(n, primary=False): return {"id":ids[n],"name":n,"primary":primary,"self":primary,"online":True,
+    "report":{"firmware":"0.9.0-r1" if n!="Basement" else "0.8.1-r1","slots":slots(n),"status":{"clients":[],"uptime":100,"ipv4":["192.168.88.%d"%(20+names.index(n))]}},"neighbors":[]}
 view={"self":ids["Main"],"adopt_left":0,"pending":[],"staging":False,"cluster":{"name":"Home","version":19,"ssids":[],"nodes":[],"snmp":{},"radios":{},"backhaul":{}},"nodes":[nd(n,n=="Main") for n in names]}
 info={"node":ids["Main"],"name":"Main","role":"primary","network":"Home","version":19,"primary":ids["Main"]}
 cl=lambda mac,host,node,band,sig,cost,sticky=False,target=None: {"mac":mac,"ifname":"x","ssid":"Home","band":band,"signal":sig,"tx_rate":27,"rx_rate":1,"tx_bytes":1,"rx_bytes":1,"tx_bps":12000,"rx_bps":800,"connected":3000,"inactive":10,"hostname":host,"node":ids[node],"node_name":node,"roams":1,"air_cost":cost,
@@ -76,6 +87,39 @@ history={"versions":[
  {"version":23,"at":iso(now-dt.timedelta(days=2)),"source":"adoption","changes":["nodes: added LivingRoom"]},
  {"version":22,"at":iso(now-dt.timedelta(days=3)),"source":"admin","changes":["ssids[Home] › key: changed","ssids[Home] › bands: [2g, 5g] → [2g]","ssids: added Guest","ssids[Guest] › vlan: (none) → 30","roaming: off → on"]},
  {"version":21,"at":"0001-01-01T00:00:00Z","source":"system","changes":[]}]}
+# Two weeks of a phone that lives on Main and Upstairs, with a bad evening.
+import random
+random.seed(4)
+hours=[]
+for i in range(14*24):
+    t=int((now-dt.timedelta(hours=14*24-i)).timestamp())//3600*3600
+    hod=dt.datetime.fromtimestamp(t).hour
+    if hod in (2,3,4,5): continue          # asleep, phone off Wi-Fi
+    up = hod >= 21 or hod < 2
+    avg = (-58 if up else -66) + random.randint(-4,4)
+    hours.append({"t":t,"node":ids["Upstairs" if up else "Main"],"band":"5g","n":300,"sig_sum":avg*300,"sig_min":avg-9,"sig_max":avg+6,"avg":avg,
+                  "rx":random.randint(10,90)*2**20,"tx":random.randint(50,900)*2**20,"roams":1 if hod in (21,8) else 0,"drops":3 if (i//24==11 and hod==20) else 0})
+devdetail={"mac":"b6:00:00:00:00:01","name":"Pixel-9","connected":True,"last":iso(now),"node":ids["Main"],"node_name":"Main","ft":True,"roams_24h":2,"drops_1h":0,"drops_24h":0,
+  "first":iso(now-dt.timedelta(days=14)),"hours":hours,"nodes":{ids[n]:n for n in names},
+  "events":[{"at":iso(now-dt.timedelta(minutes=12)),"kind":"roam","node":ids["Main"],"band":"5g","from":ids["Upstairs"],"signal":-61,"ft":True},
+            {"at":iso(now-dt.timedelta(minutes=40)),"kind":"steer","node":ids["Main"],"band":"5g","detail":"asked to move to Upstairs: it did"},
+            {"at":iso(now-dt.timedelta(hours=3)),"kind":"band","node":ids["Main"],"band":"5g","from_band":"2g","signal":-63},
+            {"at":iso(now-dt.timedelta(hours=9)),"kind":"connect","node":ids["Main"],"band":"2g","signal":-70,"ft":True},
+            {"at":iso(now-dt.timedelta(hours=15)),"kind":"disconnect","node":ids["Upstairs"],"band":"5g","signal":-68},
+            {"at":iso(now-dt.timedelta(days=3,hours=4)),"kind":"reconnect","node":ids["Main"],"band":"5g","gap":14},
+            {"at":iso(now-dt.timedelta(days=3,hours=4,minutes=20)),"kind":"reconnect","node":ids["Main"],"band":"5g","gap":9}]}
+devices={"usage":{"devices":23,"bytes":61*1024,"oldest":iso(now-dt.timedelta(days=14)),"limit":2<<20,"days":14},"devices":[
+  {"mac":"b6:00:00:00:00:01","name":"Pixel-9","connected":True,"last":iso(now),"node_name":"Main","roams_24h":2},
+  {"mac":"5a:00:00:00:00:07","name":"kindle","connected":False,"last":iso(now-dt.timedelta(hours=6)),"node_name":"Bedroom"},
+  {"mac":"3e:00:00:00:00:08","name":"ring-doorbell","connected":False,"last":iso(now-dt.timedelta(minutes=35)),"node_name":"LivingRoom","drops_24h":7},
+  {"mac":"72:00:00:00:00:09","name":"","connected":False,"last":iso(now-dt.timedelta(days=4)),"node_name":"Office"}]}
+speed={"results":[
+  {"at":iso(now-dt.timedelta(minutes=3)),"from":ids["Bedroom"],"to":ids["Main"],"from_name":"Bedroom","to_name":"Main","down_mbps":412.6,"up_mbps":388.1,"idle_ms":1.9,"down_ms":6.8,"up_ms":7.4,"path":"through other nodes"},
+  {"at":iso(now-dt.timedelta(minutes=4)),"from":ids["Upstairs"],"to":ids["Main"],"from_name":"Upstairs","to_name":"Main","down_mbps":871.3,"up_mbps":842.0,"idle_ms":1.1,"down_ms":3.2,"up_ms":3.6,"path":"direct mesh link, -48 dBm, 98% delivery"},
+  {"at":iso(now-dt.timedelta(minutes=5)),"from":ids["Basement"],"to":ids["Main"],"from_name":"Basement","to_name":"Main","down_mbps":238.4,"up_mbps":201.7,"idle_ms":2.4,"down_ms":11.9,"up_ms":14.2,"path":"direct mesh link, -71 dBm, 82% delivery"},
+  {"at":iso(now-dt.timedelta(minutes=6)),"from":ids["Office"],"to":ids["Main"],"from_name":"Office","to_name":"Main","down_mbps":905.0,"up_mbps":889.4,"idle_ms":0.6,"down_ms":1.4,"up_ms":1.5,"path":"both wired"}]}
+devspeed={"node":ids["Main"],"mac":"b6:00:00:00:00:01","band":"5g","signal":-55,"port":80,"mesh":speed["results"][1],
+  "nodes":[{"id":ids[n],"name":n,"ip":"192.168.88.%d"%(20+names.index(n)),"token":"x"} for n in ["Main","Upstairs","Bedroom"]]}
 metrics={"start":iso(now-dt.timedelta(hours=1)),"step":10,"series":{"air.2g.busy":[8+(i%7) for i in range(360)],"air.5g.busy":[4+(i%3) for i in range(360)],"air.mesh.busy":[15+(i%9) for i in range(360)],"air.2g.other":[5+(i%4) for i in range(360)],"air.5g.other":[2]*360,"air.mesh.other":[7+(i%5) for i in range(360)]}}
 
 
@@ -95,7 +139,14 @@ async def run(base, shot, action, width=1180, dark=False):
         pg.on("pageerror", lambda e: errs.append(str(e)))
         async def route(r):
             path = r.request.url.split("://", 1)[1].split("/", 1)[1]
+            if path.startswith("speedtest/ping"):
+                return await r.fulfill(status=204)
+            if path.startswith("speedtest/down"):
+                return await r.fulfill(body=b"\0" * (4 << 20))
+            if path.startswith("speedtest/up"):
+                return await r.fulfill(json={"bytes": 4 << 20})
             for pre, val in [("api/alerts", alerts), ("api/history", history), ("api/info", info), ("api/view", view), ("api/wifi", wifi), ("api/clients/", detail), ("api/clients", clients),
+                             ("api/devices/", devdetail), ("api/devices", devices), ("api/speedtest/device", devspeed), ("api/speedtest", speed),
                              ("api/metrics", metrics), ("api/events", {"events": [{"at": iso(now), "kind": "survey_done", "detail": "2 radios to move"}]})]:
                 if path.startswith(pre):
                     return await r.fulfill(json=val)
@@ -126,6 +177,20 @@ async def alertstab(pg):
 async def alertedit(pg):
     await pg.click("button[data-tab=alerts]"); await pg.wait_for_timeout(700)
     await pg.click("text=Edit >> nth=0"); await pg.wait_for_timeout(400)
+async def nodes(pg):
+    await pg.click("button[data-tab=nodes]"); await pg.wait_for_timeout(900)
+async def devtest(pg):
+    await pg.click("button[data-tab=clients]"); await pg.wait_for_timeout(700)
+    await pg.click("text=Test this device"); await pg.wait_for_timeout(500)
+async def speedpage(pg):
+    await pg.goto(pg.url.split("#")[0].rstrip("/") + "/speedtest.html?k=x&n=Main"); await pg.wait_for_timeout(400)
+    # The mock answers instantly, so show a measured result instead of
+    # localhost numbers.
+    await pg.evaluate("""() => { const set = (id, v) => { document.getElementById(id).textContent = v; };
+        set('down', '612'); set('up', '298'); set('idle', '3.1'); set('busy', '18.4');
+        document.getElementById('prog').style.width = '100%';
+        set('status', 'Done. Download 612, upload 298 Mbit/s with Main.'); document.getElementById('go').textContent = 'Run again'; }""")
+    await pg.wait_for_timeout(400)
 async def settings(pg):
     await pg.click("button[data-tab=settings]"); await pg.wait_for_timeout(900)
 
@@ -143,12 +208,20 @@ def main():
     base = serve()
     for shot, act, w, dark in [("radio.png", radio, 1180, False), ("client.png", client, 1180, False), ("graphs.png", graphs, 1180, False),
                                ("overview.png", overview, 1180, False), ("radio-dark.png", radio, 420, True),
-                               ("alerts.png", alertstab, 1180, False), ("alertedit.png", alertedit, 1180, False), ("settings.png", settings, 1180, False)]:
+                               ("alerts.png", alertstab, 1180, False), ("alertedit.png", alertedit, 1180, False), ("settings.png", settings, 1180, False),
+                               ("nodes.png", nodes, 1180, False), ("devtest.png", devtest, 1180, False), ("speedpage.png", speedpage, 420, False)]:
         asyncio.run(run(base, shot, act, w, dark))
     h = Image.open(TMP / "radio.png").size[1]
     save("radio.png", "web-radios.png", (0, 0, 1180, 2050))
     save("radio.png", "web-radios-steering.png", (0, max(0, h - 1550), 1180, h))
     save("client.png", "web-client.png", (0, 60, 1180, 760))
+    hc = Image.open(TMP / "client.png").size[1]
+    save("client.png", "web-device-history.png", (0, 490, 1180, min(hc, 1010)))
+    hn = Image.open(TMP / "nodes.png").size[1]
+    save("nodes.png", "web-mesh-speed.png", (0, max(0, hn - 520), 1180, hn))
+    save("nodes.png", "web-slots.png", (0, 60, 1180, 1250))
+    save("devtest.png", "web-device-test.png", (0, 60, 1180, 400))
+    save("speedpage.png", "web-speedtest-page.png", width=420)
     save("graphs.png", "web-airtime.png")
     save("overview.png", "web-overview-insights.png", (0, 0, 1180, 505))
     save("radio-dark.png", "web-radios-phone-dark.png", (0, 0, 10000, 2600), width=420)

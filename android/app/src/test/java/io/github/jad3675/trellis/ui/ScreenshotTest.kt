@@ -159,6 +159,62 @@ class ScreenshotTest {
         captureScreenRoboImage("build/outputs/roborazzi/24-restore.png")
     }
 
+    // Firmware slots, mesh speed, device history (0.9.0).
+    private fun viewSlots(): DashboardView {
+        val v = view2()
+        fun slots(trial: Boolean, failed: Boolean) = io.github.jad3675.trellis.net.SlotInfo(
+            current = if (trial) 2 else 1, next = if (trial) 2 else 1, recovery = true,
+            trial = if (trial) "2:0.9.0-r1" else "", failed = if (failed) "2:0.9.0-r1" else "",
+            slots = listOf(
+                io.github.jad3675.trellis.net.Slot(1, if (trial || failed) "0.8.1-r1" else "0.9.0-r1", active = !trial, next = !trial),
+                io.github.jad3675.trellis.net.Slot(2, if (trial || failed) "0.9.0-r1" else "0.8.1-r1", active = trial, next = trial, trial = trial, failed = failed),
+            ),
+        )
+        return v.copy(nodes = v.nodes.mapIndexed { i, n ->
+            n.copy(report = n.report?.copy(slots = slots(trial = i == 1, failed = i == 2)))
+        })
+    }
+    @Test fun slots() = primary(Tab.Nodes, "25-slots", viewSlots())
+    @Test fun meshSpeed() {
+        val r = TrellisJson.decodeFromString(io.github.jad3675.trellis.net.LinkResults.serializer(), res("speed.json")).results
+        rule.setContent {
+            TrellisTheme(false) {
+                androidx.compose.material3.Surface {
+                    androidx.compose.foundation.layout.Column(Modifier.verticalScroll(rememberScrollState()).padding(12.dp)) {
+                        MeshSpeedCard(view2(), r, 0) {}
+                    }
+                }
+            }
+        }
+        rule.onRoot().captureRoboImage("build/outputs/roborazzi/26-mesh-speed.png")
+    }
+    @Test fun deviceHistory() {
+        val d = TrellisJson.decodeFromString(ClientDetail.serializer(), res("client_rich.json"))
+        val hd = TrellisJson.decodeFromString(io.github.jad3675.trellis.net.DeviceDetail.serializer(), res("device_history.json"))
+        rule.setContent {
+            TrellisTheme(false) {
+                androidx.compose.material3.Surface {
+                    androidx.compose.foundation.layout.Column(Modifier.verticalScroll(rememberScrollState()).padding(12.dp)) {
+                        DeviceHistSection(hd.copy(mac = d.mac))
+                    }
+                }
+            }
+        }
+        rule.onRoot().captureRoboImage("build/outputs/roborazzi/27-device-history.png")
+    }
+    @Test fun recentlySeen() {
+        val dv = TrellisJson.decodeFromString(io.github.jad3675.trellis.net.DevicesView.serializer(), res("devices.json"))
+        val live = TrellisJson.decodeFromString(ClientList.serializer(), res("clients_rich.json"))
+        rule.setContent {
+            TrellisTheme(false) {
+                androidx.compose.material3.Surface {
+                    androidx.compose.foundation.layout.Column(Modifier.padding(12.dp)) { RecentDevices(dv, live) {} }
+                }
+            }
+        }
+        rule.onRoot().captureRoboImage("build/outputs/roborazzi/28-recently-seen.png")
+    }
+
     @Test fun diagnostics() = primary(Tab.Diagnostics, "15-diagnostics", view2(), UiState(tab = Tab.Diagnostics, diag = DIAG_ALL))
     @Test fun diagnosticsDark() = primary(Tab.Diagnostics, "d15-diagnostics", view2(), UiState(tab = Tab.Diagnostics), dark = true)
     @Test fun accountDark() = primary(Tab.Account, "d14-account", view2(), UiState(tab = Tab.Account, theme = ThemeMode.Dark), dark = true)

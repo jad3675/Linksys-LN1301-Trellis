@@ -1,0 +1,41 @@
+{
+ "usage": {
+  "devices": 23,
+  "bytes": 62464,
+  "oldest": "2026-12-03T23:31:45.722849+00:00",
+  "limit": 2097152,
+  "days": 14
+ },
+ "devices": [
+  {
+   "mac": "b6:00:00:00:00:01",
+   "name": "Pixel-9",
+   "connected": true,
+   "last": "2026-12-17T23:31:45.722849+00:00",
+   "node_name": "office",
+   "roams_24h": 2
+  },
+  {
+   "mac": "5a:00:00:00:00:07",
+   "name": "kindle",
+   "connected": false,
+   "last": "2026-12-17T17:31:45.722849+00:00",
+   "node_name": "garage"
+  },
+  {
+   "mac": "3e:00:00:00:00:08",
+   "name": "ring-doorbell",
+   "connected": false,
+   "last": "2026-12-17T22:56:45.722849+00:00",
+   "node_name": "LivingRoom",
+   "drops_24h": 7
+  },
+  {
+   "mac": "72:00:00:00:00:09",
+   "name": "",
+   "connected": false,
+   "last": "2026-12-13T23:31:45.722849+00:00",
+   "node_name": "upstairs"
+  }
+ ]
+}

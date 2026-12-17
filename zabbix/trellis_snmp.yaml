@@ -15,7 +15,7 @@ zabbix_export:
       Link this template to every node, polled at its own address. Also link "Linux by SNMP" for CPU, memory, storage and interface counters. The primary additionally reports every node (cluster node discovery) and sends notifications (Trellis notifications item); configure snmptrapd as shown in the Trellis SNMP settings.
     vendor:
       name: Trellis
-      version: 7.0-3
+      version: 7.0-4
     groups:
     - name: Templates/Network devices
     items:
@@ -398,6 +398,20 @@ zabbix_export:
         tags:
         - tag: network
           value: config-restore
+        - tag: scope
+          value: notice
+      - uuid: 0f80ac3e05b5418fac489d82ce18130f
+        expression: find(/Trellis mesh node by SNMP/snmptrap["trellis[A-Z]|4747[.]0[.][0-9]"],,"regexp","trellisFirmwareFallback|4747[.]0[.]12[^0-9]")=1
+        name: 'Trellis: Firmware fell back on (trap)'
+        event_name: 'Trellis: Firmware fell back on {{ITEM.VALUE}.regsub("(trellisNotifyNodeName|4747[.]1[.]6[.]1)[.]0[^\"]*\"([^\"]*)\"", "\2")} (trap)'
+        recovery_mode: NONE
+        type: MULTIPLE
+        priority: HIGH
+        description: New firmware did not come up on the node (it could not rejoin in time, or did not boot), and the node went back to its previous firmware. The trap text names both versions. Check the node's logs before trying that firmware again. Acknowledge to close.
+        manual_close: 'YES'
+        tags:
+        - tag: node
+          value: '{{ITEM.VALUE}.regsub("(trellisNotifyNodeName|4747[.]1[.]6[.]1)[.]0[^\"]*\"([^\"]*)\"", "\2")}'
         - tag: scope
           value: notice
     - uuid: 28fc91f490224956825fa7195c6aabfe

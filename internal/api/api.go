@@ -95,7 +95,15 @@ func (s *Server) routes(local bool) http.Handler {
 	mux.HandleFunc("POST /api/wifi/plan/apply", s.auth(s.wifiPlanApply))
 	mux.HandleFunc("DELETE /api/wifi/plan", s.auth(s.wifiPlanDismiss))
 	mux.HandleFunc("POST /api/wifi/backhaul/apply", s.auth(s.wifiBackhaulApply))
+	mux.HandleFunc("POST /api/wifi/power/reset", s.auth(s.wifiPowerReset))
 	mux.HandleFunc("GET /api/clients/{mac}", s.auth(s.clientDetail))
+	mux.HandleFunc("GET /api/history", s.auth(s.history))
+	mux.HandleFunc("GET /api/alerts", s.auth(s.alertsView))
+	mux.HandleFunc("PUT /api/alerts", s.auth(s.alertsSave))
+	mux.HandleFunc("POST /api/alerts/test", s.auth(s.alertsTest))
+	mux.HandleFunc("POST /api/history/{v}/restore", s.auth(s.restore))
+	mux.HandleFunc("GET /api/config/export", s.auth(s.export))
+	mux.HandleFunc("POST /api/config/import", s.auth(s.importConfig))
 	if local {
 		mux.HandleFunc("GET /api/snmp-data", s.snmpData)
 		mux.HandleFunc("POST /api/button", s.button)
@@ -208,9 +216,9 @@ func decode(r *http.Request, v any) error {
 func errCode(err error) int {
 	switch {
 	case errors.Is(err, node.ErrNotPrimary), errors.Is(err, node.ErrNotSeeking), errors.Is(err, node.ErrNotMember),
-		errors.Is(err, node.ErrSurveyRunning), errors.Is(err, node.ErrNoPlan), errors.Is(err, node.ErrNoAdvice):
+		errors.Is(err, node.ErrSurveyRunning), errors.Is(err, node.ErrNoPlan), errors.Is(err, node.ErrNoAdvice), errors.Is(err, node.ErrNoChange):
 		return http.StatusConflict
-	case errors.Is(err, node.ErrNoSuchNode), errors.Is(err, node.ErrNoHistory), errors.Is(err, node.ErrNoClient):
+	case errors.Is(err, node.ErrNoSuchNode), errors.Is(err, node.ErrNoHistory), errors.Is(err, node.ErrNoClient), errors.Is(err, node.ErrNoVersion):
 		return http.StatusNotFound
 	case errors.Is(err, node.ErrUnreachable):
 		return http.StatusBadGateway

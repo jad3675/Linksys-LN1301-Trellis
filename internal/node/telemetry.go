@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jad3675/Linksys-LN1301-Trellis/internal/alerts"
 	"github.com/jad3675/Linksys-LN1301-Trellis/internal/config"
 	"github.com/jad3675/Linksys-LN1301-Trellis/internal/platform"
 	"github.com/jad3675/Linksys-LN1301-Trellis/internal/render"
@@ -236,6 +237,14 @@ func (a *Agent) eventLocked(ev Event) {
 		who += " <-> " + ev.PeerName
 	}
 	a.logf("event %s: %s %s", ev.Kind, who, ev.Detail)
+	if a.alerts != nil && a.st.Cluster != nil && a.st.Role == RolePrimary {
+		a.alertsConfigureLocked()
+		name := ev.NodeName
+		if ev.PeerName != "" {
+			name += " ↔ " + ev.PeerName
+		}
+		a.alerts.Notify(alerts.Event{At: ev.At, Kind: ev.Kind, Node: ev.Node, NodeName: name, Detail: ev.Detail})
+	}
 	if a.opt.Notify != nil && a.st.Cluster != nil {
 		snmp := a.st.Cluster.SNMP
 		snmp.Sources = append([]string(nil), snmp.Sources...)

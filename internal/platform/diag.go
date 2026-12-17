@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/jad3675/Linksys-LN1301-Trellis/internal/config"
 	"os"
 	"regexp"
 	"sort"
@@ -204,14 +205,9 @@ func safeName(s string) string {
 // Redacted replaces a secret value.
 const Redacted = "<redacted>"
 
-// secretName matches option and field names whose values are secrets:
-// Wi-Fi and mesh keys, passwords and passphrases (including SNMP auth and
-// privacy passphrases), community strings, password hashes, tokens and
-// private keys.
-var secretName = regexp.MustCompile(`(?i)(^|_)(key[0-9]?|keys|psk|secret|token|community|hash|salt|r0kh|r1kh)$|pass|private`)
-
-// IsSecretName reports whether a UCI option or JSON field name holds a secret.
-func IsSecretName(name string) bool { return secretName.MatchString(name) }
+// IsSecretName reports whether a UCI option or JSON field name holds a
+// secret (see config.IsSecretName).
+func IsSecretName(name string) bool { return config.IsSecretName(name) }
 
 // The optional prefix covers uci batch scripts as well as `uci show`.
 var uciLine = regexp.MustCompile(`^((?:set |add_list )?[^.=\s]+\.[^.=\s]+\.([^.=\s]+))=(.*)$`)

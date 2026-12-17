@@ -79,6 +79,8 @@ type IfaceRadio struct {
 	Air  *Air     `json:"air,omitempty"`
 	Util *Util    `json:"util,omitempty"`
 	NR   *NREntry `json:"nr,omitempty"` // own 802.11k neighbour entry (APs)
+	// TxPower is the transmit power the driver reports, dBm.
+	TxPower float64 `json:"tx_power,omitempty"`
 }
 
 // Rate is a derived throughput.
@@ -392,6 +394,7 @@ func (p *Platform) stations(ifname string) []Station {
 var (
 	reIWChan  = regexp.MustCompile(`channel (\d+) \(\d+ MHz\)`)
 	reIWWidth = regexp.MustCompile(`width: (\d+) MHz`)
+	reIWTx    = regexp.MustCompile(`txpower ([\d.]+) dBm`)
 )
 
 func (p *Platform) ifaceRadio(ifname string) IfaceRadio {
@@ -411,6 +414,9 @@ func (p *Platform) ifaceRadio(ifname string) IfaceRadio {
 	}
 	if m := reIWWidth.FindStringSubmatch(out); m != nil {
 		ir.Width, _ = strconv.Atoi(m[1])
+	}
+	if m := reIWTx.FindStringSubmatch(out); m != nil {
+		ir.TxPower, _ = strconv.ParseFloat(m[1], 64)
 	}
 	return ir
 }

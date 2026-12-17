@@ -75,6 +75,7 @@ type RadioOut struct {
 	Role    string `json:"role"`    // "backhaul", "client" or "shared"
 	Channel string `json:"channel"` // a number or "auto"
 	Width   int    `json:"width"`
+	TxPower int    `json:"tx_power,omitempty"` // dBm cap; 0 = maximum
 }
 
 // Output is the batch plus facts the daemon uses for status reporting.
@@ -246,6 +247,23 @@ func tagPorts(ports []string, suffix string) []string {
 	return out
 }
 
+// txPower is a client radio's transmit power cap, or 0 for maximum. The
+// backhaul radio always runs at full power: the mesh needs the reach.
+func (r *renderer) txPower(rd *platform.Radio, p *radioPlan) int {
+	if rd.Name == p.backhaul.Name {
+		return 0
+	}
+	self, ok := r.in.Cluster.Node(r.in.SelfID)
+	if !ok {
+		return 0
+	}
+	v := self.TxPower(rd.Band)
+	if v > 0 && rd.MaxPower > 0 && v >= rd.MaxPower {
+		return 0 // at or above the maximum is the maximum
+	}
+	return v
+}
+
 // ---------------------------------------------------------------- radios
 
 type radioPlan struct {
@@ -359,7 +377,7 @@ func (r *renderer) planRadios() (*radioPlan, error) {
 				role = "shared"
 			}
 		}
-		r.out.Radios = append(r.out.Radios, RadioOut{Name: rd.Name, Band: rd.Band, Role: role, Channel: ch, Width: p.width[rd.Name]})
+		r.out.Radios = append(r.out.Radios, RadioOut{Name: rd.Name, Band: rd.Band, Role: role, Channel: ch, Width: p.width[rd.Name], TxPower: r.txPower(&rd, p)})
 	}
 	return p, nil
 }
@@ -456,6 +474,9 @@ func (r *renderer) wireless(plan *radioPlan) error {
 		}
 		b.Set("wireless", sec, "channel", ch)
 		b.Set("wireless", sec, "htmode", htmode(rd, plan.width[sec]))
+		if p := r.txPower(rd, plan); p > 0 {
+			b.Set("wireless", sec, "txpower", strconv.Itoa(p))
+		}
 	}
 
 	if in.Seeking {

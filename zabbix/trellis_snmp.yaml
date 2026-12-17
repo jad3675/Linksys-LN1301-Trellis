@@ -15,7 +15,7 @@ zabbix_export:
       Link this template to every node, polled at its own address. Also link "Linux by SNMP" for CPU, memory, storage and interface counters. The primary additionally reports every node (cluster node discovery) and sends notifications (Trellis notifications item); configure snmptrapd as shown in the Trellis SNMP settings.
     vendor:
       name: Trellis
-      version: 7.0-2
+      version: 7.0-3
     groups:
     - name: Templates/Network devices
     items:
@@ -261,6 +261,27 @@ zabbix_export:
       tags:
       - tag: component
         value: system
+    - uuid: 3714a1fa73cd4f589514533c3f49a3be
+      name: Sticky clients
+      type: SNMP_AGENT
+      snmp_oid: get[1.3.6.1.4.1.8072.9999.9999.4747.1.1.15.0]
+      key: trellis.clients.sticky
+      description: |-
+        MIB: TRELLIS-MIB
+        Wi-Fi clients holding on to a distant node at a weak signal for two minutes or more. Known on the primary only; 0 on members.
+      tags:
+      - tag: component
+        value: wireless
+      triggers:
+      - uuid: 5e75aa1e88c74a5998b04b14b5b8314f
+        expression: min(/Trellis mesh node by SNMP/trellis.clients.sticky,1h)>={$TRELLIS.STICKY.MAX}
+        name: 'Trellis: Sticky clients for over an hour'
+        opdata: 'Sticky: {ITEM.LASTVALUE1}'
+        priority: INFO
+        description: At least {$TRELLIS.STICKY.MAX} clients have been sticky for an hour. See Radios in the Trellis UI; turning client steering on may help.
+        tags:
+        - tag: scope
+          value: performance
     - uuid: 422d856bf0f240c0b07d2df3b70a2e68
       name: Trellis notifications
       type: SNMP_TRAP
@@ -337,6 +358,48 @@ zabbix_export:
           value: '{{ITEM.VALUE}.regsub("(trellisNotifyNodeName|4747[.]1[.]6[.]1)[.]0[^\"]*\"([^\"]*)\"", "\2")}'
         - tag: scope
           value: notice
+      - uuid: 8fbee1f365cc49aab5191d1843230c14
+        expression: find(/Trellis mesh node by SNMP/snmptrap["trellis[A-Z]|4747[.]0[.][0-9]"],,"regexp","trellisRadarDetected|4747[.]0[.]9[^0-9]")=1
+        name: 'Trellis: Radar moved off its channel (trap)'
+        event_name: 'Trellis: Radar moved {{ITEM.VALUE}.regsub("(trellisNotifyNodeName|4747[.]1[.]6[.]1)[.]0[^\"]*\"([^\"]*)\"", "\2")} off its channel (trap)'
+        recovery_mode: NONE
+        type: MULTIPLE
+        priority: INFO
+        description: A radio on a DFS channel moved away after detecting radar. The channel planner avoids that channel on that node for a week. Acknowledge to close.
+        manual_close: 'YES'
+        tags:
+        - tag: node
+          value: '{{ITEM.VALUE}.regsub("(trellisNotifyNodeName|4747[.]1[.]6[.]1)[.]0[^\"]*\"([^\"]*)\"", "\2")}'
+        - tag: scope
+          value: notice
+      - uuid: cb7d78bf72104fc28e0db58d14db672a
+        expression: find(/Trellis mesh node by SNMP/snmptrap["trellis[A-Z]|4747[.]0[.][0-9]"],,"regexp","trellisRadioPlanApplied|4747[.]0[.]10[^0-9]")=1
+        name: 'Trellis: Radio changes applied (trap)'
+        event_name: 'Trellis: Radio changes applied (trap)'
+        recovery_mode: NONE
+        type: MULTIPLE
+        priority: INFO
+        description: Channel or transmit power changes from a radio plan were applied (by the admin or after a nightly survey). The trap text lists them. Acknowledge to close.
+        manual_close: 'YES'
+        tags:
+        - tag: network
+          value: radio-plan
+        - tag: scope
+          value: notice
+      - uuid: b254a95cb53c4c3abfe5edc54765b114
+        expression: find(/Trellis mesh node by SNMP/snmptrap["trellis[A-Z]|4747[.]0[.][0-9]"],,"regexp","trellisConfigRestored|4747[.]0[.]11[^0-9]")=1
+        name: 'Trellis: Configuration restored (trap)'
+        event_name: 'Trellis: Configuration restored (trap)'
+        recovery_mode: NONE
+        type: MULTIPLE
+        priority: WARNING
+        description: An earlier configuration version, or an exported configuration, was restored. Acknowledge to close.
+        manual_close: 'YES'
+        tags:
+        - tag: network
+          value: config-restore
+        - tag: scope
+          value: notice
     - uuid: 28fc91f490224956825fa7195c6aabfe
       name: SNMP walk radios
       type: SNMP_AGENT
@@ -411,6 +474,91 @@ zabbix_export:
           parameters:
           - 1.3.6.1.4.1.8072.9999.9999.4747.1.2.1.10.{#SNMPINDEX}
           - '0'
+        master_item:
+          key: trellis.radio.walk
+        tags:
+        - tag: component
+          value: wireless
+        - tag: interface
+          value: '{#IFNAME}'
+      - uuid: 85481e76f48549feb5ff0098094cb184
+        name: 'Radio {#IFNAME} ({#SSID}): Airtime busy'
+        type: DEPENDENT
+        key: trellis.radio.busy[{#IFNAME}]
+        delay: '0'
+        value_type: FLOAT
+        units: '%'
+        description: |-
+          MIB: TRELLIS-MIB
+          Share of time the channel was busy over the last sample, by this radio and everything else.
+        preprocessing:
+        - type: SNMP_WALK_VALUE
+          parameters:
+          - 1.3.6.1.4.1.8072.9999.9999.4747.1.2.1.11.{#SNMPINDEX}
+          - '0'
+        - type: MULTIPLIER
+          parameters:
+          - '0.1'
+        master_item:
+          key: trellis.radio.walk
+        tags:
+        - tag: component
+          value: wireless
+        - tag: interface
+          value: '{#IFNAME}'
+      - uuid: 4afff2f7eb0f4264bf41fa5fd2457b4d
+        name: 'Radio {#IFNAME} ({#SSID}): Airtime used by other traffic'
+        type: DEPENDENT
+        key: trellis.radio.busy.other[{#IFNAME}]
+        delay: '0'
+        value_type: FLOAT
+        units: '%'
+        description: |-
+          MIB: TRELLIS-MIB
+          The part of the busy time not caused by this radio: other networks, interference and, on the backhaul, other nodes talking to each other.
+        preprocessing:
+        - type: SNMP_WALK_VALUE
+          parameters:
+          - 1.3.6.1.4.1.8072.9999.9999.4747.1.2.1.12.{#SNMPINDEX}
+          - '0'
+        - type: MULTIPLIER
+          parameters:
+          - '0.1'
+        master_item:
+          key: trellis.radio.walk
+        tags:
+        - tag: component
+          value: wireless
+        - tag: interface
+          value: '{#IFNAME}'
+        trigger_prototypes:
+        - uuid: 204de58b3e774628a172ce7ca0fa4118
+          expression: min(/Trellis mesh node by SNMP/trellis.radio.busy.other[{#IFNAME}],30m)>{$TRELLIS.AIRTIME.OTHER.MAX}
+          name: 'Trellis: Radio {#IFNAME} ({#SSID}) channel busy with other traffic'
+          priority: WARNING
+          event_name: 'Trellis: Radio {#IFNAME} ({#SSID}) channel over {$TRELLIS.AIRTIME.OTHER.MAX}% busy with other traffic for 30m'
+          opdata: 'Other: {ITEM.LASTVALUE1}'
+          description: Other networks or interference use much of this channel. A channel survey in the Trellis UI may find a clearer one.
+          tags:
+          - tag: scope
+            value: performance
+      - uuid: d859fae947c44b059245bc92bd87e091
+        name: 'Radio {#IFNAME} ({#SSID}): Transmit power'
+        type: DEPENDENT
+        key: trellis.radio.txpower[{#IFNAME}]
+        delay: '0'
+        units: dBm
+        description: |-
+          MIB: TRELLIS-MIB
+          Transmit power as the driver reports it.
+        preprocessing:
+        - type: SNMP_WALK_VALUE
+          parameters:
+          - 1.3.6.1.4.1.8072.9999.9999.4747.1.2.1.13.{#SNMPINDEX}
+          - '0'
+        - type: DISCARD_UNCHANGED_HEARTBEAT
+          parameters:
+          - 1h
         master_item:
           key: trellis.radio.walk
         tags:
@@ -516,6 +664,22 @@ zabbix_export:
           item:
             host: Trellis mesh node by SNMP
             key: trellis.radio.clients[{#IFNAME}]
+          drawtype: BOLD_LINE
+      - uuid: aa8115860e1c432cb6e731ca28d2035b
+        name: 'Radio {#IFNAME} ({#SSID}): Airtime'
+        ymin_type_1: FIXED
+        ymax_type_1: FIXED
+        graph_items:
+        - color: 1A7C11
+          item:
+            host: Trellis mesh node by SNMP
+            key: trellis.radio.busy[{#IFNAME}]
+          drawtype: BOLD_LINE
+        - sortorder: '1'
+          color: F63100
+          item:
+            host: Trellis mesh node by SNMP
+            key: trellis.radio.busy.other[{#IFNAME}]
           drawtype: BOLD_LINE
     - uuid: 35e436f4276644a1bbbf50f8a3b9c614
       name: Mesh link discovery
@@ -1099,6 +1263,9 @@ zabbix_export:
     - tag: target
       value: trellis
     macros:
+    - macro: '{$TRELLIS.AIRTIME.OTHER.MAX}'
+      value: '50'
+      description: Share of a radio's airtime (%) used by other traffic above which to warn (30 minute minimum).
     - macro: '{$TRELLIS.CPU.MAX}'
       value: '90'
       description: CPU busy % above which to warn (5 minute minimum).
@@ -1114,6 +1281,9 @@ zabbix_export:
     - macro: '{$TRELLIS.PRIMARY.CONTACT.MAX}'
       value: '180'
       description: Seconds a member may go without reaching the primary.
+    - macro: '{$TRELLIS.STICKY.MAX}'
+      value: '3'
+      description: Sticky clients (primary only) that, held for an hour, raise an informational problem.
     dashboards:
     - uuid: 39a3f7723e214be5a89bf7fb8b10dd47
       name: Trellis node
@@ -1289,7 +1459,39 @@ zabbix_export:
             value: TR011
       - name: Radios
         widgets:
+        - type: item
+          width: '12'
+          height: '3'
+          fields:
+          - type: ITEM
+            name: itemid.0
+            value:
+              host: Trellis mesh node by SNMP
+              key: trellis.clients.sticky
+          - type: STRING
+            name: reference
+            value: TR012
         - type: graphprototype
+          y: '3'
+          width: '72'
+          height: '10'
+          fields:
+          - type: INTEGER
+            name: rows
+            value: '2'
+          - type: INTEGER
+            name: columns
+            value: '3'
+          - type: GRAPH_PROTOTYPE
+            name: graphid.0
+            value:
+              host: Trellis mesh node by SNMP
+              name: 'Radio {#IFNAME} ({#SSID}): Airtime'
+          - type: STRING
+            name: reference
+            value: TR013
+        - type: graphprototype
+          y: '13'
           width: '72'
           height: '10'
           fields:
@@ -1306,7 +1508,7 @@ zabbix_export:
               name: 'Radio {#IFNAME} ({#SSID}): Clients'
           - type: STRING
             name: reference
-            value: TR012
+            value: TR014
       - name: Network (primary only)
         widgets:
         - type: graphprototype
@@ -1326,7 +1528,7 @@ zabbix_export:
               name: 'Node {#NODENAME}: Clients'
           - type: STRING
             name: reference
-            value: TR013
+            value: TR015
         - type: graphprototype
           y: '10'
           width: '72'
@@ -1345,7 +1547,7 @@ zabbix_export:
               name: 'Node {#NODENAME}: Time since last report'
           - type: STRING
             name: reference
-            value: TR014
+            value: TR016
     valuemaps:
     - uuid: 44dc99efa2144ed7b1fdb6248805213f
       name: SNMPv2-TC::TruthValue

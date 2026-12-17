@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
@@ -53,6 +54,7 @@ func (sys) Scan(string, bool) ([]platform.ScanBSS, []platform.Survey, error) {
 	return []platform.ScanBSS{{BSSID: "11:22:33:44:55:66", SSID: "Neighbour", Freq: 5180, Channel: 36, Width: 80, Signal: -60}}, nil, nil
 }
 func (sys) SwitchChannel(string, platform.ChanSwitch) error { return nil }
+func (sys) SetTxPower(string, int) error                    { return nil }
 func (sys) ApplyQuiet(string, []string) (*platform.ApplyResult, error) {
 	return &platform.ApplyResult{}, nil
 }
@@ -198,6 +200,52 @@ func TestAuthFlow(t *testing.T) {
 	}
 	if r, _ := do("DELETE", "/api/firmware", "", true); r.StatusCode != 200 {
 		t.Fatalf("discard: %d", r.StatusCode)
+	}
+
+	// Alerts: validation, save, a test send to a local receiver.
+	got := make(chan string, 4)
+	recv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got <- r.Header.Get("Title")
+	}))
+	defer recv.Close()
+	if r, _ := do("PUT", "/api/alerts", `{"targets":[{"id":"a1","kind":"pager","url":"https://x.example"}]}`, true); r.StatusCode != 400 {
+		t.Fatalf("bad alert kind accepted: %d", r.StatusCode)
+	}
+	if r, m := do("PUT", "/api/alerts", `{"targets":[{"id":"a1","name":"phone","kind":"ntfy","url":"`+recv.URL+`/t","events":["node_down","radar_detected"]}]}`, true); r.StatusCode != 200 || len(m["targets"].([]any)) != 1 {
+		t.Fatalf("save alerts: %d %v", r.StatusCode, m)
+	}
+	if r, m := do("POST", "/api/alerts/test", `{"id":"a1"}`, true); r.StatusCode != 200 {
+		t.Fatalf("test alert: %d %v", r.StatusCode, m)
+	}
+	if title := <-got; !strings.Contains(title, "Test alert") {
+		t.Errorf("test alert title %q", title)
+	}
+	if r, _ := do("POST", "/api/alerts/test", `{"id":"nope"}`, true); r.StatusCode != 502 {
+		t.Errorf("unknown target: %d", r.StatusCode)
+	}
+
+	// Configuration history, export and import.
+	if r, m := do("GET", "/api/history", "", false); r.StatusCode != 200 || len(m["versions"].([]any)) == 0 {
+		t.Fatalf("history: %d %v", r.StatusCode, m)
+	}
+	req, _ := http.NewRequest("GET", ts.URL+"/api/config/export", nil)
+	er, err := c.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	exported, _ := io.ReadAll(er.Body)
+	er.Body.Close()
+	if er.StatusCode != 200 || !strings.Contains(er.Header.Get("Content-Disposition"), "trellis-config-v") || !strings.Contains(string(exported), "admin_hash") {
+		t.Fatalf("export: %d %q", er.StatusCode, er.Header.Get("Content-Disposition"))
+	}
+	if r, m := do("POST", "/api/config/import?dry=1", string(exported), true); r.StatusCode != 200 || len(m["changes"].([]any)) != 0 {
+		t.Fatalf("import own export: %d %v", r.StatusCode, m)
+	}
+	if r, _ := do("POST", "/api/config/import", `{"nope":true}`, true); r.StatusCode != 400 {
+		t.Fatalf("junk import: %d", r.StatusCode)
+	}
+	if r, _ := do("POST", "/api/history/99999/restore?dry=1", "", true); r.StatusCode != 404 {
+		t.Fatalf("unknown version: %d", r.StatusCode)
 	}
 
 	// Wi-Fi: view, settings validation, a survey of this single node.

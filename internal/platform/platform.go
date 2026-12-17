@@ -97,6 +97,9 @@ type Radio struct {
 	HTFamily string `json:"ht_family"` // HE, VHT, HT or NOHT
 	MaxWidth int    `json:"max_width"`
 	Channels []int  `json:"channels,omitempty"` // usable channels; empty if unknown
+	// MaxPower is the highest transmit power (dBm) the regulatory domain
+	// allows on any usable channel; 0 if unknown.
+	MaxPower int `json:"max_power,omitempty"`
 }
 
 // HasChannel reports whether ch is usable. Unknown lists accept anything.
@@ -234,6 +237,7 @@ func (p *Platform) Radios(wireless *uci.Config) ([]Radio, error) {
 		if r.Phy != "" {
 			if out, err := p.run("", "iw", "phy", r.Phy, "info"); err == nil {
 				r.Channels = parseIWChannels(out, r.Band)
+				r.MaxPower = parseIWMaxPower(out, r.Band)
 			}
 		}
 		out = append(out, r)
@@ -272,6 +276,30 @@ func splitHTMode(m string) (string, int) {
 var reIWFreq = regexp.MustCompile(`\*\s+(\d+)(?:\.\d+)?\s+MHz\s+\[(\d+)\](.*)`)
 
 // parseIWChannels extracts enabled channels of one band from `iw phy info`.
+var reIWPower = regexp.MustCompile(`\(([\d.]+) dBm\)`)
+
+// parseIWMaxPower returns the highest power listed for a band's usable
+// channels in `iw phy X info`.
+func parseIWMaxPower(out, band string) int {
+	best := 0.0
+	for _, line := range strings.Split(out, "\n") {
+		m := reIWFreq.FindStringSubmatch(line)
+		if m == nil || strings.Contains(m[3], "disabled") {
+			continue
+		}
+		freq, _ := strconv.Atoi(m[1])
+		if (band == "2g") != (freq < 2500) || (band == "5g" && (freq < 4900 || freq >= 5900)) {
+			continue
+		}
+		if pm := reIWPower.FindStringSubmatch(m[3]); pm != nil {
+			if v, err := strconv.ParseFloat(pm[1], 64); err == nil && v > best {
+				best = v
+			}
+		}
+	}
+	return int(best)
+}
+
 func parseIWChannels(out, band string) []int {
 	var chans []int
 	for _, line := range strings.Split(out, "\n") {

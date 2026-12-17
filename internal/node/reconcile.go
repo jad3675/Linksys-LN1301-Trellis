@@ -206,10 +206,10 @@ func (a *Agent) apply(in *render.Input, keys []string) error {
 	prev := a.lastGood
 	a.mu.Unlock()
 	var res *platform.ApplyResult
-	if sws, ifs, ok := channelMoves(prev, out, in.Radios); ok && a.switchChannels(sws, ifs) {
+	if ops, ok := liveChanges(prev, out, in.Radios); ok && a.applyLive(ops) {
 		res, err = a.sys.ApplyQuiet(out.Script, keys)
 		if err == nil {
-			a.logf("moved %d radio(s) to new channels without a restart", len(sws))
+			a.logf("made %d radio change(s) without a restart", len(ops))
 		}
 	} else {
 		res, err = a.sys.Apply(out.Script, keys)

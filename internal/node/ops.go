@@ -22,6 +22,12 @@ var (
 // mutateLocked applies fn to a copy of the document, bumps the version and
 // publishes it. Backhaul-affecting changes start a staged rollout.
 func (a *Agent) mutateLocked(fn func(*config.Cluster) error) (*config.Cluster, error) {
+	return a.mutateAsLocked(SrcAdmin, fn)
+}
+
+// mutateAsLocked is mutateLocked with the source recorded in the
+// configuration history.
+func (a *Agent) mutateAsLocked(source string, fn func(*config.Cluster) error) (*config.Cluster, error) {
 	if a.st.Role != RolePrimary {
 		return nil, ErrNotPrimary
 	}
@@ -49,6 +55,7 @@ func (a *Agent) mutateLocked(fn func(*config.Cluster) error) (*config.Cluster, e
 		a.st = old
 		return nil, fmt.Errorf("save: %w", err)
 	}
+	a.historyRecordLocked(cur, next, source, time.Now())
 	if backhaulChanged {
 		a.holdEnd = time.Now().Add(a.t.StagedHold)
 		a.logf("backhaul change in version %d: members first, primary follows within %s", next.Version, a.t.StagedHold)
@@ -190,7 +197,7 @@ func (a *Agent) Forget(id string) error {
 		return errors.New("the primary cannot remove itself; promote another node first")
 	}
 	name := a.nodeNameLocked(id)
-	_, err := a.mutateLocked(func(c *config.Cluster) error {
+	_, err := a.mutateAsLocked(SrcAdoption, func(c *config.Cluster) error {
 		if !c.RemoveNode(id) {
 			return ErrNoSuchNode
 		}

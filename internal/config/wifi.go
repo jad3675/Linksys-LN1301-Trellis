@@ -41,7 +41,13 @@ type Wifi struct {
 	// ScanBackhaul also scans the backhaul radio, which interrupts that
 	// node's mesh links for a few seconds.
 	ScanBackhaul bool `json:"scan_backhaul,omitempty"`
+	// Power is "off" to keep transmit power out of channel plans; empty
+	// plans it.
+	Power string `json:"power,omitempty"`
 }
+
+// PlanPower reports whether plans include transmit power.
+func (w Wifi) PlanPower() bool { return w.Power != "off" }
 
 // SteerMode returns the effective steering mode.
 func (w Wifi) SteerMode() string {
@@ -77,6 +83,9 @@ func (w Wifi) validate() []error {
 	case "", SteerOff, SteerObserve, SteerOn:
 	default:
 		errs = append(errs, fmt.Errorf("steering must be off, observe or on"))
+	}
+	if w.Power != "" && w.Power != "off" {
+		errs = append(errs, fmt.Errorf("power must be empty or off"))
 	}
 	if w.StickyDBm != 0 && (w.StickyDBm < -90 || w.StickyDBm > -60) {
 		errs = append(errs, fmt.Errorf("sticky threshold must be between -90 and -60 dBm"))

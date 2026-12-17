@@ -102,7 +102,7 @@ func TestServe(t *testing.T) {
 		"get", Root.String() + ".1.1.2.0",
 		"get", Root.String() + ".1.1.99.0",
 		"getnext", Root.String(),
-		"getnext", Root.String() + ".1.1.14.0", // last scalar -> first radio column
+		"getnext", Root.String() + ".1.1.15.0", // last scalar -> first radio column
 		"getnext", Root.String() + ".1.5.1.10.2", // last object
 		"set", Root.String() + ".1.1.2.0", "string x",
 		"get", "garbage",

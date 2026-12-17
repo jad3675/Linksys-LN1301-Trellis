@@ -55,7 +55,8 @@ type Var struct {
 type Data struct {
 	Firmware string           `json:"firmware"`
 	Local    node.LocalStatus `json:"local"`
-	Nodes    []node.NodeView  `json:"nodes"` // primary only
+	Nodes    []node.NodeView  `json:"nodes"`  // primary only
+	Sticky   int              `json:"sticky"` // primary only
 
 	now func() time.Time
 }
@@ -168,6 +169,7 @@ func Build(d *Data) []Var {
 	}
 	sc(13, tGauge, u(age))
 	sc(14, tGauge, strconv.Itoa(wiredClients))
+	sc(15, tGauge, strconv.Itoa(d.Sticky))
 
 	if st != nil {
 		// Radios, in the order the node reports them.
@@ -187,6 +189,13 @@ func Build(d *Data) []Var {
 			col(8, tInteger, strconv.Itoa(ir.Width))
 			col(9, tInteger, truth(ir.Up))
 			col(10, tGauge, strconv.Itoa(ir.Clients))
+			busy, other := 0, 0
+			if ir.Util != nil {
+				busy, other = int(ir.Util.Busy*10+0.5), int(ir.Util.Other*10+0.5)
+			}
+			col(11, tGauge, strconv.Itoa(min(busy, 1000)))
+			col(12, tGauge, strconv.Itoa(min(other, 1000)))
+			col(13, tInteger, strconv.Itoa(int(ir.TxPower+0.5)))
 		}
 		// Mesh links, indexed by the peer's MAC. Peers are named from their
 		// beacons; the primary also knows every node's reported MACs.
@@ -247,6 +256,7 @@ func Build(d *Data) []Var {
 			col(15, tInteger, strconv.Itoa(c.VLAN))
 			col(16, tInteger, truth(c.Idle))
 			col(17, tGauge, strconv.Itoa(c.Speed))
+			col(18, tGauge, strconv.Itoa(int(c.AirCost+0.5)))
 		}
 	}
 

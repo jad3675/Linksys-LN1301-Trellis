@@ -137,3 +137,25 @@ func TestNREntryValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestParsePower(t *testing.T) {
+	phy := `	Band 1:
+		Frequencies:
+			* 2412.0 MHz [1] (30.0 dBm)
+			* 2467.0 MHz [12] (disabled)
+	Band 2:
+		Frequencies:
+			* 5180.0 MHz [36] (24.0 dBm)
+			* 5260.0 MHz [52] (24.0 dBm) (radar detection)
+			* 5745.0 MHz [149] (30.0 dBm)
+`
+	if got := parseIWMaxPower(phy, "2g"); got != 30 {
+		t.Errorf("2g max %d", got)
+	}
+	if got := parseIWMaxPower(phy, "5g"); got != 30 {
+		t.Errorf("5g max %d", got)
+	}
+	if m := reIWTx.FindStringSubmatch("\ttype AP\n\tchannel 1 (2412 MHz), width: 20 MHz, center1: 2412 MHz\n\ttxpower 23.00 dBm\n"); m == nil || m[1] != "23.00" {
+		t.Errorf("txpower parse: %v", m)
+	}
+}

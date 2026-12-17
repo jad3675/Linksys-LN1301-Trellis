@@ -82,3 +82,11 @@ func (s *Server) clientDetail(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, d)
 }
+
+func (s *Server) wifiPowerReset(w http.ResponseWriter, r *http.Request) {
+	if err := s.a.ResetPower(); err != nil {
+		fail(w, err)
+		return
+	}
+	s.wifiView(w, r)
+}

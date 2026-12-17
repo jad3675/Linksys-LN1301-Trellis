@@ -8,6 +8,9 @@ import android.net.wifi.WifiManager
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.jad3675.trellis.data.Store
+import io.github.jad3675.trellis.net.WifiView
+import io.github.jad3675.trellis.net.WifiSettingsRequest
+import io.github.jad3675.trellis.net.ClientDetail
 import io.github.jad3675.trellis.net.ApiException
 import io.github.jad3675.trellis.net.ClientList
 import io.github.jad3675.trellis.net.Event
@@ -52,7 +55,7 @@ sealed interface Screen {
 /** Bottom bar: Overview, Clients, Nodes, Graphs, More. The rest open from More. */
 enum class Tab(val label: String, val inMore: Boolean = false) {
     Overview("Overview"), Clients("Clients"), Nodes("Nodes"), Graphs("Graphs"), More("More"),
-    Events("Events", true), Wifi("Wi-Fi", true), Settings("Settings", true), Snmp("SNMP", true),
+    Events("Events", true), Radios("Radios", true), Wifi("Wi-Fi", true), Settings("Settings", true), Snmp("SNMP", true),
     Firmware("Firmware", true), Diagnostics("Diagnostics", true), Account("Account", true),
 }
 
@@ -81,6 +84,11 @@ data class UiState(
     val primaryAway: Boolean = false,
     /** History of the node a member screen shows. */
     val memberMetrics: Metrics? = null,
+    /** Radio management (Radios tab and overview insights). */
+    val wifi: WifiView? = null,
+    /** The client whose detail sheet is open, and its detail once loaded. */
+    val clientMac: String? = null,
+    val clientDetail: ClientDetail? = null,
 )
 
 private const val KEY_THEME = "theme"
@@ -164,8 +172,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val a = api ?: return
         if (_state.value.screen !is Screen.Primary) return
         when (t) {
-            Tab.Clients -> { val c = a.clients(); _state.update { it.copy(clients = c) } }
-            Tab.Overview, Tab.Events -> { val e = a.events(); _state.update { it.copy(events = e) } }
+            Tab.Clients -> {
+                val c = a.clients()
+                _state.update { it.copy(clients = c) }
+                _state.value.clientMac?.let { mac -> runCatching { a.client(mac) }.onSuccess { d -> _state.update { it.copy(clientDetail = d) } } }
+            }
+            Tab.Overview, Tab.Events -> {
+                val e = a.events()
+                _state.update { it.copy(events = e) }
+                if (t == Tab.Overview) runCatching { a.wifi() }.onSuccess { w -> _state.update { it.copy(wifi = w) } }
+            }
+            Tab.Radios -> { val w = a.wifi(); _state.update { it.copy(wifi = w) } }
             Tab.Firmware -> { val f = a.firmware(); _state.update { it.copy(firmware = f, primaryAway = selfInstalling(f)) } }
             Tab.Graphs -> {
                 val st = _state.value
@@ -341,7 +358,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 val t = _state.value.tab
                 delay(if (t == Tab.Firmware) 3000 else 5000)
                 tick++
-                if (t !in setOf(Tab.Overview, Tab.Clients, Tab.Nodes, Tab.Graphs, Tab.Events, Tab.Firmware)) continue
+                if (t !in setOf(Tab.Overview, Tab.Clients, Tab.Nodes, Tab.Radios, Tab.Graphs, Tab.Events, Tab.Firmware)) continue
                 if (t == Tab.Graphs && tick % 6 != 0) continue // history moves slowly
                 if (t == Tab.Firmware && _state.value.upload != null) continue
                 val ok = runCatching { refreshQuiet(); loadTab(t) }.isSuccess
@@ -388,6 +405,38 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun saveSsids(list: List<Ssid>) = act("Saved; nodes are applying it") { it.saveSsids(list) }
     fun saveSettings(s: SettingsRequest) = act("Saved") { it.saveSettings(s) }
     fun saveSnmp(s: Snmp) = act("Saved; nodes are applying it") { it.saveSnmp(s) }
+
+    // ------------------------------------------------------------ radios
+
+    private fun wifiAct(done: String? = null, block: suspend (TrellisApi) -> WifiView) = work {
+        val a = api ?: return@work
+        val w = block(a)
+        _state.update { it.copy(wifi = w) }
+        done?.let { say(it) }
+        refreshQuiet()
+    }
+
+    fun surveyNow() = wifiAct("Survey started") { it.survey() }
+    fun applyPlan() = wifiAct("Applied; nodes are moving") { it.applyPlan() }
+    fun dismissPlan() = wifiAct { it.dismissPlan() }
+    fun applyBackhaul() = wifiAct("Backhaul change started") { it.applyBackhaul() }
+    fun saveWifi(s: WifiSettingsRequest) = wifiAct("Saved") { it.saveWifi(s) }
+
+    fun openClient(mac: String) {
+        _state.update { it.copy(clientMac = mac, clientDetail = null) }
+        viewModelScope.launch {
+            runCatching { api?.client(mac) }.onSuccess { d -> if (_state.value.clientMac == mac) _state.update { it.copy(clientDetail = d) } }
+                .onFailure { e -> say(errorText(e)); _state.update { it.copy(clientMac = null) } }
+        }
+    }
+
+    fun closeClient() = _state.update { it.copy(clientMac = null, clientDetail = null) }
+
+    /** Opens the Clients tab on one client (from an insight or a steering entry). */
+    fun showClient(mac: String) {
+        selectTab(Tab.Clients)
+        openClient(mac)
+    }
 
     fun sendTestTrap() = work {
         val a = api ?: return@work

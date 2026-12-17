@@ -135,6 +135,13 @@ class TrellisApi(host: String, isTrusted: (String) -> Boolean) {
         send("POST", "/api/password", enc(PasswordChange.serializer(), PasswordChange(current, new)))
     }
     suspend fun clients(): ClientList = call("GET", "/api/clients", null, ClientList.serializer())!!
+    suspend fun client(mac: String): ClientDetail = call("GET", "/api/clients/$mac", null, ClientDetail.serializer())!!
+    suspend fun wifi(): WifiView = call("GET", "/api/wifi", null, WifiView.serializer())!!
+    suspend fun saveWifi(s: WifiSettingsRequest): WifiView = call("PUT", "/api/wifi", enc(WifiSettingsRequest.serializer(), s), WifiView.serializer())!!
+    suspend fun survey(): WifiView = call("POST", "/api/wifi/survey", null, WifiView.serializer())!!
+    suspend fun applyPlan(): WifiView = call("POST", "/api/wifi/plan/apply", null, WifiView.serializer())!!
+    suspend fun dismissPlan(): WifiView = call("DELETE", "/api/wifi/plan", null, WifiView.serializer())!!
+    suspend fun applyBackhaul(): WifiView = call("POST", "/api/wifi/backhaul/apply", null, WifiView.serializer())!!
     suspend fun events(): List<Event> = call("GET", "/api/events", null, EventList.serializer())!!.events
 
     /** History of [node] ("" = the node answering) for range "1h" or "24h". */

@@ -280,6 +280,9 @@ data class ClientView(
     val node: String = "",
     @SerialName("node_name") val nodeName: String = "",
     val roams: Int = 0,
+    val caps: ClientCaps? = null,
+    @SerialName("air_cost") val airCost: Double = 0.0,
+    val steer: SteerState? = null,
 )
 
 @Serializable
@@ -424,4 +427,201 @@ data class UpgradeStart(
     @SerialName("include_self") val includeSelf: Boolean,
     /** RFC 3339; null starts now. */
     val at: String? = null,
+)
+
+// ---- radio management ----
+
+@Serializable
+data class ClientCaps(
+    val btm: Boolean = false,
+    val beacon: Boolean = false,
+    val nr: Boolean = false,
+    val mbo: Boolean = false,
+    val ht: Boolean = false,
+    val vht: Boolean = false,
+    val he: Boolean = false,
+    val streams: Int = 0,
+)
+
+@Serializable
+data class SteerTarget(val node: String = "", val band: String = "", val bssid: String = "", val signal: Int = 0, val source: String = "")
+
+@Serializable
+data class SteerAttempt(
+    val at: String = "",
+    val mac: String = "",
+    val kind: String = "",
+    @SerialName("from_node") val fromNode: String = "",
+    @SerialName("from_band") val fromBand: String = "",
+    @SerialName("to_node") val toNode: String = "",
+    @SerialName("to_band") val toBand: String = "",
+    val signal: Int = 0,
+    val expected: Int = 0,
+    val sent: Boolean = false,
+    val outcome: String = "",
+    // Set in the Wi-Fi view's recent list.
+    val name: String = "",
+    @SerialName("from_name") val fromName: String = "",
+    @SerialName("to_name") val toName: String = "",
+)
+
+@Serializable
+data class SignalSample(val at: String = "", val node: String = "", val band: String = "", val signal: Int = 0)
+
+@Serializable
+data class SteerState(
+    val sticky: Boolean = false,
+    @SerialName("sticky_since") val stickySince: String = "",
+    val target: SteerTarget? = null,
+    @SerialName("wont_steer") val wontSteer: Boolean = false,
+    val steerable: Boolean = false,
+    val asked: Int = 0,
+    val moved: Int = 0,
+    val attempts: List<SteerAttempt> = emptyList(),
+    val signals: List<SignalSample> = emptyList(),
+)
+
+/** One client with its history (GET /api/clients/{mac}); Go embeds ClientView. */
+@Serializable
+data class ClientDetail(
+    val mac: String = "",
+    val ifname: String = "",
+    val ssid: String = "",
+    val band: String = "",
+    val signal: Int = 0,
+    @SerialName("tx_rate") val txRate: Double = 0.0,
+    @SerialName("rx_rate") val rxRate: Double = 0.0,
+    val ip: String = "",
+    val hostname: String = "",
+    val wired: Boolean = false,
+    val node: String = "",
+    @SerialName("node_name") val nodeName: String = "",
+    val caps: ClientCaps? = null,
+    @SerialName("air_cost") val airCost: Double = 0.0,
+    val steer: SteerState = SteerState(),
+    @SerialName("roams_log") val roamsLog: List<RoamEvent> = emptyList(),
+)
+
+@Serializable
+data class WifiSettings(
+    val steer: String = "",
+    @SerialName("band_steer") val bandSteer: Boolean = false,
+    @SerialName("sticky_dbm") val stickyDbm: Int = 0,
+    @SerialName("survey_at") val surveyAt: String = "",
+    val tz: String = "",
+    @SerialName("auto_apply") val autoApply: Boolean = false,
+    @SerialName("scan_backhaul") val scanBackhaul: Boolean = false,
+)
+
+/** PUT /api/wifi: the settings plus fast roaming. */
+@Serializable
+data class WifiSettingsRequest(
+    val steer: String,
+    @SerialName("band_steer") val bandSteer: Boolean,
+    @SerialName("sticky_dbm") val stickyDbm: Int,
+    @SerialName("survey_at") val surveyAt: String,
+    val tz: String,
+    @SerialName("auto_apply") val autoApply: Boolean,
+    @SerialName("scan_backhaul") val scanBackhaul: Boolean,
+    val roaming: Boolean,
+)
+
+@Serializable
+data class Util(val busy: Double = 0.0, val self: Double = 0.0, val other: Double = 0.0)
+
+@Serializable
+data class SurveyNet(val bssid: String = "", val ssid: String = "", val channel: Int = 0, val width: Int = 0, val signal: Int = 0)
+
+@Serializable
+data class ChanBusy(val channel: Int = 0, val busy: Double = 0.0)
+
+@Serializable
+data class RadioView(
+    val ifname: String = "",
+    val role: String = "",
+    val band: String = "",
+    val ssid: String = "",
+    val channel: Int = 0,
+    val width: Int = 0,
+    val clients: Int = 0,
+    val util: Util? = null,
+    val dfs: Boolean = false,
+    val nets: List<SurveyNet> = emptyList(),
+    @SerialName("nets_all") val netsAll: Int = 0,
+    val busy: List<ChanBusy> = emptyList(),
+    val error: String = "",
+)
+
+@Serializable
+data class NodeRadios(
+    val node: String = "",
+    val name: String = "",
+    val online: Boolean = false,
+    val radar: List<Int> = emptyList(),
+    val radios: List<RadioView> = emptyList(),
+)
+
+@Serializable
+data class SurveyStatus(
+    val running: Boolean = false,
+    val started: String = "",
+    val done: Int = 0,
+    val total: Int = 0,
+    val current: String = "",
+    val failed: List<String> = emptyList(),
+    val last: String = "",
+)
+
+@Serializable
+data class Quality(val networks: Int = 0, val strong: Int = 0, val busy: Double = 0.0, val shared: Int = 0)
+
+@Serializable
+data class PlanMove(
+    val node: String = "",
+    @SerialName("node_name") val nodeName: String = "",
+    val radio: String = "",
+    val band: String = "",
+    val from: Int = 0,
+    val to: Int = 0,
+    val dfs: Boolean = false,
+    val before: Quality = Quality(),
+    val after: Quality = Quality(),
+)
+
+@Serializable
+data class ChannelPlan(
+    val at: String = "",
+    val moves: List<PlanMove> = emptyList(),
+    val worth: Boolean = false,
+    val summary: String = "",
+)
+
+@Serializable
+data class BackhaulAdvice(val current: Int = 0, val best: Int = 0, val worth: Boolean = false, val nodes: Int = 0, val summary: String = "")
+
+@Serializable
+data class SteerStats(
+    val asked: Int = 0,
+    val moved: Int = 0,
+    val stayed: Int = 0,
+    val observed: Int = 0,
+    val sticky: Int = 0,
+    @SerialName("wont_steer") val wontSteer: Int = 0,
+)
+
+@Serializable
+data class Insight(val level: String = "", val title: String = "", val detail: String = "", val action: String = "")
+
+@Serializable
+data class WifiView(
+    val settings: WifiSettings = WifiSettings(),
+    val roaming: Boolean = false,
+    val mode: String = "observe",
+    val nodes: List<NodeRadios> = emptyList(),
+    val survey: SurveyStatus = SurveyStatus(),
+    val plan: ChannelPlan? = null,
+    val backhaul: BackhaulAdvice? = null,
+    val steering: SteerStats = SteerStats(),
+    val recent: List<SteerAttempt> = emptyList(),
+    val insights: List<Insight> = emptyList(),
 )

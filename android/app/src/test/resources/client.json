@@ -1,0 +1,36 @@
+{
+  "mac": "aa:bb:cc:00:00:01",
+  "ifname": "tr-767fd3-0",
+  "ssid": "HomeNet",
+  "band": "5g",
+  "signal": -82,
+  "tx_bytes": 0,
+  "rx_bytes": 0,
+  "tx_bps": 0,
+  "rx_bps": 0,
+  "connected": 600,
+  "inactive": 0,
+  "caps": {
+    "btm": true,
+    "beacon": true
+  },
+  "node": "56e9877b7072b3046bf35d1f07376513",
+  "node_name": "trellis-56e9877b",
+  "roams": 0,
+  "steer": {
+    "sticky": false,
+    "sticky_since": "0001-01-01T00:00:00Z",
+    "steerable": true,
+    "asked": 0,
+    "moved": 0,
+    "signals": [
+      {
+        "at": "2026-12-16T22:44:38.070003529-05:00",
+        "node": "56e9877b7072b3046bf35d1f07376513",
+        "band": "5g",
+        "signal": -82
+      }
+    ]
+  },
+  "roams_log": []
+}

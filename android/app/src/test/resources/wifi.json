@@ -1,0 +1,107 @@
+{
+  "settings": {
+    "steer": "on"
+  },
+  "roaming": true,
+  "mode": "on",
+  "nodes": [
+    {
+      "node": "2540b7abdedac8f244d5eb85c23c77e7",
+      "name": "office",
+      "online": true,
+      "radios": [
+        {
+          "ifname": "tr-767fd3-1",
+          "role": "ap",
+          "band": "2g",
+          "ssid": "HomeNet",
+          "channel": 1,
+          "width": 20,
+          "clients": 0,
+          "nets_all": 0
+        },
+        {
+          "ifname": "tr-767fd3-0",
+          "role": "ap",
+          "band": "5g",
+          "ssid": "HomeNet",
+          "channel": 36,
+          "width": 20,
+          "clients": 0,
+          "nets_all": 0
+        }
+      ]
+    },
+    {
+      "node": "56e9877b7072b3046bf35d1f07376513",
+      "name": "trellis-56e9877b",
+      "online": true,
+      "radios": [
+        {
+          "ifname": "tr-767fd3-1",
+          "role": "ap",
+          "band": "2g",
+          "ssid": "HomeNet",
+          "channel": 1,
+          "width": 20,
+          "clients": 0,
+          "nets": [
+            {
+              "bssid": "11:22:33:44:55:66",
+              "ssid": "Loud",
+              "channel": 1,
+              "width": 20,
+              "signal": -45
+            }
+          ],
+          "nets_all": 1
+        },
+        {
+          "ifname": "tr-767fd3-0",
+          "role": "ap",
+          "band": "5g",
+          "ssid": "HomeNet",
+          "channel": 52,
+          "width": 20,
+          "clients": 0,
+          "dfs": true,
+          "nets": [
+            {
+              "bssid": "11:22:33:44:55:66",
+              "ssid": "Loud",
+              "channel": 1,
+              "width": 20,
+              "signal": -45
+            }
+          ],
+          "nets_all": 1
+        }
+      ]
+    }
+  ],
+  "survey": {
+    "running": false,
+    "started": "0001-01-01T00:00:00Z",
+    "done": 0,
+    "total": 0,
+    "last": "2026-12-16T22:44:38.277327376-05:00"
+  },
+  "plan": {
+    "at": "2026-12-16T22:44:38.27848657-05:00",
+    "moves": [],
+    "cost_now": 0,
+    "cost_plan": 0,
+    "worth": false,
+    "summary": "Applied. Run a new survey to re-check."
+  },
+  "steering": {
+    "asked": 0,
+    "moved": 0,
+    "stayed": 0,
+    "observed": 0,
+    "sticky": 0,
+    "wont_steer": 0
+  },
+  "recent": [],
+  "insights": []
+}

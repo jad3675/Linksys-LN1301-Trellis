@@ -20,6 +20,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CellTower
 import androidx.compose.material.icons.filled.MonitorHeart
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
@@ -99,7 +100,7 @@ fun EventRow(e: Event) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun OverviewTab(view: DashboardView, events: List<Event>?, vm: AppViewModel) {
+fun OverviewTab(view: DashboardView, events: List<Event>?, vm: AppViewModel, wifi: io.github.jad3675.trellis.net.WifiView? = null) {
     var selected by rememberSaveable { mutableStateOf<String?>(null) }
     val online = view.nodes.count { it.online }
     val clients = view.nodes.filter { it.online }.flatMap { n -> n.report?.status?.clients.orEmpty() }
@@ -117,6 +118,7 @@ fun OverviewTab(view: DashboardView, events: List<Event>?, vm: AppViewModel) {
             Tile("Events (24 h)", day.size.toString(), day.firstOrNull()?.kind?.replace('_', ' ')?.let { "latest: $it" } ?: "quiet")
             Tile("Config", "v${view.cluster.version}", if (view.staging) "rolling out" else "applied")
         }
+        wifi?.let { w -> InsightsCard(w.insights.filter { it.level == "warn" }, vm, limit = 3) }
         Section("Topology") {
             TopologyMap(view, selected) { selected = it }
             Text(
@@ -177,10 +179,10 @@ private fun NodeClients(n: NodeView, vm: AppViewModel) {
 // ------------------------------------------------------------------ clients
 
 private enum class Kind { All, Wifi, Wired }
-private enum class Sort(val label: String) { Node("Node"), Name("Name"), Signal("Signal"), Traffic("Traffic now"), Connected("Connected") }
+private enum class Sort(val label: String) { Node("Node"), Name("Name"), Signal("Signal"), Traffic("Traffic now"), Connected("Connected"), Airtime("Airtime per MB") }
 
 @Composable
-fun ClientsTab(data: io.github.jad3675.trellis.net.ClientList?) {
+fun ClientsTab(data: io.github.jad3675.trellis.net.ClientList?, vm: AppViewModel) {
     if (data == null) {
         Text("Loading clients…", Modifier.padding(16.dp)); return
     }
@@ -199,6 +201,7 @@ fun ClientsTab(data: io.github.jad3675.trellis.net.ClientList?) {
                 Sort.Signal -> l.sortedByDescending { if (it.wired) -999 else it.signal }
                 Sort.Traffic -> l.sortedByDescending { it.txBps + it.rxBps }
                 Sort.Connected -> l.sortedByDescending { it.connected }
+                Sort.Airtime -> l.sortedByDescending { it.airCost }
             }
         }
     LazyColumn(contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -223,10 +226,12 @@ fun ClientsTab(data: io.github.jad3675.trellis.net.ClientList?) {
             }
             Text("${rows.size} of ${data.clients.size} clients", style = MaterialTheme.typography.labelSmall)
         }
-        items(rows, key = { it.mac + it.node }) { ClientCard(it) }
+        items(rows, key = { it.mac + it.node }) { c -> ClientCard(c) { vm.openClient(c.mac) } }
         item {
             Text(
-                "IPs and names are learned from each client's own ARP and DHCP traffic. Wired devices are those on a node's " +
+                "Tap a client for its signal history and steering record. Airtime per MB is how long the radio spent on the client for " +
+                    "each megabyte moved: slow, distant clients cost everyone else airtime. " +
+                    "IPs and names are learned from each client's own ARP and DHCP traffic. Wired devices are those on a node's " +
                     "spare ports; a device on a switch shared with another node is not listed. Wired traffic is not counted per device.",
                 style = MaterialTheme.typography.bodySmall,
             )
@@ -250,8 +255,8 @@ fun ClientsTab(data: io.github.jad3675.trellis.net.ClientList?) {
 }
 
 @Composable
-private fun ClientCard(c: ClientView) {
-    Card(Modifier.fillMaxWidth()) {
+private fun ClientCard(c: ClientView, onClick: () -> Unit) {
+    Card(onClick = onClick, modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
@@ -259,6 +264,7 @@ private fun ClientCard(c: ClientView) {
                         Text(c.hostname.ifBlank { c.mac }, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         if (c.idle) Pill("idle ${fmtAgoMs(c.inactive)}", Idle)
                         if (c.roams > 0) Pill("${c.roams} roam${if (c.roams == 1) "" else "s"}", Info)
+                        if (c.steer?.sticky == true) Pill("sticky", Warn)
                     }
                     if (c.hostname.isNotBlank()) Text(c.mac, style = MaterialTheme.typography.labelSmall, fontFamily = FontFamily.Monospace)
                 }
@@ -278,6 +284,7 @@ private fun ClientCard(c: ClientView) {
                 )
                 Text(fmtDur(c.connected), style = MaterialTheme.typography.bodySmall)
             }
+            if (!c.wired && c.airCost > 0) Text("Airtime ${c.airCost.roundToInt()} ms per MB", style = MaterialTheme.typography.labelSmall)
         }
     }
 }
@@ -342,6 +349,7 @@ fun EventsTab(events: List<Event>?) {
 @Composable
 fun MoreTab(vm: AppViewModel) {
     val entries = listOf(
+        Triple(Tab.Radios, Icons.Filled.CellTower, "Airtime, channel survey and plan, client steering"),
         Triple(Tab.Events, Icons.AutoMirrored.Filled.List, "Node, backhaul and upgrade history"),
         Triple(Tab.Wifi, Icons.Filled.Wifi, "Networks every node broadcasts"),
         Triple(Tab.Settings, Icons.Filled.Settings, "Network, radios, mesh backhaul, SSH"),

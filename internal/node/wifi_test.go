@@ -1,6 +1,9 @@
 package node
 
 import (
+	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -160,6 +163,14 @@ func TestWifiAcrossCluster(t *testing.T) {
 	cl, err := p.Client(phone)
 	if err != nil || cl.NodeName == "" {
 		t.Fatalf("client detail: %+v %v", cl, err)
+	}
+	// TRELLIS_DUMP=dir writes the views as fixtures for the Android tests.
+	if dir := os.Getenv("TRELLIS_DUMP"); dir != "" {
+		v, _ := p.Wifi()
+		for name, x := range map[string]any{"wifi.json": v, "client.json": cl} {
+			b, _ := json.MarshalIndent(x, "", "  ")
+			_ = os.WriteFile(filepath.Join(dir, name), b, 0o644)
+		}
 	}
 }
 

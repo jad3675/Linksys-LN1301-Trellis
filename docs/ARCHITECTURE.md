@@ -175,6 +175,70 @@ A reconcile loop serialises applies. Triggers coalesce, failures retry every
 - **Channels.** Channels the hardware can't use fall back to `auto`, with a
   warning in the UI.
 
+### Radio management
+
+Most of it is in `internal/wifi`, which has no system calls and is tested
+on its own: channel arithmetic, the planner and the steering engine. The
+platform layer collects facts; the primary decides; nodes carry out
+directives.
+
+**Facts.** Each status sample (every 10 s) adds, per radio, the in-use
+channel's survey counters from `iw dev X survey dump` (active, busy,
+receive, transmit; milliseconds since boot). Two samples give the busy
+share and its split into this radio's own receive plus transmit and the
+rest. Per access point it adds the station capabilities and airtime from
+`ubus call hostapd.X get_clients` (802.11k beacon-report bits in RRM
+octet 0, 802.11v from extended capability bit 19) and the AP's own
+neighbour report entry (`rrm_nr_get_own`). A long-running
+`ubus subscribe hostapd.X` per AP collects `probe` events (which client
+was heard at what signal) and `beacon-report` events (what a client says
+it hears, RCPI converted to dBm). Both tables expire quickly and are
+capped, because passing phones probe constantly.
+
+**Directives.** The primary runs the radio step after each health check.
+What a member must do travels back in its report response: the neighbour
+list for each of its APs (applied with `rrm_nr_set` when it changes, and
+every 10 minutes because a hostapd restart loses it), client requests
+(`bss_transition_request`, `rrm_beacon_req`, each with a 60 s expiry) and
+a survey request. The primary's own share runs locally.
+
+**Steering engine.** Per client: a sticky timer, a "better node known"
+timer, backoff, a refusal count and an outstanding request. A request is
+resolved as moved, moved elsewhere, ignored (still on the same node after
+20 s) or left. The engine is kept in memory on the primary only and
+starts over if another node becomes primary.
+
+**Survey.** Nodes are surveyed one at a time (members, then the primary),
+each given 3 minutes. A node scans each client radio through one of its
+APs with `iw dev X scan ap-force`, then reads the survey dump, which now
+holds a dwell measurement for every channel. The result rides on reports
+until the primary acknowledges it. Results, the plan, the backhaul advice
+and radar history are kept in `/etc/trellis/wifi.json` (written once per
+survey, so flash wear is negligible).
+
+**Planner.** Cost of a client radio on a channel: each overlapping foreign
+network weighted by signal (nothing below -82 dBm, full weight at
+-60 dBm), plus the measured busy share, plus a DFS penalty, plus a heavy
+penalty for a channel with radar in the last week. Between nodes: each
+pair of same-band radios whose channels overlap costs as much as the pair's
+mesh signal says they hear each other. Moving a radio costs a little, so
+the plan does not churn. The search is coordinate descent from the current
+layout and from several uniform and staggered starts. 2.4 GHz is limited
+to 1, 6 and 11; weather-radar channels are never used; the backhaul's span
+is reserved. A plan is worth applying when it saves at least 0.5 and 15 %.
+
+**Applying a plan** writes per-node channel overrides into the cluster
+document. A node whose new render differs from the last one only in
+client radio channels moves them live with hostapd's `switch_chan`
+(10-beacon channel switch announcement), commits the UCI change without
+`reload_config`, and refreshes reload_config's checksum for the wireless
+package so an unrelated later reload doesn't restart the radios. A DFS
+target, a width change or anything else in the diff goes through the
+normal apply, which restarts the radio.
+
+**Radar.** A 5 GHz AP found on a channel other than its configured DFS
+channel was moved by radar. It's recorded per node and channel for a week.
+
 ### Network layout
 
 ```
@@ -296,6 +360,11 @@ The primary evaluates health every 10 seconds and records events:
 | `node_down` / `node_up` | a member stops or resumes reporting (90 s) |
 | `backhaul_degraded` / `_recovered` | a node pair's worse direction stays below the TQ or signal threshold, or above it again, for 90 s |
 | `node_joined`, `node_removed`, `primary_changed` | roster and role changes |
+| `survey_done`, `channel_plan_applied`, `backhaul_channel_changed` | radio management |
+| `radar_detected` | a DFS radio was moved off its channel |
+
+The radio management events are logged and shown but are not SNMP
+notifications.
 
 Each event is logged, kept (last 200) and sent as an SNMP notification to
 the configured receivers. SNMPv3 notifications use one engine ID for the
@@ -410,6 +479,7 @@ table walk is consistent).
 | `/etc/init.d/trellis` | procd service, respawns forever |
 | `/etc/trellis/node.key`, `node.crt` | identity (kept across sysupgrade) |
 | `/etc/trellis/state.json` | role and cluster document, mode 0600 |
+| `/etc/trellis/wifi.json` | primary: last survey, channel plan, radar history |
 | `/etc/rc.wps/10-trellis` | WPS button hook |
 | `/etc/uci-defaults/90-trellis` | first boot: disable router services, LAN to DHCP |
 | `/lib/upgrade/keep.d/trellis` | keeps `/etc/trellis` across sysupgrade |
@@ -436,6 +506,12 @@ table walk is consistent).
   channel (149 to 165 in the US). A radar event on a DFS backhaul channel
   would take the whole mesh down for the channel availability check.
 - **6 GHz radios** are left disabled.
+- **Steering depends on clients.** 802.11v is a request; some clients
+  ignore it, and a few implement it badly. Observe mode exists so you can
+  see what would happen first.
+- **Scanning on ath11k.** Off-channel scans while serving clients use
+  `ap-force`; if a driver refuses, the survey shows "scan failed" for that
+  radio and the plan works with what it has.
 - **Management VLAN.** The node's own management address is on the untagged
   LAN. A tagged management VLAN is not supported yet.
 - **Wireless adoption** needs the new node within 2.4 GHz range of the

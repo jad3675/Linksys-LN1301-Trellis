@@ -21,10 +21,11 @@ var AlertEvents = []string{
 	"node_joined", "node_removed", "primary_changed",
 	"upgrade_started", "node_upgraded", "upgrade_failed", "firmware_fallback",
 	"radar_detected", "channel_plan_applied", "backhaul_channel_changed", "survey_done", "config_restored",
+	"routing_changed", "routing_rolled_back",
 }
 
 // DefaultAlertEvents are sent when a target lists none.
-var DefaultAlertEvents = []string{"node_down", "node_up", "backhaul_degraded", "primary_changed", "upgrade_failed", "firmware_fallback", "radar_detected", "channel_plan_applied", "config_restored"}
+var DefaultAlertEvents = []string{"node_down", "node_up", "backhaul_degraded", "primary_changed", "upgrade_failed", "firmware_fallback", "radar_detected", "channel_plan_applied", "config_restored", "routing_changed", "routing_rolled_back"}
 
 // AlertTarget is somewhere to send events.
 type AlertTarget struct {

@@ -1446,6 +1446,7 @@ func (a *Agent) insightsLocked(now time.Time, statuses map[string]*platform.Stat
 			"No steering requests, no client measurements, no nightly survey or plan. Steering decisions are still shown as what it would have done. Surveys and plans you start still work.", "settings")
 	}
 	a.dropInsightsLocked(now, add)
+	a.routingInsightsLocked(now, statuses, add)
 	if !c.Roaming {
 		add("warn", "Fast roaming is off", "802.11k/v/r lets clients move between nodes smoothly; neighbour lists and steering need it.", "settings")
 	}

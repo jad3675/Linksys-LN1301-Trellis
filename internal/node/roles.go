@@ -321,6 +321,9 @@ func (a *Agent) buildReport() Report {
 func (a *Agent) reportLoop(ctx context.Context) {
 	for ctx.Err() == nil {
 		a.reportOnce(ctx)
+		if a.role() == RoleMember {
+			a.routingHealStep(time.Now(), a.status())
+		}
 		sleep(ctx, a.t.Report)
 	}
 }

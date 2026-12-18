@@ -81,6 +81,9 @@ private val eventLabels: Map<String, Pair<String, (StatusColors) -> Color>> = ma
     "upgrade_failed" to ("Upgrade failed" to { it.bad }),
     "upgrade_scheduled" to ("Upgrade scheduled" to { it.info }),
     "upgrade_unscheduled" to ("Schedule cancelled" to { it.warn }),
+    "firmware_fallback" to ("Firmware fell back" to { it.bad }),
+    "routing_changed" to ("Routing switched" to { it.ok }),
+    "routing_rolled_back" to ("Routing switched back" to { it.bad }),
 )
 
 @Composable
@@ -106,7 +109,7 @@ fun OverviewTab(view: DashboardView, events: List<Event>?, vm: AppViewModel, wif
     val online = view.nodes.count { it.online }
     val clients = view.nodes.filter { it.online }.flatMap { n -> n.report?.status?.clients.orEmpty() }
     val live = clients.filter { !it.idle }
-    val worst = linkPairs(view).minByOrNull { it.tq }
+    val worst = linkPairs(view).minByOrNull { it.score }
     fun name(id: String) = view.nodes.find { it.id == id }?.name ?: id.take(8)
     val day = events.orEmpty().filter { runCatching { Duration.between(Instant.parse(it.at), Instant.now()).toHours() < 24 }.getOrDefault(false) }
 
@@ -114,7 +117,7 @@ fun OverviewTab(view: DashboardView, events: List<Event>?, vm: AppViewModel, wif
         FlowRow(maxItemsInEachRow = 2, horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Tile("Nodes online", "$online / ${view.nodes.size}", if (online < view.nodes.size) "some are offline" else "all reporting")
             Tile("Clients", live.size.toString(), bandSplit(clients).ifBlank { "none" })
-            Tile("Weakest link", worst?.let { "${it.tq * 100 / 255}%" } ?: "-",
+            Tile("Weakest link", worst?.quality ?: "-",
                 worst?.let { "${name(it.a)} / ${name(it.b)}" + if (it.signal != 0) ", ${it.signal} dBm" else "" } ?: "no mesh links")
             Tile("Events (24 h)", day.size.toString(), day.firstOrNull()?.kind?.replace('_', ' ')?.let { "latest: $it" } ?: "quiet")
             Tile("Config", "v${view.cluster.version}", if (view.staging) "rolling out" else "applied")

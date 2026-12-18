@@ -91,6 +91,8 @@ type Timings struct {
 	Persist       time.Duration // a backhaul condition must last this long to count
 	UpgradeNode   time.Duration // a member must come back upgraded within this
 	SchedulePoll  time.Duration // how often a scheduled rollout checks the clock
+	RoutingGrace  time.Duration // routing switch: slack after hold and verify (0: 2 minutes)
+	HealAfter     time.Duration // member: try the other routing algorithm after this long cut off (0: 5 minutes)
 }
 
 // DefaultTimings are production values.
@@ -115,6 +117,8 @@ func DefaultTimings() Timings {
 		Persist:       90 * time.Second,
 		UpgradeNode:   15 * time.Minute,
 		SchedulePoll:  15 * time.Second,
+		RoutingGrace:  2 * time.Minute,
+		HealAfter:     5 * time.Minute,
 	}
 }
 
@@ -191,8 +195,11 @@ type Agent struct {
 	holdEnd  time.Time
 	contact  time.Time // member: last successful exchange with the primary
 	verify   *verifyState
-	notify   chan struct{} // closed when the document changes
-	kick     chan struct{}
+	heal     routingHeal // member: local routing override
+	// routingLast is how the last routing switch ended (primary).
+	routingLast *RoutingResult
+	notify      chan struct{} // closed when the document changes
+	kick        chan struct{}
 
 	// Results of the last apply.
 	lastOut    *render.Output

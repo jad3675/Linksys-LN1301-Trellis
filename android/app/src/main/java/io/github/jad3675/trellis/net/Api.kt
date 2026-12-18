@@ -154,6 +154,9 @@ class TrellisApi(host: String, isTrusted: (String) -> Boolean) {
     suspend fun resetPower(): WifiView = call("POST", "/api/wifi/power/reset", null, WifiView.serializer())!!
     suspend fun handsOff(on: Boolean): WifiView =
         call("POST", "/api/wifi/handsoff", enc(HandsOff.serializer(), HandsOff(on)), WifiView.serializer())!!
+    suspend fun routing(): RoutingView = call("GET", "/api/mesh/routing", null, RoutingView.serializer())!!
+    suspend fun setRouting(r: String): RoutingView =
+        call("PUT", "/api/mesh/routing", enc(RoutingRequest.serializer(), RoutingRequest(r)), RoutingView.serializer())!!
 
     suspend fun history(): HistoryList = call("GET", "/api/history", null, HistoryList.serializer())!!
     suspend fun restore(v: Long, dry: Boolean): RestorePreview =

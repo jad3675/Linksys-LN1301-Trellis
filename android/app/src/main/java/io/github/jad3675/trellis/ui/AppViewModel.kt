@@ -86,6 +86,8 @@ data class UiState(
     val memberMetrics: Metrics? = null,
     /** Radio management (Radios tab and overview insights). */
     val wifi: WifiView? = null,
+    /** Mesh routing algorithm and switch (Radios tab). */
+    val routing: io.github.jad3675.trellis.net.RoutingView? = null,
     /** The client whose detail sheet is open, and its detail once loaded. */
     val clientMac: String? = null,
     val clientDetail: ClientDetail? = null,
@@ -205,7 +207,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 _state.update { it.copy(events = e) }
                 if (t == Tab.Overview) runCatching { a.wifi() }.onSuccess { w -> _state.update { it.copy(wifi = w) } }
             }
-            Tab.Radios -> { val w = a.wifi(); _state.update { it.copy(wifi = w) } }
+            Tab.Radios -> {
+                val w = a.wifi()
+                val r = runCatching { a.routing() }.getOrNull()
+                _state.update { it.copy(wifi = w, routing = r ?: it.routing) }
+            }
             Tab.Settings -> { val h = a.history(); _state.update { it.copy(history = h.versions) } }
             Tab.Alerts -> { val al = a.alerts(); _state.update { it.copy(alerts = al) } }
             Tab.Firmware -> { val f = a.firmware(); _state.update { it.copy(firmware = f, primaryAway = selfInstalling(f)) } }
@@ -495,6 +501,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun resetPower() = wifiAct("Power reset; nodes are applying it") { it.resetPower() }
     fun setHandsOff(on: Boolean) = wifiAct(if (on) "Hands off: Trellis changes nothing on its own" else "Automation back on") { it.handsOff(on) }
+
+    /** Switch the mesh's routing algorithm; the primary undoes it if the mesh does not reform. */
+    fun setRouting(r: String) = work {
+        val a = api ?: return@work
+        val rv = a.setRouting(r)
+        _state.update { it.copy(routing = rv) }
+        say("Routing switch started")
+        refreshQuiet()
+    }
 
     // ------------------------------------------------------------ history
 

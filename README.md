@@ -16,7 +16,10 @@ network. It's a single Go daemon plus a few small scripts. Everything else
   it steps down on its own.
 - **Backhaul:** 802.11s mesh links with batman-adv routing over them. Wired
   backhaul works too, and several nodes can be wired into the same LAN at
-  once (batman-adv bridge loop avoidance).
+  once (batman-adv bridge loop avoidance). Routing is BATMAN_IV (packet
+  delivery) by default, or BATMAN_V (estimated throughput), switched for
+  the whole network from the Radios page and switched back automatically
+  if the mesh does not reform.
 - **Roaming:** 802.11r (fast transition), 802.11k and 802.11v on every SSID,
   with every node's access points advertised as neighbours. Fast transition
   can be turned off per network, and each client shows whether it uses it.
@@ -62,7 +65,8 @@ network. It's a single Go daemon plus a few small scripts. Everything else
   every node and device in the network, served by any node). SNMPv3 authPriv by default, v2c optional and
   limited to listed sources. The primary sends traps for node down/up,
   backhaul degraded/recovered, joins, removals, primary changes, radar,
-  applied radio plans, configuration restores and firmware fallbacks. A
+  applied radio plans, configuration restores, firmware fallbacks and mesh
+  routing switches (completed or switched back). A
   Zabbix template pair is in [zabbix/](zabbix/): link one host to the
   network and it creates a host per node, and follows the devices you
   name (gone missing, weak signal, dropping off).
@@ -347,6 +351,56 @@ waits for it.
 
 ![Client detail: signal history with the moment it moved, steering record](docs/screenshots/web-client.png)
 
+### Mesh routing: BATMAN_IV or BATMAN_V
+
+batman-adv can route by two measures, and the choice is network-wide:
+
+- **BATMAN_IV** (the default) picks the path that delivers the most
+  packets. A slow rate keeps a weak link reliable, so a direct link at
+  -88 dBm running at 30 Mbit/s can beat two hops through a node in between
+  that each run at 800.
+- **BATMAN_V** (experimental) picks by estimated throughput: the weakest
+  link of a path, halved at every node that forwards on the same radio. It
+  takes the two fast hops. It measures each link with small probe packets
+  (two every half second when the link is idle), which ath11k turns into a
+  real rate estimate within a couple of seconds.
+
+**Radios → Mesh routing** shows the algorithm, what each node runs, and a
+**preview**: each node's path to the wired uplink now, and the one BATMAN_V
+would take, with estimated throughput. Link estimates come from BATMAN_V
+itself once it runs; under BATMAN_IV from the rate the link last carried
+data at, or from its signal if it has carried none yet.
+
+![Mesh routing: what changes under BATMAN_V](docs/screenshots/web-routing.png)
+
+Switching is a backhaul change: nodes on different algorithms still peer
+over 802.11s but don't route for each other. So:
+
+1. Members switch first and the primary last, as for a channel change. A
+   member that can't reach the primary afterwards falls back on its own.
+2. The primary watches the switch. Every member that was online when it
+   started must report on the new algorithm within about six minutes
+   (staged hold, the members' verification window and two minutes of
+   slack). If one doesn't, the primary switches the whole network back,
+   records it in the history as a *routing rollback* and raises a
+   **Mesh routing switched back** alert naming the nodes that didn't make
+   it. A completed switch raises **Mesh routing switched**.
+3. A node that was off during a switch comes back on the old algorithm. It
+   still peers over 802.11s but has no batman neighbours, which only
+   happens when the algorithms differ. After five minutes without the
+   primary it tries the other algorithm, and keeps alternating until it gets
+   through. Once its document agrees with what it is running, it follows
+   the document again.
+
+Switching back to BATMAN_IV works the same way. A restore or an import that
+changes the algorithm is watched in the same way too.
+
+![A switch in progress, with its automatic deadline](docs/screenshots/web-routing-switching.png)
+
+Under BATMAN_V there is no TQ (delivery) figure. Mesh links show the
+estimated throughput instead, in the topology, on the node cards, in the
+graphs and over SNMP.
+
 ## Speed tests
 
 **Nodes → Mesh speed** measures the path between two nodes: the first
@@ -400,7 +454,10 @@ hard-to-guess topic on ntfy.sh or your own server, paste its URL),
 **Discord** or **Slack**-style webhooks, or a plain **JSON webhook** for
 anything else. Each target chooses its events; by default node down and up,
 backhaul degraded, primary changed, failed upgrades, radar, applied radio
-plans and configuration restores. **Send test** checks a target before or
+plans, configuration restores and mesh routing switches. A link sitting on
+the signal or TQ threshold alerts once: it must clear the threshold by 3 dB
+(or 10/255 TQ) to count as recovered, judged on the median of its readings
+over 90 seconds. **Send test** checks a target before or
 after saving.
 
 The primary sends alerts, and after a failover the new primary does. A
@@ -511,6 +568,7 @@ mock API data in a headless browser.
 | ![Configuration history](docs/screenshots/web-history.png) | ![Firmware slots](docs/screenshots/web-slots.png) |
 | ![Mesh speed](docs/screenshots/web-mesh-speed.png) | ![Device history](docs/screenshots/web-device-history.png) |
 | ![Test this device](docs/screenshots/web-device-test.png) | ![The test page on a phone](docs/screenshots/web-speedtest-page.png) |
+| ![Mesh routing](docs/screenshots/web-routing.png) | ![Mesh routing switch in progress](docs/screenshots/web-routing-switching.png) |
 
 **Android app**
 
@@ -520,7 +578,7 @@ mock API data in a headless browser.
 | ![Radios, dark](docs/screenshots/app-radios-dark.png) | ![Clients](docs/screenshots/app-clients.png) | ![Client sheet](docs/screenshots/app-client-sheet.png) | ![Nodes](docs/screenshots/app-nodes.png) |
 | ![Graphs](docs/screenshots/app-graphs.png) | ![Scheduled firmware rollout](docs/screenshots/app-firmware-scheduled.png) | ![Diagnostics](docs/screenshots/app-diagnostics.png) | ![More](docs/screenshots/app-more.png) |
 | ![Alerts](docs/screenshots/app-alerts.png) | ![Configuration history](docs/screenshots/app-history.png) | ![Restore preview](docs/screenshots/app-restore.png) | ![Firmware slots](docs/screenshots/app-slots.png) |
-| ![Mesh speed](docs/screenshots/app-mesh-speed.png) | ![Device history](docs/screenshots/app-device-history.png) | ![Recently seen](docs/screenshots/app-recently-seen.png) | |
+| ![Mesh speed](docs/screenshots/app-mesh-speed.png) | ![Device history](docs/screenshots/app-device-history.png) | ![Recently seen](docs/screenshots/app-recently-seen.png) | ![Mesh routing](docs/screenshots/app-routing.png) |
 
 ## License
 

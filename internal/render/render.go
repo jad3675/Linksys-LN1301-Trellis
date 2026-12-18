@@ -48,6 +48,10 @@ type Input struct {
 	Hostname string
 	// SetupAP adds the provisioning access point (primary, adoption open).
 	SetupAP bool
+	// RoutingOverride, when set, replaces the document's routing algorithm.
+	// A member cut off from the mesh by a routing change it missed uses it
+	// to find the others (see the node's routing self-heal).
+	RoutingOverride string
 
 	Radios   []platform.Radio
 	Ports    []string
@@ -213,7 +217,13 @@ func (r *renderer) network() {
 	if !in.Seeking {
 		b.Section("network", BatIface, "interface")
 		b.Set("network", BatIface, "proto", "batadv")
-		b.Set("network", BatIface, "routing_algo", "BATMAN_IV")
+		routing := in.Cluster.Backhaul.RoutingName()
+		if in.RoutingOverride != "" {
+			routing = in.RoutingOverride
+		}
+		// batman-adv fixes the algorithm when bat0 is created; netifd
+		// destroys and recreates bat0 when this option changes.
+		b.Set("network", BatIface, "routing_algo", config.KernelAlgo(routing))
 		// Several nodes can be wired into the same LAN at once; bridge loop
 		// avoidance is what makes that safe.
 		b.SetBool("network", BatIface, "bridge_loop_avoidance", true)

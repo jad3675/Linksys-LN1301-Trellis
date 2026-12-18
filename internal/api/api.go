@@ -107,6 +107,8 @@ func (s *Server) routes(local bool) http.Handler {
 	mux.HandleFunc("POST /api/wifi/backhaul/apply", s.auth(s.wifiBackhaulApply))
 	mux.HandleFunc("POST /api/wifi/power/reset", s.auth(s.wifiPowerReset))
 	mux.HandleFunc("POST /api/wifi/handsoff", s.auth(s.wifiHandsOff))
+	mux.HandleFunc("GET /api/mesh/routing", s.auth(s.routingView))
+	mux.HandleFunc("PUT /api/mesh/routing", s.auth(s.routingSet))
 	mux.HandleFunc("GET /api/clients/{mac}", s.auth(s.clientDetail))
 	mux.HandleFunc("GET /api/history", s.auth(s.history))
 	mux.HandleFunc("GET /api/alerts", s.auth(s.alertsView))
@@ -234,7 +236,7 @@ func decode(r *http.Request, v any) error {
 func errCode(err error) int {
 	switch {
 	case errors.Is(err, node.ErrNotPrimary), errors.Is(err, node.ErrNotSeeking), errors.Is(err, node.ErrNotMember),
-		errors.Is(err, node.ErrSurveyRunning), errors.Is(err, node.ErrNoPlan), errors.Is(err, node.ErrNoAdvice), errors.Is(err, node.ErrNoChange),
+		errors.Is(err, node.ErrSurveyRunning), errors.Is(err, node.ErrNoPlan), errors.Is(err, node.ErrNoAdvice), errors.Is(err, node.ErrNoChange), errors.Is(err, node.ErrSwitching),
 		errors.Is(err, node.ErrSlotRunning), errors.Is(err, node.ErrSlotUnknown), errors.Is(err, node.ErrSpeedBusy):
 		return http.StatusConflict
 	case errors.Is(err, node.ErrNoSuchNode), errors.Is(err, node.ErrNoHistory), errors.Is(err, node.ErrNoClient), errors.Is(err, node.ErrNoVersion),

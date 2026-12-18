@@ -134,3 +134,4 @@ svg.sigchart { max-width: 100%; height: auto; display: block; }
 .evgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: .1rem .8rem; margin-bottom: .6rem; }
 td.wrap { white-space: normal; min-width: 260px; }
 td.nowrap { white-space: nowrap; }
+tr.hl td { background: color-mix(in srgb, var(--accent, #2f6fde) 8%, transparent); }

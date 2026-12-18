@@ -274,6 +274,24 @@ zabbix_export:
         tags:
         - tag: scope
           value: performance
+    - uuid: 2e5d4a0d22ff4002acc0054092729cb5
+      name: Mesh routing algorithm
+      type: SNMP_AGENT
+      snmp_oid: get[1.3.6.1.4.1.8072.9999.9999.4747.1.1.16.0]
+      key: trellis.mesh.routing
+      delay: 5m
+      description: |-
+        MIB: TRELLIS-MIB
+        batman-adv routing algorithm: BATMAN_IV routes by packet delivery (TQ), BATMAN_V by estimated throughput. Needs 0.10.0.
+      valuemap:
+        name: TRELLIS-MIB::trellisMeshRouting
+      preprocessing:
+      - type: DISCARD_UNCHANGED_HEARTBEAT
+        parameters:
+        - 12h
+      tags:
+      - tag: component
+        value: wireless
     - uuid: 422d856bf0f240c0b07d2df3b70a2e68
       name: Trellis notifications
       type: SNMP_TRAP
@@ -390,6 +408,34 @@ zabbix_export:
         tags:
         - tag: network
           value: config-restore
+        - tag: scope
+          value: notice
+      - uuid: a0a7efb241524153a88f259b408d40f2
+        expression: find(/Trellis mesh node by SNMP/snmptrap["trellis[A-Z]|4747[.]0[.][0-9]"],,"regexp","trellisRoutingChanged|4747[.]0[.]13[^0-9]")=1
+        name: 'Trellis: Mesh routing switched (trap)'
+        event_name: 'Trellis: Mesh routing switched (trap)'
+        recovery_mode: NONE
+        type: MULTIPLE
+        priority: INFO
+        description: Every node that was online now runs the new mesh routing algorithm (the trap text names it). Acknowledge to close.
+        manual_close: 'YES'
+        tags:
+        - tag: network
+          value: routing
+        - tag: scope
+          value: notice
+      - uuid: cbf8a1b91494491da38c860b7061693a
+        expression: find(/Trellis mesh node by SNMP/snmptrap["trellis[A-Z]|4747[.]0[.][0-9]"],,"regexp","trellisRoutingRolledBack|4747[.]0[.]14[^0-9]")=1
+        name: 'Trellis: Mesh routing switched back (trap)'
+        event_name: 'Trellis: Mesh routing switched back (trap)'
+        recovery_mode: NONE
+        type: MULTIPLE
+        priority: WARNING
+        description: A switch of the mesh routing algorithm did not complete in time and the primary switched the network back. The trap text names the nodes that did not come back. Acknowledge to close.
+        manual_close: 'YES'
+        tags:
+        - tag: network
+          value: routing
         - tag: scope
           value: notice
       - uuid: 0f80ac3e05b5418fac489d82ce18130f
@@ -707,16 +753,18 @@ zabbix_export:
         trigger_prototypes:
         - uuid: c2c7d196118a47119686751c17a7803c
           expression: max(/Trellis mesh node by SNMP/trellis.link.tq[{#SNMPINDEX}],5m)*2.55<{$TRELLIS.MESH.TQ.MIN}
+          recovery_mode: RECOVERY_EXPRESSION
+          recovery_expression: min(/Trellis mesh node by SNMP/trellis.link.tq[{#SNMPINDEX}],5m)*2.55>={$TRELLIS.MESH.TQ.MIN}+10
           name: 'Trellis: Mesh link to {#PEERNAME} is degraded'
           event_name: 'Trellis: Mesh link to {#PEERNAME} is degraded (quality below {$TRELLIS.MESH.TQ.MIN}/255 for 5m)'
           opdata: 'Quality: {ITEM.LASTVALUE1}'
           priority: WARNING
-          description: Packet loss on the mesh hop is high. Move the nodes closer or remove obstacles.
+          description: Packet loss on the mesh hop is high. Move the nodes closer or remove obstacles. Recovers once quality stays 10/255 above the threshold for 5 minutes, so a link sitting on the threshold does not flap. BATMAN_IV only.
           tags:
           - tag: scope
             value: performance
         - uuid: b7121617a5664d788e284e1f618fcf17
-          expression: nodata(/Trellis mesh node by SNMP/trellis.link.tq[{#SNMPINDEX}],5m)=1
+          expression: nodata(/Trellis mesh node by SNMP/trellis.link.lastseen[{#SNMPINDEX}],5m)=1
           name: 'Trellis: Mesh link to {#PEERNAME} lost'
           priority: AVERAGE
           manual_close: 'YES'
@@ -754,6 +802,9 @@ zabbix_export:
         trigger_prototypes:
         - uuid: a5feb597c4ef45ea8d7a8796ef871716
           expression: max(/Trellis mesh node by SNMP/trellis.link.signal[{#SNMPINDEX}],5m)<{$TRELLIS.MESH.SIGNAL.MIN}
+          recovery_mode: RECOVERY_EXPRESSION
+          recovery_expression: min(/Trellis mesh node by SNMP/trellis.link.signal[{#SNMPINDEX}],5m)>={$TRELLIS.MESH.SIGNAL.MIN}+3
+          description: Recovers once the signal stays 3 dB above the threshold for 5 minutes, so a link sitting on the threshold does not flap.
           name: 'Trellis: Mesh link to {#PEERNAME} has weak signal'
           event_name: 'Trellis: Mesh link to {#PEERNAME} has weak signal (below {$TRELLIS.MESH.SIGNAL.MIN} dBm for 5m)'
           opdata: 'Signal: {ITEM.LASTVALUE1}'
@@ -796,6 +847,55 @@ zabbix_export:
         - type: MULTIPLIER
           parameters:
           - '1000'
+        master_item:
+          key: trellis.link.walk
+        tags:
+        - tag: component
+          value: wireless
+        - tag: peer
+          value: '{#PEERNAME}'
+      - uuid: 2c3ec91bf4eb4c6280dd5d4007bb44bd
+        name: 'Mesh link {#PEERNAME} ({#PEERMAC}): Estimated throughput'
+        type: DEPENDENT
+        key: trellis.link.throughput[{#SNMPINDEX}]
+        delay: '0'
+        units: bps
+        description: |-
+          MIB: TRELLIS-MIB
+          BATMAN_V's estimate of the link, its routing metric. No values under BATMAN_IV.
+        preprocessing:
+        - type: SNMP_WALK_VALUE
+          parameters:
+          - 1.3.6.1.4.1.8072.9999.9999.4747.1.3.1.12.{#SNMPINDEX}
+          - '0'
+        - type: MULTIPLIER
+          parameters:
+          - '1000'
+        master_item:
+          key: trellis.link.walk
+        tags:
+        - tag: component
+          value: wireless
+        - tag: peer
+          value: '{#PEERNAME}'
+      - uuid: 2d6d53eca599451486768835e9d74ea9
+        name: 'Mesh link {#PEERNAME} ({#PEERMAC}): Last seen'
+        type: DEPENDENT
+        key: trellis.link.lastseen[{#SNMPINDEX}]
+        delay: '0'
+        value_type: FLOAT
+        units: s
+        description: |-
+          MIB: TRELLIS-MIB
+          Time since batman-adv last heard the neighbour. Present under both routing algorithms; "link lost" watches it.
+        preprocessing:
+        - type: SNMP_WALK_VALUE
+          parameters:
+          - 1.3.6.1.4.1.8072.9999.9999.4747.1.3.1.9.{#SNMPINDEX}
+          - '0'
+        - type: MULTIPLIER
+          parameters:
+          - '0.001'
         master_item:
           key: trellis.link.walk
         tags:
@@ -852,6 +952,12 @@ zabbix_export:
           item:
             host: Trellis mesh node by SNMP
             key: trellis.link.rxrate[{#SNMPINDEX}]
+          drawtype: BOLD_LINE
+        - sortorder: '2'
+          color: 2774A4
+          item:
+            host: Trellis mesh node by SNMP
+            key: trellis.link.throughput[{#SNMPINDEX}]
           drawtype: BOLD_LINE
     - uuid: 76cd0dc4384144738d7d8dc8b7ea9260
       name: Client discovery
@@ -1355,6 +1461,15 @@ zabbix_export:
         newvalue: member
       - value: '3'
         newvalue: primary
+    - uuid: ac71391dfb6340bfba402318e8b447d8
+      name: TRELLIS-MIB::trellisMeshRouting
+      mappings:
+      - value: '0'
+        newvalue: unknown
+      - value: '1'
+        newvalue: BATMAN_IV
+      - value: '2'
+        newvalue: BATMAN_V
     - uuid: aad41440ccbe4a2591d9db88ea50c461
       name: TRELLIS-MIB::trellisRadioOperStatus
       mappings:

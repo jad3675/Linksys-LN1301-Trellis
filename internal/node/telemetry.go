@@ -78,6 +78,42 @@ type linkHealth struct {
 	bad     bool
 	pending time.Time // when the opposite condition was first seen
 	detail  string
+	// Recent samples per direction (node id -> samples of its view of the
+	// peer). Judged by their median, so one stray reading neither raises
+	// nor clears an alert.
+	samples map[string][]linkSample
+}
+
+type linkSample struct {
+	at     time.Time
+	signal int
+	tq     int
+}
+
+// Hysteresis: a degraded link must be this much better than the threshold
+// before it counts as recovered. A link sitting on the threshold otherwise
+// raises and clears alerts all day.
+const (
+	signalRecoverMargin = 3  // dB
+	tqRecoverMargin     = 10 // of 255
+)
+
+// medianNonZero is the median of the non-zero values, 0 if none.
+func medianNonZero(xs []int) int {
+	var v []int
+	for _, x := range xs {
+		if x != 0 {
+			v = append(v, x)
+		}
+	}
+	if len(v) == 0 {
+		return 0
+	}
+	sort.Ints(v)
+	if len(v)%2 == 1 {
+		return v[len(v)/2]
+	}
+	return (v[len(v)/2-1] + v[len(v)/2]) / 2 // rounds towards zero
 }
 
 // telemetryState is the primary's view across nodes.
@@ -347,8 +383,15 @@ func (a *Agent) healthOnce(now time.Time) {
 		return r != nil && now.Sub(r.At) < a.t.Online
 	})
 
-	// Backhaul: judge each node pair by the worse of its two directions.
+	// Backhaul: judge each node pair by the worse of its two directions,
+	// each by the median of its readings over the persistence window.
+	// Degraded below a threshold; recovered only above it by a margin;
+	// in between, a link keeps the state it has.
 	minTQ, minSig := c.SNMP.TQThreshold(), c.SNMP.SignalThreshold()
+	persist := a.t.Persist
+	if persist == 0 {
+		persist = a.t.Online
+	}
 	macNode := map[string]string{}
 	for id, st := range statuses {
 		for _, m := range st.MeshMACs {
@@ -356,8 +399,8 @@ func (a *Agent) healthOnce(now time.Time) {
 		}
 	}
 	type obs struct {
-		bad    bool
-		detail string
+		bad, good bool // neither: in the hysteresis band
+		detail    string
 	}
 	cur := map[string]*obs{}
 	keyNodes := map[string][2]string{}
@@ -369,38 +412,65 @@ func (a *Agent) healthOnce(now time.Time) {
 			}
 			k := pairKey(id, peer)
 			keyNodes[k] = [2]string{id, peer}
+			h := a.tel.links[k]
+			if h == nil {
+				h = &linkHealth{}
+				a.tel.links[k] = h
+			}
+			if h.samples == nil {
+				h.samples = map[string][]linkSample{}
+			}
+			ss := append(h.samples[id], linkSample{at: now, signal: nb.Signal, tq: nb.TQ})
+			for len(ss) > 1 && now.Sub(ss[0].at) > persist {
+				ss = ss[1:]
+			}
+			h.samples[id] = ss
+			sigs, tqs := make([]int, len(ss)), make([]int, len(ss))
+			for i, s := range ss {
+				sigs[i], tqs[i] = s.signal, s.tq
+			}
+			sig, tq := medianNonZero(sigs), medianNonZero(tqs)
+
 			o := cur[k]
 			if o == nil {
-				o = &obs{}
+				o = &obs{good: true}
 				cur[k] = o
 			}
 			var why []string
-			if nb.TQ > 0 && nb.TQ < minTQ {
-				why = append(why, fmt.Sprintf("TQ %d < %d", nb.TQ, minTQ))
+			if tq > 0 && tq < minTQ {
+				why = append(why, fmt.Sprintf("TQ %d < %d", tq, minTQ))
 			}
-			if nb.Signal != 0 && nb.Signal < minSig {
-				why = append(why, fmt.Sprintf("signal %d dBm < %d", nb.Signal, minSig))
+			if sig != 0 && sig < minSig {
+				why = append(why, fmt.Sprintf("signal %d dBm < %d", sig, minSig))
 			}
 			if len(why) > 0 && !o.bad {
 				o.bad = true
 				o.detail = a.nodeNameLocked(id) + ": " + strings.Join(why, ", ")
 			}
-			if !o.bad && o.detail == "" {
-				o.detail = fmt.Sprintf("TQ %d, signal %d dBm", nb.TQ, nb.Signal)
+			if (tq > 0 && tq < minTQ+tqRecoverMargin) || (sig != 0 && sig < minSig+signalRecoverMargin) {
+				o.good = false
+			}
+			if !o.bad && (o.detail == "" || !o.good) {
+				switch {
+				case tq > 0:
+					o.detail = fmt.Sprintf("TQ %d, signal %d dBm", tq, sig)
+				case nb.Throughput > 0:
+					o.detail = fmt.Sprintf("%.0f Mbit/s, signal %d dBm", nb.Throughput, sig)
+				default:
+					o.detail = fmt.Sprintf("signal %d dBm", sig)
+				}
 			}
 		}
 	}
-	persist := a.t.Persist
-	if persist == 0 {
-		persist = a.t.Online
-	}
 	for k, o := range cur {
 		h := a.tel.links[k]
-		if h == nil {
-			h = &linkHealth{}
-			a.tel.links[k] = h
+		want := h.bad // in the band: hold
+		if o.bad {
+			want = true
+		} else if o.good {
+			want = false
 		}
-		if o.bad == h.bad {
+		if want == h.bad {
 			h.pending = time.Time{}
 			continue
 		}
@@ -410,9 +480,9 @@ func (a *Agent) healthOnce(now time.Time) {
 		if now.Sub(h.pending) < persist {
 			continue
 		}
-		h.bad, h.pending = o.bad, time.Time{}
+		h.bad, h.pending = want, time.Time{}
 		kind := EvBackhaulRecovered
-		if o.bad {
+		if want {
 			kind = EvBackhaulDegraded
 		}
 		n := keyNodes[k]
@@ -424,6 +494,7 @@ func (a *Agent) healthOnce(now time.Time) {
 		}
 	}
 	a.wifiStepLocked(now, statuses)
+	a.routingStepLocked(now, statuses)
 }
 
 // ---------------------------------------------------------------- clients

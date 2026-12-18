@@ -24,12 +24,17 @@ IMPORTS
         FROM NET-SNMP-MIB;
 
 trellisMIB MODULE-IDENTITY
-    LAST-UPDATED "202612181300Z"
+    LAST-UPDATED "202612190000Z"
     ORGANIZATION "Trellis"
     CONTACT-INFO "https://github.com/jad3675/Linksys-LN1301-Trellis"
     DESCRIPTION
         "Status of a Trellis mesh node and, on the primary, of the whole
         network."
+    REVISION     "202612190000Z"
+    DESCRIPTION
+        "trellisMeshRouting; trellisLinkThroughput; trellisLinkTq is left
+        out under BATMAN_V, which has no TQ. Notifications
+        trellisRoutingChanged and trellisRoutingRolledBack."
     REVISION     "202612181300Z"
     DESCRIPTION
         "trellisClusterNodeTable is served by every node, members from a
@@ -189,6 +194,16 @@ trellisStickyClients OBJECT-TYPE
         "Wi-Fi clients that have held on to a distant node at a weak signal
         for at least two minutes. Known on the primary only; 0 elsewhere."
     ::= { trellisNode 15 }
+
+trellisMeshRouting OBJECT-TYPE
+    SYNTAX      INTEGER { unknown(0), batmanIV(1), batmanV(2) }
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION
+        "The batman-adv routing algorithm this node's mesh runs: BATMAN_IV
+        routes by packet delivery (TQ), BATMAN_V by estimated link
+        throughput. unknown when the node has no mesh interface."
+    ::= { trellisNode 16 }
 
 -- Radios
 
@@ -352,7 +367,8 @@ TrellisLinkEntry ::= SEQUENCE {
     trellisLinkRxRate       Gauge32,
     trellisLinkLastSeen     Gauge32,
     trellisLinkIdle         TruthValue,
-    trellisLinkRateAge      Gauge32
+    trellisLinkRateAge      Gauge32,
+    trellisLinkThroughput   Gauge32
 }
 
 trellisLinkPeerMac OBJECT-TYPE
@@ -387,7 +403,10 @@ trellisLinkTq OBJECT-TYPE
     SYNTAX      Gauge32 (0..255)
     MAX-ACCESS  read-only
     STATUS      current
-    DESCRIPTION "batman-adv transmit quality towards the neighbour."
+    DESCRIPTION
+        "batman-adv transmit quality towards the neighbour. BATMAN_IV only:
+        absent under BATMAN_V, which measures throughput instead (see
+        trellisLinkThroughput)."
     ::= { trellisLinkEntry 5 }
 
 trellisLinkSignal OBJECT-TYPE
@@ -444,6 +463,16 @@ trellisLinkRateAge OBJECT-TYPE
     STATUS      current
     DESCRIPTION "Time since trellisLinkTxRate was measured."
     ::= { trellisLinkEntry 11 }
+
+trellisLinkThroughput OBJECT-TYPE
+    SYNTAX      Gauge32
+    UNITS       "kbit/s"
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION
+        "BATMAN_V's estimate of the link's throughput, its routing metric.
+        BATMAN_V only: absent under BATMAN_IV."
+    ::= { trellisLinkEntry 12 }
 
 -- Clients
 
@@ -960,6 +989,23 @@ trellisFirmwareFallback NOTIFICATION-TYPE
         previous firmware slot. trellisNotifyDetail names both versions."
     ::= { trellisNotifications 12 }
 
+trellisRoutingChanged NOTIFICATION-TYPE
+    OBJECTS     { trellisNotifyNodeName, trellisNotifyNodeId, trellisNotifyPeerName, trellisNotifyDetail }
+    STATUS      current
+    DESCRIPTION
+        "A switch of the mesh routing algorithm completed: every node that
+        was online runs the new one. Sent by the primary."
+    ::= { trellisNotifications 13 }
+
+trellisRoutingRolledBack NOTIFICATION-TYPE
+    OBJECTS     { trellisNotifyNodeName, trellisNotifyNodeId, trellisNotifyPeerName, trellisNotifyDetail }
+    STATUS      current
+    DESCRIPTION
+        "A switch of the mesh routing algorithm did not complete in time
+        and the primary switched the network back. trellisNotifyDetail
+        names the nodes that did not come back."
+    ::= { trellisNotifications 14 }
+
 -- Conformance
 
 trellisCompliances OBJECT IDENTIFIER ::= { trellisConformance 1 }
@@ -978,7 +1024,7 @@ trellisNodeGroup OBJECT-GROUP
         trellisNetworkName, trellisConfigVersion, trellisConfigState,
         trellisPrimaryName, trellisClientCount, trellisMeshNeighborCount,
         trellisCpuLoad, trellisWiredUplink, trellisPrimaryContactAge,
-        trellisWiredClientCount, trellisStickyClients
+        trellisWiredClientCount, trellisStickyClients, trellisMeshRouting
     }
     STATUS      current
     DESCRIPTION "Node scalars."
@@ -993,7 +1039,7 @@ trellisTableGroup OBJECT-GROUP
         trellisLinkPeerAddress, trellisLinkPeerName, trellisLinkPeerId,
         trellisLinkTq, trellisLinkSignal, trellisLinkTxRate,
         trellisLinkRxRate, trellisLinkLastSeen, trellisLinkIdle,
-        trellisLinkRateAge,
+        trellisLinkRateAge, trellisLinkThroughput,
         trellisClientAddress, trellisClientIfName, trellisClientSsid,
         trellisClientBand, trellisClientSignal, trellisClientTxRate,
         trellisClientRxRate, trellisClientTxOctets, trellisClientRxOctets,
@@ -1029,7 +1075,8 @@ trellisNotificationGroup NOTIFICATION-GROUP
         trellisBackhaulRecovered, trellisNodeJoined, trellisNodeRemoved,
         trellisPrimaryChanged, trellisTest, trellisRadarDetected,
         trellisRadioPlanApplied, trellisConfigRestored,
-        trellisFirmwareFallback
+        trellisFirmwareFallback, trellisRoutingChanged,
+        trellisRoutingRolledBack
     }
     STATUS      current
     DESCRIPTION "Notifications sent by the primary."

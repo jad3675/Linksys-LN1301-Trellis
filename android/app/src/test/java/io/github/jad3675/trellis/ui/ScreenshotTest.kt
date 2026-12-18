@@ -188,6 +188,20 @@ class ScreenshotTest {
         }
         rule.onRoot().captureRoboImage("build/outputs/roborazzi/26-mesh-speed.png")
     }
+    @Test fun routing() {
+        val rv = TrellisJson.decodeFromString(io.github.jad3675.trellis.net.RoutingView.serializer(), res("routing.json"))
+        val vm = AppViewModel(ApplicationProvider.getApplicationContext<Application>())
+        rule.setContent {
+            TrellisTheme(false) {
+                androidx.compose.material3.Surface {
+                    androidx.compose.foundation.layout.Column(Modifier.verticalScroll(rememberScrollState()).padding(12.dp)) {
+                        RoutingCard(rv, vm)
+                    }
+                }
+            }
+        }
+        rule.onRoot().captureRoboImage("build/outputs/roborazzi/29-routing.png")
+    }
     @Test fun deviceHistory() {
         val d = TrellisJson.decodeFromString(ClientDetail.serializer(), res("client_rich.json"))
         val hd = TrellisJson.decodeFromString(io.github.jad3675.trellis.net.DeviceDetail.serializer(), res("device_history.json"))

@@ -123,6 +123,19 @@ speed={"results":[
 devspeed={"node":ids["Main"],"mac":"b6:00:00:00:00:01","band":"5g","signal":-55,"port":80,"mesh":speed["results"][1],
   "nodes":[{"id":ids[n],"name":n,"ip":"192.168.88.%d"%(20+names.index(n)),"token":"x"} for n in ["Main","Upstairs","Bedroom"]]}
 metrics={"start":iso(now-dt.timedelta(hours=1)),"step":10,"series":{"air.2g.busy":[8+(i%7) for i in range(360)],"air.5g.busy":[4+(i%3) for i in range(360)],"air.mesh.busy":[15+(i%9) for i in range(360)],"air.2g.other":[5+(i%4) for i in range(360)],"air.5g.other":[2]*360,"air.mesh.other":[7+(i%5) for i in range(360)]}}
+# Mesh routing: still on BATMAN_IV, with the preview of a switch. Attic-like
+# Bedroom reaches Main over a weak direct link today.
+routing={"routing":"batman_iv","nodes":[{"id":ids[n],"name":n,"online":True,"running":"BATMAN_IV"} for n in sorted(names)],
+  "preview":{"uplinks":["Main"],"changes":2,"basis":{"rate":24,"signal":6},"links":[],
+    "paths":[{"node":"Bedroom","now":["Bedroom","Main"],"now_mbps":28.2,"v":["Bedroom","Office","Main"],"v_mbps":177.3,"changed":True},
+             {"node":"Basement","now":["Basement","Main"],"now_mbps":354.5,"v":["Basement","Main"],"v_mbps":354.5,"changed":False},
+             {"node":"DiningRoom","now":["DiningRoom","Main"],"now_mbps":354.5,"v":["DiningRoom","Main"],"v_mbps":354.5,"changed":False},
+             {"node":"LivingRoom","now":["LivingRoom","Upstairs","Main"],"now_mbps":121.0,"v":["LivingRoom","Main"],"v_mbps":445.9,"changed":True},
+             {"node":"Office","now":["Office","Main"],"now_mbps":304.7,"v":["Office","Main"],"v_mbps":304.7,"changed":False},
+             {"node":"Upstairs","now":["Upstairs","Main"],"now_mbps":588.1,"v":["Upstairs","Main"],"v_mbps":588.1,"changed":False}]},
+  "last":None}
+routing_trial=dict(routing, routing="batman_v", trial={"from":"batman_iv","to":"batman_v","version":31,"started":iso(now),"deadline":iso(now+dt.timedelta(minutes=5,seconds=40)),"expect":[ids[n] for n in names if n!="Main"]},
+  nodes=[{"id":ids[n],"name":n,"online":True,"running":"BATMAN_V" if n in ("Main","Upstairs","Office","Basement") else "BATMAN_IV"} for n in sorted(names)])
 
 
 def serve():
@@ -132,7 +145,7 @@ def serve():
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     return f"http://127.0.0.1:{srv.server_address[1]}"
 
-async def run(base, shot, action, width=1180, dark=False):
+async def run(base, shot, action, width=1180, dark=False, element=None, routing_view=None):
     async with async_playwright() as p:
         kw = {"executable_path": os.environ["CHROME"]} if os.environ.get("CHROME") else {}
         b = await p.chromium.launch(**kw)
@@ -147,7 +160,7 @@ async def run(base, shot, action, width=1180, dark=False):
                 return await r.fulfill(body=b"\0" * (4 << 20))
             if path.startswith("speedtest/up"):
                 return await r.fulfill(json={"bytes": 4 << 20})
-            for pre, val in [("api/alerts", alerts), ("api/history", history), ("api/info", info), ("api/view", view), ("api/wifi", wifi), ("api/clients/", detail), ("api/clients", clients),
+            for pre, val in [("api/mesh/routing", routing_view or routing), ("api/alerts", alerts), ("api/history", history), ("api/info", info), ("api/view", view), ("api/wifi", wifi), ("api/clients/", detail), ("api/clients", clients),
                              ("api/devices/", devdetail), ("api/devices", devices), ("api/speedtest/device", devspeed), ("api/speedtest", speed),
                              ("api/metrics", metrics), ("api/events", {"events": [{"at": iso(now), "kind": "survey_done", "detail": "2 radios to move"}]})]:
                 if path.startswith(pre):
@@ -159,7 +172,10 @@ async def run(base, shot, action, width=1180, dark=False):
         await pg.goto(base + "/")
         await pg.wait_for_timeout(1200)
         await action(pg)
-        await pg.screenshot(path=str(TMP / shot), full_page=True)
+        if element:
+            await pg.locator(element).screenshot(path=str(TMP / shot))
+        else:
+            await pg.screenshot(path=str(TMP / shot), full_page=True)
         await b.close()
         if errs:
             raise SystemExit(f"{shot}: page errors: {errs}")
@@ -213,6 +229,8 @@ def main():
                                ("alerts.png", alertstab, 1180, False), ("alertedit.png", alertedit, 1180, False), ("settings.png", settings, 1180, False),
                                ("nodes.png", nodes, 1180, False), ("devtest.png", devtest, 1180, False), ("speedpage.png", speedpage, 420, False)]:
         asyncio.run(run(base, shot, act, w, dark))
+    asyncio.run(run(base, "routing.png", radio, 1180, False, "#mesh-routing"))
+    asyncio.run(run(base, "routing-trial.png", radio, 1180, False, "#mesh-routing", routing_trial))
     h = Image.open(TMP / "radio.png").size[1]
     save("radio.png", "web-radios.png", (0, 0, 1180, 2050))
     save("radio.png", "web-radios-steering.png", (0, max(0, h - 1550), 1180, h))
@@ -225,6 +243,8 @@ def main():
     save("devtest.png", "web-device-test.png", (0, 60, 1180, 400))
     save("speedpage.png", "web-speedtest-page.png", width=420)
     save("graphs.png", "web-airtime.png")
+    save("routing.png", "web-routing.png")
+    save("routing-trial.png", "web-routing-switching.png")
     save("overview.png", "web-overview-insights.png", (0, 0, 1180, 505))
     save("radio-dark.png", "web-radios-phone-dark.png", (0, 0, 10000, 2600), width=420)
     save("alerts.png", "web-alerts.png", (0, 0, 1180, 760))

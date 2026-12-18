@@ -173,6 +173,16 @@ func Build(d *Data) []Var {
 	sc(13, tGauge, u(age))
 	sc(14, tGauge, strconv.Itoa(wiredClients))
 	sc(15, tGauge, strconv.Itoa(d.Sticky))
+	routing := 0
+	if st != nil {
+		switch st.Routing {
+		case "BATMAN_IV":
+			routing = 1
+		case "BATMAN_V":
+			routing = 2
+		}
+	}
+	sc(16, tInteger, strconv.Itoa(routing))
 
 	if st != nil {
 		// Radios, in the order the node reports them.
@@ -225,13 +235,18 @@ func Build(d *Data) []Var {
 			col(2, tOctet, hex)
 			col(3, tString, clean(nm[0]))
 			col(4, tString, nm[1])
-			col(5, tGauge, strconv.Itoa(nb.TQ))
+			if nb.TQ > 0 || nb.Throughput == 0 { // BATMAN_V has no TQ
+				col(5, tGauge, strconv.Itoa(nb.TQ))
+			}
 			col(6, tInteger, strconv.Itoa(nb.Signal))
 			col(7, tGauge, kbps(nb.TxRate))
 			col(8, tGauge, kbps(nb.RxRate))
 			col(9, tGauge, strconv.Itoa(nb.LastSeenMs))
 			col(10, tInteger, truth(nb.Idle))
 			col(11, tGauge, strconv.FormatInt(nb.RateAge, 10))
+			if nb.Throughput > 0 {
+				col(12, tGauge, kbps(nb.Throughput))
+			}
 		}
 		// Clients.
 		for _, c := range st.Clients {

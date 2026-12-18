@@ -85,6 +85,27 @@ fun fmtAgoMs(ms: Long): String {
 fun bandName(b: String) = when (b) { "2g" -> "2.4 GHz"; "5g" -> "5 GHz"; else -> b }
 
 fun tqColor(tq: Int, c: StatusColors) = when { tq >= 200 -> c.ok; tq >= 150 -> c.warn; tq > 0 -> c.bad; else -> c.idle }
+
+// A mesh link's quality: delivery (TQ) under BATMAN_IV, estimated throughput
+// under BATMAN_V, which has no TQ. linkScore is 0..1 for bars and ordering.
+fun linkScore(tq: Int, throughput: Double): Double = when {
+    tq > 0 -> tq / 255.0
+    throughput > 0 -> minOf(1.0, throughput / 600)
+    else -> 0.0
+}
+fun linkQual(tq: Int, throughput: Double): String = when {
+    tq > 0 -> "${tq * 100 / 255}%"
+    throughput > 0 -> "≈${fmtMbps(throughput)} Mb/s"
+    else -> ""
+}
+fun linkColor(tq: Int, throughput: Double, c: StatusColors) = when {
+    tq > 0 -> tqColor(tq, c)
+    throughput >= 300 -> c.ok
+    throughput >= 80 -> c.warn
+    throughput > 0 -> c.bad
+    else -> c.idle
+}
+fun fmtMbps(v: Double) = if (v >= 100) v.roundToInt().toString() else "%.1f".format(v)
 fun sigColor(dbm: Int, c: StatusColors) = when { dbm == 0 -> c.idle; dbm >= -60 -> c.ok; dbm >= -72 -> c.warn; else -> c.bad }
 
 @Composable
@@ -259,6 +280,8 @@ fun MetricsCharts(m: Metrics, macNames: Map<String, String>) {
         LineChart("Mesh link quality (TQ)", m.start, m.step,
             links.mapNotNull { l -> s["link.$l.tq"]?.let { pts -> Series(name(l), pts.map { v -> v?.let { it / 255 * 100 } }) } },
             { "${it.roundToInt()}%" }, min = 0.0, max = 100.0, clamp = true)
+        val tput = links.mapNotNull { l -> s["link.$l.tput"]?.let { Series(name(l), it) } }
+        if (tput.isNotEmpty()) LineChart("Mesh link throughput (BATMAN_V estimate)", m.start, m.step, tput, { "${it.roundToInt()} Mb/s" }, min = 0.0)
         LineChart("Mesh link signal", m.start, m.step,
             links.mapNotNull { l -> s["link.$l.signal"]?.let { Series(name(l), it) } }, { "${it.roundToInt()} dBm" })
         LineChart("Mesh link PHY rate (while carrying traffic)", m.start, m.step,

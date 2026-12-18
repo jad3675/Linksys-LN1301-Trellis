@@ -82,6 +82,9 @@ func edgePorts(st *platform.Status, nodeMACs map[string]bool) (edge map[string]b
 		if mac == gw || nodeMACs[mac] {
 			notEdge[e.Port] = true
 		}
+		if mac == gw && carrier[e.Port] {
+			st.Uplink = true
+		}
 	}
 	edge = map[string]bool{}
 	for p := range carrier {

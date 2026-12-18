@@ -82,14 +82,21 @@ raises an informational problem you close by hand.
 | Node | not part of a network; configuration failed or stuck verifying; lost contact with the primary; too few mesh neighbours; high CPU; firmware changed (info) |
 | Radios | interface down; channel over `{$TRELLIS.AIRTIME.OTHER.MAX}`% busy with other traffic for 30 minutes |
 | Clients (primary) | `{$TRELLIS.STICKY.MAX}` or more sticky clients for an hour (info) |
-| Mesh links | quality below `{$TRELLIS.MESH.TQ.MIN}` (0-255, default 150), signal below `{$TRELLIS.MESH.SIGNAL.MIN}`, link lost |
+| Mesh links | quality below `{$TRELLIS.MESH.TQ.MIN}` (0-255, default 150), signal below `{$TRELLIS.MESH.SIGNAL.MIN}`, link lost. Quality and signal recover only once they clear the threshold by 10/255 and 3 dB for 5 minutes, so a link sitting on the threshold raises one problem, not one an hour |
 | Network | node offline, node behind on configuration, node on different firmware than the primary (info), primary changed (info), no current network view from the polled node |
 | Watched devices | gone missing, weak signal, keeps dropping off (see below) |
-| Traps | node down/up, backhaul degraded/recovered, primary changed, test; radar detected, radio changes applied (info) and configuration restored (warning), from 0.8.0; firmware fell back (high), from 0.9.0 |
+| Traps | node down/up, backhaul degraded/recovered, primary changed, test; radar detected, radio changes applied (info) and configuration restored (warning), from 0.8.0; firmware fell back (high), from 0.9.0; mesh routing switched (info) and switched back (warning), from 0.10.0 |
 
 "Node X is offline" (network host) and "Node X is down (trap)" (the
 primary's node host) report the same thing. Keep both if traps are your
 fast path and polling your safety net, or disable one of the prototypes.
+
+Under BATMAN_V (see "Mesh routing" in the main README) there is no TQ:
+the quality items of mesh links get no values and their trigger stays
+quiet, and the **Estimated throughput** item carries BATMAN_V's measure of
+the link instead (it is also on the PHY rate graph). "Link lost" watches
+the time since batman-adv last heard the neighbour, which both algorithms
+report. **Mesh routing algorithm** shows which one a node runs.
 
 Readings of 0 dBm on mesh links and clients mean "no reading yet" and are
 discarded, so they no longer pull the graphs to 0. Mesh links the node has

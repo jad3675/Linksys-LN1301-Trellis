@@ -61,6 +61,8 @@ import io.github.jad3675.trellis.net.SteerAttempt
 import io.github.jad3675.trellis.net.Util
 import io.github.jad3675.trellis.net.WifiSettingsRequest
 import io.github.jad3675.trellis.net.WifiView
+import io.github.jad3675.trellis.net.RoutingView
+import java.time.Duration
 import java.time.Instant
 import java.time.ZoneId
 import kotlin.math.roundToInt
@@ -92,7 +94,7 @@ private fun InsightRow(i: Insight, vm: AppViewModel) {
         }
         val a = i.action
         val go: (() -> Unit)? = when {
-            a == "survey" || a == "plan" || a == "backhaul" || a == "settings" -> { { vm.selectTab(Tab.Radios) } }
+            a == "survey" || a == "plan" || a == "backhaul" || a == "settings" || a == "routing" -> { { vm.selectTab(Tab.Radios) } }
             a == "clients" -> { { vm.selectTab(Tab.Clients) } }
             a.startsWith("client:") -> { { vm.showClient(a.removePrefix("client:")) } }
             a.startsWith("node:") -> { { vm.selectTab(Tab.Nodes) } }
@@ -105,7 +107,7 @@ private fun InsightRow(i: Insight, vm: AppViewModel) {
 // ------------------------------------------------------------------ radios tab
 
 @Composable
-fun RadiosTab(w: WifiView?, vm: AppViewModel) {
+fun RadiosTab(w: WifiView?, vm: AppViewModel, routing: RoutingView? = null) {
     if (w == null) {
         Text("Loading…", Modifier.padding(16.dp)); return
     }
@@ -115,6 +117,7 @@ fun RadiosTab(w: WifiView?, vm: AppViewModel) {
         PlanCard(w, vm)
         SurveyCard(w, vm)
         BackhaulCard(w, vm)
+        routing?.let { RoutingCard(it, vm) }
         Text("Radios", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(top = 10.dp, bottom = 2.dp))
         w.nodes.forEach { NodeRadiosCard(it) }
         Text(
@@ -333,6 +336,88 @@ private fun PlanCard(w: WifiView, vm: AppViewModel) {
     }
     if (confirm) Confirm("Apply radio plan", "Apply ${p.moves.size} radio change${if (p.moves.size == 1) "" else "s"} now?", "Apply",
         { confirm = false; vm.applyPlan() }, { confirm = false })
+}
+
+private fun algoName(r: String) = if (r == "batman_v") "BATMAN_V" else "BATMAN_IV"
+
+/**
+ * The mesh's routing algorithm: what each node runs, a switch in progress
+ * (it undoes itself at its deadline), and each node's path to the uplink
+ * now and under BATMAN_V.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun RoutingCard(rv: RoutingView, vm: AppViewModel) {
+    var confirm by remember { mutableStateOf(false) }
+    val other = if (rv.routing == "batman_v") "batman_iv" else "batman_v"
+    val st = LocalStatus.current
+    Section("Mesh routing") {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(algoName(rv.routing), style = MaterialTheme.typography.titleMedium)
+            if (rv.trial != null) Pill("switching", st.warn)
+        }
+        Text(
+            "BATMAN_IV picks paths by packet delivery, so a weak direct link that rarely loses packets can win over a much faster " +
+                "two-hop path. BATMAN_V picks by estimated throughput. A switch is staged like a backhaul change, and the network " +
+                "switches back on its own if any node that was online does not come back on the new algorithm within a few minutes.",
+            style = MaterialTheme.typography.bodySmall,
+        )
+        FlowRow(Modifier.padding(vertical = 4.dp)) {
+            rv.nodes.forEach { n ->
+                val ok = n.running == algoName(rv.routing)
+                Pill("${n.name}: ${n.running.ifBlank { if (n.online) "unknown" else "offline" }}",
+                    if (!n.online) st.idle else if (ok) st.ok else st.warn)
+            }
+        }
+        rv.trial?.let { t ->
+            val left = runCatching { Duration.between(Instant.now(), Instant.parse(t.deadline)).seconds }.getOrDefault(0L).coerceAtLeast(0)
+            Text(
+                "Switching to ${algoName(t.to)}: waiting for ${t.expect.size} member(s). Automatic switch back to " +
+                    "${algoName(t.from)} in ${fmtDur(left)} if they do not all report.",
+                color = st.warn, style = MaterialTheme.typography.bodySmall,
+            )
+        }
+        rv.last?.let { Text(it.detail, color = if (it.ok) st.ok else st.bad, style = MaterialTheme.typography.bodySmall) }
+        rv.preview?.let { pv ->
+            if (pv.note.isNotBlank()) {
+                Text(pv.note, style = MaterialTheme.typography.bodySmall)
+            } else if (pv.paths.isNotEmpty()) {
+                Text(
+                    if (rv.routing == "batman_v") "Paths to the uplink now, and what BATMAN_V picks."
+                    else "Under BATMAN_V, ${pv.changes} of ${pv.paths.size} nodes would reach the uplink (${pv.uplinks.joinToString()}) another way.",
+                    style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 6.dp),
+                )
+                fun path(p: List<String>?, m: Double) =
+                    if (p.isNullOrEmpty()) "-" else p.joinToString(" → ") + " (≈" + (if (m > 0) fmtMbps(m) else "?") + " Mb/s)"
+                pv.paths.forEach { p ->
+                    Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(p.node, style = MaterialTheme.typography.titleSmall)
+                            if (p.changed) Pill("changes", st.info)
+                        }
+                        Text("now: " + path(p.now, p.nowMbps), style = MaterialTheme.typography.bodySmall)
+                        Text("BATMAN_V: " + path(p.v, p.vMbps), style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+                Text(
+                    "Estimates: the weakest link of each path, halved at every node that forwards. The real numbers come after the switch.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        if (rv.trial == null) {
+            Button(onClick = { confirm = true }, modifier = Modifier.padding(top = 6.dp)) {
+                Text(if (other == "batman_v") "Switch to BATMAN_V (experimental)" else "Switch back to BATMAN_IV")
+            }
+        }
+    }
+    if (confirm) Confirm(
+        "Switch mesh routing",
+        if (other == "batman_v") "Switch the mesh to BATMAN_V (experimental)? Mesh-only nodes lose contact for a minute or two while the nodes " +
+            "switch. If any node that is online now does not come back on BATMAN_V within a few minutes, the network switches back to BATMAN_IV by itself."
+        else "Switch the mesh back to BATMAN_IV? Mesh-only nodes lose contact for a minute or two while the nodes switch.",
+        "Switch", { confirm = false; vm.setRouting(other) }, { confirm = false },
+    )
 }
 
 @Composable

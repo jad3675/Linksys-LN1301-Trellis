@@ -59,7 +59,8 @@ func (a *Agent) commitDocLocked(next *config.Cluster, version uint64, source str
 		prev = cur
 	}
 	old := a.st
-	a.st = &State{Role: RolePrimary, Cluster: next, Prev: prev}
+	a.st = &State{Role: RolePrimary, Cluster: next, Prev: prev, Trial: old.Trial}
+	a.routingTrialLocked(cur, next, source)
 	if err := a.saveLocked(); err != nil {
 		a.st = old
 		return nil, fmt.Errorf("save: %w", err)
@@ -402,6 +403,9 @@ type NeighborView struct {
 	Idle    bool   `json:"idle,omitempty"`
 	RateAge int64  `json:"rate_age,omitempty"`
 	Iface   string `json:"iface"`
+	// Throughput is BATMAN_V's estimate of the link (Mbit/s), its
+	// routing metric; zero under BATMAN_IV.
+	Throughput float64 `json:"throughput,omitempty"`
 }
 
 // NodeView is one node as the admin UI sees it.
@@ -486,7 +490,7 @@ func (a *Agent) View() (*View, error) {
 					nv.Neighbors = append(nv.Neighbors, NeighborView{
 						MAC: nb.MAC, Node: macNode[m], Name: macName[m], TQ: nb.TQ,
 						Signal: nb.Signal, TxRate: nb.TxRate, RxRate: nb.RxRate, Iface: nb.Iface,
-						Idle: nb.Idle, RateAge: nb.RateAge,
+						Idle: nb.Idle, RateAge: nb.RateAge, Throughput: nb.Throughput,
 					})
 				}
 			}

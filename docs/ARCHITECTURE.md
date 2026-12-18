@@ -208,10 +208,26 @@ resolved as moved, moved elsewhere, ignored (still on the same node after
 20 s) or left. The engine is kept in memory on the primary only and
 starts over if another node becomes primary.
 
+Every estimate of another node is a difference measured one way, added to
+the client's signal as its current node hears it. From a beacon report:
+the client's reading of the other node minus its reading of this one, so
+the engine asks for this node's channel too and uses a report only when it
+covers both. From probes: the other node hearing the client against this
+node hearing it. Comparing what a client hears of another node with what
+this node hears of the client would favour every other node by the
+difference in transmit power (several dB between a node and a phone).
+After a request moves a client, it is not sent back to the node it left
+for 30 minutes, so a client between two nodes is not bounced.
+
 **Survey.** Nodes are surveyed one at a time (members, then the primary),
 each given 3 minutes. A node scans each client radio through one of its
-APs with `iw dev X scan ap-force`, then reads the survey dump, which now
-holds a dwell measurement for every channel. The result rides on reports
+APs with `iw dev X scan ap-force`, reading the survey dump before and
+after. The channels visited hold the dwell; the channel in use holds
+counters since boot, so its figure is how much those moved during the scan
+(`platform.SurveyDuringScan`). Compared with a lifetime average, which
+carries daytime load, the channel in use would always look worse than a
+3 a.m. dwell elsewhere. Scans from before 0.9.2 (no `window` flag) have
+the channel in use's figure ignored. The result rides on reports
 until the primary acknowledges it. Results, the plan, the backhaul advice
 and radar history are kept in `/etc/trellis/wifi.json` (written once per
 survey, so flash wear is negligible).
@@ -225,16 +241,26 @@ mesh signal says they hear each other. Moving a radio costs a little, so
 the plan does not churn. The search is coordinate descent from the current
 layout and from several uniform and staggered starts. 2.4 GHz is limited
 to 1, 6 and 11; weather-radar channels are never used; the backhaul's span
-is reserved. A plan is worth applying when it saves at least 0.5 and 15 %.
+is reserved. A wider channel is a candidate only if every 20 MHz channel in
+it is allowed (165 at 80 MHz needs 169 to 177), and counts as DFS, or as
+having seen radar, if any part of it does. A plan is worth applying when it
+saves at least 0.5 and 15 %.
+
+**Backhaul advice** adds the same costs across every node's backhaul scan.
+On the channel in use, part of the busy time is the mesh itself, which
+moves with the backhaul: each node's estimated mesh share (see Backhaul
+airtime) is taken off that channel. If any node has no estimate, busy time
+is left out for every channel and the advice rests on foreign networks
+alone.
 
 **Applying a plan** writes per-node channel overrides into the cluster
 document. A node whose new render differs from the last one only in
 client radio channels moves them live with hostapd's `switch_chan`
 (10-beacon channel switch announcement), commits the UCI change without
 `reload_config`, and refreshes reload_config's checksum for the wireless
-package so an unrelated later reload doesn't restart the radios. A DFS
-target, a width change or anything else in the diff goes through the
-normal apply, which restarts the radio.
+package so an unrelated later reload doesn't restart the radios. A target
+with any DFS channel in its span, a width change or anything else in the
+diff goes through the normal apply, which restarts the radio.
 
 **Radar.** A 5 GHz AP that stays off its configured DFS channel for three
 minutes, on a node that has applied the current configuration, was moved
@@ -267,13 +293,17 @@ page shows a capped radio's measured full power next to its cap.
   -50 dBm. At most 9 dB below maximum, never below 10 dBm.
 - *Coverage.* For every client seen on that node and band in the last day,
   the steering engine knows its 10th-percentile signal and whether another
-  node hears it clearly better. Clients with no better node limit the cut
-  so they stay at least 3 dB above the sticky threshold; one already below
-  that gets power back, just enough to clear it.
+  node hears it clearly better. That signal is what the node hears of the
+  client, which the node's own power does not change, so it limits the
+  total cut directly: no deeper than the weakest client with no better node
+  is above the sticky threshold plus 3 dB. A client already below that
+  means full power. (Uplink is usually the weaker direction, so the
+  downlink keeps at least that margin.)
 - Changes under 2 dB are not proposed.
 
-Caps are applied live with `iw dev X set txpower fixed` (no restart, like
-a channel switch) and persisted in UCI. A radio whose driver reports more
+Caps are applied live with `iw phy X set txpower fixed` on the radio, which
+covers every network on it (no restart, like a channel switch), and
+persisted in UCI. A radio whose driver reports more
 than its cap for three minutes after applying it is marked as not honouring
 power; the planner leaves it alone and the Radios page says so.
 

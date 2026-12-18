@@ -155,7 +155,8 @@ const (
 	cmdTTL        = 60 * time.Second
 	bandStrong    = -60 // a 2.4 GHz client this strong is wasted there
 	bandTarget    = -70
-	bandRest      = time.Hour // after a band move, before another
+	bandRest      = time.Hour        // after a band move, before another
+	roamBack      = 30 * time.Minute // after a move, not sent back to the node it left
 	keepSignals   = 360
 	signalEvery   = time.Minute
 	keepAttempts  = 300
@@ -173,6 +174,8 @@ type track struct {
 	refusals    int
 	wontUntil   time.Time
 	bandRestTil time.Time
+	movedFrom   string    // node a request moved it away from
+	movedAt     time.Time //
 	pending     *Attempt
 	signals     []SignalSample
 	last        Client
@@ -181,10 +184,13 @@ type track struct {
 
 // Target is where the engine thinks a client would be better off.
 type Target struct {
-	Node   string `json:"node"`
-	Band   string `json:"band"`
-	BSSID  string `json:"bssid"`
-	Signal int    `json:"signal"` // estimate, dBm
+	Node  string `json:"node"`
+	Band  string `json:"band"`
+	BSSID string `json:"bssid"`
+	// Signal is the estimate on the same footing as the client's signal at
+	// its current node (what that node hears): its current signal plus the
+	// difference the evidence shows.
+	Signal int    `json:"signal"` // dBm
 	Source string `json:"source"` // "report" (the client said) or "probe" (we heard it)
 }
 
@@ -219,6 +225,7 @@ func (e *Engine) finish(t *track, outcome string, now time.Time) {
 	case OutMoved, OutElsewhere:
 		t.refusals, t.backoff = 0, 0
 		t.nextTry = now.Add(backoffFirst)
+		t.movedFrom, t.movedAt = p.FromNode, now
 		if p.Kind == KindBand {
 			t.bandRestTil = now.Add(bandRest)
 		}
@@ -314,12 +321,18 @@ func (e *Engine) Step(s Snapshot, set Settings) []Command {
 			t.stickySince = time.Time{}
 		}
 
-		// Where else could this client be? Estimates come from what the
-		// client reported (downlink, best) or what other nodes heard of its
-		// probes (uplink, rougher).
+		// Where else could this client be? Every estimate is a difference
+		// measured one way, added to the client's signal here, so nothing
+		// compares what a node hears with what a client hears (nodes
+		// transmit several dB stronger than phones). From the client's
+		// beacon report: the other node against this one, both as the
+		// client heard them, used only when it reported both. Otherwise from
+		// probes: the other node hearing the client against this node
+		// hearing it.
+		curRep, haveCur := reports[mac][src.BSSID]
 		est := func(ap AP) (int, string, bool) {
-			if v, ok := reports[mac][ap.BSSID]; ok {
-				return v, "report", true
+			if v, ok := reports[mac][ap.BSSID]; ok && haveCur {
+				return c.Signal + v - curRep, "report", true
 			}
 			for _, h := range heard[mac] {
 				if h.Node == ap.Node && h.Band == ap.Band {
@@ -341,7 +354,9 @@ func (e *Engine) Step(s Snapshot, set Settings) []Command {
 				bestAP = ap
 			}
 		}
-		roamOK := sticky && best != nil && best.Signal >= c.Signal+set.Gain && best.Signal > set.Sticky+2 && bestAP.NR != ""
+		// Not straight back to the node a request just moved it from.
+		back := best != nil && best.Node == t.movedFrom && now.Sub(t.movedAt) < roamBack
+		roamOK := sticky && best != nil && !back && best.Signal >= c.Signal+set.Gain && best.Signal > set.Sticky+2 && bestAP.NR != ""
 		if roamOK {
 			t.target = best
 			if t.roamSince.IsZero() {
@@ -355,10 +370,16 @@ func (e *Engine) Step(s Snapshot, set Settings) []Command {
 		}
 
 		// Ask a sticky client what it hears, when we lack a fresh view of the
-		// other nodes. One request per channel in use by candidates.
+		// other nodes. One request per channel in use by candidates, plus
+		// its own channel, so the report has this node to compare with.
 		if sticky && c.Beacon && set.Mode != ModeOff && !set.NoMeasure && now.Sub(t.beaconAt) >= beaconEvery && (best == nil || best.Source != "report") && len(others) > 0 {
 			t.beaconAt = now
 			chs := map[int]bool{}
+			if !haveCur && src.Channel > 0 {
+				chs[src.Channel] = true
+				cmds = append(cmds, Command{Node: c.Node, Ifname: c.Ifname, Kind: CmdBeacon, MAC: mac,
+					OpClass: OpClass(src.Band, src.Channel), Channel: src.Channel, SSID: src.SSID, Expires: now.Add(cmdTTL)})
+			}
 			for _, ap := range others {
 				if ap.Channel > 0 && !chs[ap.Channel] {
 					chs[ap.Channel] = true

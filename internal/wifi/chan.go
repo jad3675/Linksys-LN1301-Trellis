@@ -105,6 +105,52 @@ func SpanOf(band string, ch, width int) Span {
 	return Span{c - half, c + half}
 }
 
+// Members lists the 20 MHz channels inside a channel used at a width
+// (just ch at 20 MHz, and on 2.4 GHz, where channels overlap anyway).
+func Members(band string, ch, width int) []int {
+	if band != Band5G || width <= 20 {
+		return []int{ch}
+	}
+	sp := SpanOf(band, ch, width)
+	var out []int
+	// Two grids: 32-144 (even) and 149-177 (odd).
+	for _, g := range [][2]int{{32, 144}, {149, 177}} {
+		for c := g[0]; c <= g[1]; c += 4 {
+			if s := SpanOf(band, c, 20); s.Lo >= sp.Lo && s.Hi <= sp.Hi {
+				out = append(out, c)
+			}
+		}
+	}
+	return out
+}
+
+// Usable reports whether every 20 MHz channel inside ch at width is in
+// allowed: 165 at 80 MHz, say, needs 169 to 177 as well.
+func Usable(band string, ch, width int, allowed []int) bool {
+	ok := map[int]bool{}
+	for _, a := range allowed {
+		ok[a] = true
+	}
+	ms := Members(band, ch, width)
+	for _, m := range ms {
+		if !ok[m] {
+			return false
+		}
+	}
+	return len(ms) > 0
+}
+
+// SpanDFS reports whether any part of ch at width needs radar detection
+// (36 at 160 MHz takes in 52 to 64).
+func SpanDFS(band string, ch, width int) bool {
+	for _, m := range Members(band, ch, width) {
+		if DFS(band, m) {
+			return true
+		}
+	}
+	return false
+}
+
 // OpClass is the global operating class (802.11 Annex E-4) for a 20 MHz
 // channel, as used in beacon report requests.
 func OpClass(band string, ch int) int {

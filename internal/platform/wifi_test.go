@@ -186,3 +186,26 @@ func TestParsePower(t *testing.T) {
 		t.Errorf("txpower parse: %v", m)
 	}
 }
+
+func TestSurveyDuringScan(t *testing.T) {
+	before := []Survey{{Freq: 5180, InUse: true, Active: 9_000_000, Busy: 4_000_000, Rx: 1_000_000, Tx: 500_000}}
+	after := []Survey{
+		{Freq: 5180, InUse: true, Active: 9_002_000, Busy: 4_000_300, Rx: 1_000_100, Tx: 500_050},
+		{Freq: 5200, Active: 110, Busy: 4},
+	}
+	got := SurveyDuringScan(before, after)
+	if len(got) != 2 || got[0].Active != 2000 || got[0].Busy != 300 || got[0].Rx != 100 || got[0].Tx != 50 || got[1].Busy != 4 {
+		t.Fatalf("%+v", got)
+	}
+	// Since boot that channel was 44% busy; during the scan 15%. The
+	// planner now sees the 15%, as it sees the other channels' dwell.
+	if b := float64(got[0].Busy) / float64(got[0].Active); b != 0.15 {
+		t.Fatal(b)
+	}
+	// No earlier reading, a reset, or too short a window: left out.
+	for _, b := range [][]Survey{nil, {{Freq: 5180, InUse: true, Active: 10_000_000}}, {{Freq: 5180, InUse: true, Active: 9_001_950}}} {
+		if got := SurveyDuringScan(b, after); len(got) != 1 || got[0].Freq != 5200 {
+			t.Fatalf("before %v: %+v", b, got)
+		}
+	}
+}

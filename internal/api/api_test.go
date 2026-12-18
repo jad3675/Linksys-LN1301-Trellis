@@ -273,6 +273,21 @@ func TestAuthFlow(t *testing.T) {
 	if r, _ := do("PUT", "/api/wifi", `{"tz":"Mars/Olympus"}`, true); r.StatusCode != 400 {
 		t.Fatal("unknown time zone accepted")
 	}
+	// Hands off: steering drops to observe; a settings save (an older app
+	// knows nothing of the switch) leaves it on; switching it twice is fine.
+	if r, m := do("POST", "/api/wifi/handsoff", `{"on":true}`, true); r.StatusCode != 200 || m["mode"] != "observe" ||
+		m["settings"].(map[string]any)["hands_off"] != true {
+		t.Fatalf("hands off: %d %v", r.StatusCode, m)
+	}
+	if r, _ := do("POST", "/api/wifi/handsoff", `{"on":true}`, true); r.StatusCode != 200 {
+		t.Fatalf("hands off twice: %d", r.StatusCode)
+	}
+	if r, m := do("PUT", "/api/wifi", `{"steer":"on","roaming":true}`, true); r.StatusCode != 200 || m["settings"].(map[string]any)["hands_off"] != true || m["mode"] != "observe" {
+		t.Fatalf("settings save cleared hands off: %d %v", r.StatusCode, m["settings"])
+	}
+	if r, m := do("POST", "/api/wifi/handsoff", `{"on":false}`, true); r.StatusCode != 200 || m["mode"] != "on" {
+		t.Fatalf("hands off off: %d %v", r.StatusCode, m)
+	}
 	if r, _ := do("POST", "/api/wifi/survey", "", false); r.StatusCode != 403 {
 		t.Fatal("survey without CSRF header")
 	}

@@ -91,6 +91,9 @@ type Util struct {
 	Busy  float64 `json:"busy"`
 	Self  float64 `json:"self"`
 	Other float64 `json:"other"`
+	// Tx is the part of Self spent transmitting. Other nodes on a shared
+	// channel hear it as their "other" traffic.
+	Tx float64 `json:"tx,omitempty"`
 }
 
 func (p *Platform) air(ifname string) *Air {

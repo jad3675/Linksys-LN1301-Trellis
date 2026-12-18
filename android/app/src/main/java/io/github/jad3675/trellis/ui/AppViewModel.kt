@@ -494,6 +494,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun closeDeviceSpeed() = _state.update { it.copy(deviceSpeed = null) }
 
     fun resetPower() = wifiAct("Power reset; nodes are applying it") { it.resetPower() }
+    fun setHandsOff(on: Boolean) = wifiAct(if (on) "Hands off: Trellis changes nothing on its own" else "Automation back on") { it.handsOff(on) }
 
     // ------------------------------------------------------------ history
 

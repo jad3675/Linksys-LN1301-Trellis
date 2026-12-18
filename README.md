@@ -251,8 +251,18 @@ managed. The overview shows its most important findings as **Insights**.
 
 **Airtime.** Every radio shows how busy its channel is over the last
 10 seconds, split into its own traffic and everything else: neighbours'
-networks, interference and, on the backhaul, other nodes talking to each
-other. The node's **Graphs** keep the history.
+networks and interference. All nodes share the backhaul channel, so each
+hears the others talking; Trellis estimates that part from what each node
+it hears sends, shows it separately (grey) and only warns about what's
+left, traffic from outside the mesh. The node's **Graphs** keep the
+history.
+
+**Hands off.** One switch at the top of **Radios** stops everything
+Trellis does to the radios and clients on its own: steering requests,
+client measurements, the nightly survey and its plan. Steering still shows
+what it would have done, and surveys or plans you start yourself still
+work. When something misbehaves, turn it on: if the problem stays, it
+isn't the automation.
 
 **Channel survey.** **Survey now** has each node in turn scan its client
 radios for a few seconds (clients may notice a short pause) and records

@@ -192,7 +192,8 @@
      "nets": [],
      "busy": [],
      "tx_power": 30,
-     "power_cap": 0
+     "power_cap": 0,
+     "mesh_other": 6.0
     }
    ]
   },
@@ -335,7 +336,8 @@
      "nets": [],
      "busy": [],
      "tx_power": 30,
-     "power_cap": 0
+     "power_cap": 0,
+     "mesh_other": 5.1
     }
    ]
   },
@@ -507,7 +509,8 @@
      "nets": [],
      "busy": [],
      "tx_power": 30,
-     "power_cap": 0
+     "power_cap": 0,
+     "mesh_other": 10.2
     }
    ]
   },
@@ -650,7 +653,8 @@
      "nets": [],
      "busy": [],
      "tx_power": 30,
-     "power_cap": 0
+     "power_cap": 0,
+     "mesh_other": 6.0
     }
    ]
   },
@@ -793,7 +797,8 @@
      "nets": [],
      "busy": [],
      "tx_power": 30,
-     "power_cap": 0
+     "power_cap": 0,
+     "mesh_other": 6.0
     }
    ]
   },
@@ -936,7 +941,8 @@
      "nets": [],
      "busy": [],
      "tx_power": 30,
-     "power_cap": 0
+     "power_cap": 0,
+     "mesh_other": 6.8
     }
    ]
   },
@@ -1081,7 +1087,8 @@
      "nets": [],
      "busy": [],
      "tx_power": 30,
-     "power_cap": 0
+     "power_cap": 0,
+     "mesh_other": 9.3
     }
    ]
   }
@@ -1237,8 +1244,8 @@
  "insights": [
   {
    "level": "warn",
-   "title": "Office \u2194 LivingRoom: strong signal, poor delivery",
-   "detail": "Quality 38% at -66 dBm. A good signal with many lost frames usually means interference near one end; a survey with the backhaul included will show it.",
+   "title": "Office ↔ LivingRoom: good signal, poor delivery",
+   "detail": "Delivery 38% at -61 dBm. A good signal with many lost frames usually means interference near one end; a survey with the backhaul included will show it.",
    "action": "survey"
   },
   {
@@ -1262,7 +1269,7 @@
   {
    "level": "info",
    "title": "living-room-tv is expensive on the air",
-   "detail": "863 ms of airtime per MB, 21\u00d7 the typical client. Slow, distant clients use airtime everyone else on the radio waits for.",
+   "detail": "863 ms of airtime per MB, 21× the typical client. Slow, distant clients use airtime everyone else on the radio waits for.",
    "action": "client:08:00:00:00:00:04"
   },
   {

@@ -72,6 +72,9 @@ type Settings struct {
 	Band   bool
 	Sticky int // dBm
 	Gain   int // dB
+	// NoMeasure: send clients nothing at all, not even beacon report
+	// requests. Decisions are still worked out and shown (hands off).
+	NoMeasure bool
 }
 
 // Command kinds.
@@ -353,7 +356,7 @@ func (e *Engine) Step(s Snapshot, set Settings) []Command {
 
 		// Ask a sticky client what it hears, when we lack a fresh view of the
 		// other nodes. One request per channel in use by candidates.
-		if sticky && c.Beacon && set.Mode != ModeOff && now.Sub(t.beaconAt) >= beaconEvery && (best == nil || best.Source != "report") && len(others) > 0 {
+		if sticky && c.Beacon && set.Mode != ModeOff && !set.NoMeasure && now.Sub(t.beaconAt) >= beaconEvery && (best == nil || best.Source != "report") && len(others) > 0 {
 			t.beaconAt = now
 			chs := map[int]bool{}
 			for _, ap := range others {

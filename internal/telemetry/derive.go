@@ -192,8 +192,9 @@ func Utilisation(prev, cur *platform.Air) (platform.Util, bool) {
 	act := float64(cur.Active - prev.Active)
 	busy := math.Min(100, 100*float64(cur.Busy-prev.Busy)/act)
 	self := math.Min(busy, 100*float64(cur.Rx-prev.Rx+cur.Tx-prev.Tx)/act)
+	tx := math.Min(self, 100*float64(cur.Tx-prev.Tx)/act)
 	r := func(x float64) float64 { return math.Round(x*10) / 10 }
-	return platform.Util{Busy: r(busy), Self: r(self), Other: r(busy - self)}, true
+	return platform.Util{Busy: r(busy), Self: r(self), Other: r(busy - self), Tx: r(tx)}, true
 }
 
 func meshIfname(st *platform.Status) string {

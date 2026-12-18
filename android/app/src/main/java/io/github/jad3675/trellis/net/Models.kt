@@ -645,7 +645,12 @@ data class WifiSettings(
     @SerialName("auto_apply") val autoApply: Boolean = false,
     @SerialName("scan_backhaul") val scanBackhaul: Boolean = false,
     val power: String = "",
+    /** Every automatic radio and client action off. Set with its own call. */
+    @SerialName("hands_off") val handsOff: Boolean = false,
 )
+
+@Serializable
+data class HandsOff(val on: Boolean)
 
 /** PUT /api/wifi: the settings plus fast roaming. */
 @Serializable
@@ -662,7 +667,7 @@ data class WifiSettingsRequest(
 )
 
 @Serializable
-data class Util(val busy: Double = 0.0, val self: Double = 0.0, val other: Double = 0.0)
+data class Util(val busy: Double = 0.0, val self: Double = 0.0, val other: Double = 0.0, val tx: Double = 0.0)
 
 @Serializable
 data class SurveyNet(val bssid: String = "", val ssid: String = "", val channel: Int = 0, val width: Int = 0, val signal: Int = 0)
@@ -685,6 +690,8 @@ data class RadioView(
     @SerialName("power_cap") val powerCap: Int = 0,
     @SerialName("power_max") val powerMax: Int = 0,
     @SerialName("power_ignored") val powerIgnored: Boolean = false,
+    /** Backhaul: the estimated part of "other" that is this mesh's own nodes. */
+    @SerialName("mesh_other") val meshOther: Double? = null,
     val nets: List<SurveyNet> = emptyList(),
     @SerialName("nets_all") val netsAll: Int = 0,
     val busy: List<ChanBusy> = emptyList(),

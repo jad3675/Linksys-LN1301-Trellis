@@ -58,13 +58,14 @@ network. It's a single Go daemon plus a few small scripts. Everything else
   members one at a time (furthest from the wired network first, each
   confirmed back on a new boot before the next) and itself last.
 - **SNMP.** Every node runs net-snmp with the standard MIBs plus
-  [TRELLIS-MIB](mibs/TRELLIS-MIB.txt) (radios, mesh links, clients and, on
-  the primary, every node). SNMPv3 authPriv by default, v2c optional and
+  [TRELLIS-MIB](mibs/TRELLIS-MIB.txt) (radios, mesh links, clients, and
+  every node and device in the network, served by any node). SNMPv3 authPriv by default, v2c optional and
   limited to listed sources. The primary sends traps for node down/up,
   backhaul degraded/recovered, joins, removals, primary changes, radar,
   applied radio plans, configuration restores and firmware fallbacks. A
-  Zabbix template is in
-  [zabbix/](zabbix/).
+  Zabbix template pair is in [zabbix/](zabbix/): link one host to the
+  network and it creates a host per node, and follows the devices you
+  name (gone missing, weak signal, dropping off).
 - **Diagnostics.** Download a bundle (.tar.gz) of logs, system, network,
   Wi-Fi and mesh state and configuration for one node or every node, from
   the web UI, the app or `trellis diag`. Keys, passwords, SNMP secrets and
@@ -102,8 +103,8 @@ points: they bridge everything and get their own address by DHCP.
 >   walk returns TRELLIS-MIB through `trellis snmp-pass`, and wrong keys,
 >   unlisted v2c sources, wrong communities and SNMPv1 are all refused.
 >   Traps were decoded by an independent v2c and v3 (SHA-256/AES) receiver.
-> - **The Zabbix template** passes Zabbix 7.0's own import validator and
->   trigger expression parser.
+> - **The Zabbix templates** pass Zabbix 7.0's own import validator and
+>   trigger expression parser, and every trigger's item references resolve.
 >
 > Read [docs/FLASHING.md](docs/FLASHING.md) before flashing. The MX4300's
 > A/B partitions make recovery easy.
@@ -460,10 +461,12 @@ a misbehaving node.
 1. In the admin UI, open **SNMP**, enable it, set an SNMPv3 user and two
    passphrases, and optionally add trap receivers. Every node gets the
    same settings.
-2. Poll each node at its own address with SNMPv3 (SHA-256, AES-128). The
+2. Poll each node at its own address with SNMPv3 (SHA-256, AES-128). Any
+   node answers for the whole network too (every node, every device). The
    MIB is at `https://<node>/TRELLIS-MIB.txt` and in [mibs/](mibs/).
-3. For Zabbix, import [zabbix/trellis_snmp.yaml](zabbix/trellis_snmp.yaml)
-   and see [zabbix/README.md](zabbix/README.md).
+3. For Zabbix, import [zabbix/trellis_snmp.yaml](zabbix/trellis_snmp.yaml),
+   set three global macros and add one host for the network; it creates
+   the node hosts. See [zabbix/README.md](zabbix/README.md).
 
 The stock snmpd configuration (a `public` community for everyone, a
 `private` write community on localhost) is removed on first boot, and

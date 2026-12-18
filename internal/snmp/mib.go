@@ -32,6 +32,7 @@ var (
 	clientEntry   = objects.Append(4, 1)
 	clusterEntry  = objects.Append(5, 1)
 	NotifyObjects = objects.Append(6)
+	deviceEntry   = objects.Append(7, 1)
 )
 
 // Value types, named as pass_persist expects them.
@@ -55,8 +56,10 @@ type Var struct {
 type Data struct {
 	Firmware string           `json:"firmware"`
 	Local    node.LocalStatus `json:"local"`
-	Nodes    []node.NodeView  `json:"nodes"`  // primary only
-	Sticky   int              `json:"sticky"` // primary only
+	// Net is the network-wide part (every node, every device): built on
+	// the primary, a copy from it on a member; nil when unknown.
+	Net    *node.NetView `json:"net,omitempty"`
+	Sticky int           `json:"sticky"` // primary only
 
 	now func() time.Time
 }
@@ -203,17 +206,18 @@ func Build(d *Data) []Var {
 		for _, p := range ls.MeshPeers {
 			names[p.MAC] = [2]string{p.Name, p.Node}
 		}
-		for _, n := range d.Nodes {
-			if n.Report == nil || n.Report.Status == nil {
-				continue
-			}
-			for _, m := range n.Report.Status.MeshMACs {
-				names[strings.ToLower(m)] = [2]string{n.Name, n.ID}
+		if d.Net != nil {
+			for _, n := range d.Net.Roster {
+				for _, m := range n.MeshMACs {
+					names[strings.ToLower(m)] = [2]string{n.Name, n.ID}
+				}
 			}
 		}
 		for _, nb := range st.Neighbors {
 			idx, hex, ok := macIndex(nb.MAC)
-			if !ok {
+			// A link seen for the first time has neither a quality nor a
+			// signal yet; a row of zeros would graph as a dead link.
+			if !ok || (nb.TQ == 0 && nb.Signal == 0) {
 				continue
 			}
 			nm := names[strings.ToLower(nb.MAC)]
@@ -260,37 +264,42 @@ func Build(d *Data) []Var {
 		}
 	}
 
-	// Cluster roster (primary only).
-	for i, n := range d.Nodes {
-		idx := uint32(i + 1)
-		col := func(c uint32, typ, val string) { add(clusterEntry.Append(c, idx), typ, val) }
-		role := 2
-		if n.Primary {
-			role = 3
-		}
-		ncl, ver, addr, fw := 0, uint64(0), "", ""
-		if n.Report != nil {
-			ver, fw = n.Report.AppliedVersion, n.Report.Firmware
-			if n.Report.Status != nil {
-				ncl = len(n.Report.Status.Clients)
-				if len(n.Report.Status.IPv4) > 0 {
-					addr = n.Report.Status.IPv4[0]
-				}
+	// Every node of the network, and every device the history knows.
+	if d.Net != nil {
+		for i, n := range d.Net.Roster {
+			idx := uint32(i + 1)
+			col := func(c uint32, typ, val string) { add(clusterEntry.Append(c, idx), typ, val) }
+			role := 2
+			if n.Primary {
+				role = 3
 			}
+			col(2, tString, n.ID)
+			col(3, tString, clean(n.Name))
+			col(4, tInteger, strconv.Itoa(role))
+			col(5, tInteger, truth(n.Online))
+			col(6, tGauge, strconv.Itoa(n.Clients))
+			col(7, tUnsigned, strconv.FormatUint(n.Applied, 10))
+			col(8, tString, n.Addr)
+			col(9, tGauge, u(max(n.SeenAgo, 0)))
+			col(10, tString, clean(n.Firmware))
 		}
-		seen := int64(0)
-		if !n.Self && !n.LastSeen.IsZero() {
-			seen = int64(d.now().Sub(n.LastSeen).Seconds())
+		for _, dv := range d.Net.Devices {
+			idx, hex, ok := macIndex(dv.MAC)
+			if !ok {
+				continue
+			}
+			col := func(c uint32, typ, val string) { add(deviceEntry.Append(c).Append(idx...), typ, val) }
+			col(2, tOctet, hex)
+			col(3, tString, clean(dv.Name))
+			col(4, tInteger, truth(dv.Connected))
+			col(5, tString, clean(dv.NodeName))
+			col(6, tInteger, strconv.Itoa(dv.Signal))
+			col(7, tGauge, strconv.Itoa(dv.Drops1h))
+			col(8, tGauge, strconv.Itoa(dv.Drops24))
+			col(9, tGauge, strconv.Itoa(dv.Roams24))
+			col(10, tGauge, u(int64(d.now().Sub(dv.Last).Seconds())))
+			col(11, tInteger, truth(dv.FT))
 		}
-		col(2, tString, n.ID)
-		col(3, tString, clean(n.Name))
-		col(4, tInteger, strconv.Itoa(role))
-		col(5, tInteger, truth(n.Online))
-		col(6, tGauge, strconv.Itoa(ncl))
-		col(7, tUnsigned, strconv.FormatUint(ver, 10))
-		col(8, tString, addr)
-		col(9, tGauge, u(seen))
-		col(10, tString, clean(fw))
 	}
 
 	sort.Slice(vs, func(i, j int) bool { return vs[i].OID.Compare(vs[j].OID) < 0 })

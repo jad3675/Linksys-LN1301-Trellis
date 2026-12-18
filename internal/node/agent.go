@@ -229,6 +229,7 @@ type Agent struct {
 	slots    slotState
 	devs     devState
 	speed    speedState
+	netView  netViewState
 	// recovering is set while the primary fetches a newer configuration
 	// from a member after its own firmware fell back.
 	recovering bool

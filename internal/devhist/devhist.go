@@ -311,6 +311,14 @@ func (s *Store) AddSteer(mac string, at time.Time, node, band, detail string) {
 // Connected reports whether the device is present now.
 func (d *Device) Connected() bool { return d.live != nil }
 
+// Signal is the latest signal while connected, else 0.
+func (d *Device) Signal() int {
+	if d.live == nil {
+		return 0
+	}
+	return d.live.sig
+}
+
 // Drops counts reconnects since t.
 func (d *Device) Drops(since time.Time) int {
 	n := 0

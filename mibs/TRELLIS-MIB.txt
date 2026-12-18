@@ -24,12 +24,19 @@ IMPORTS
         FROM NET-SNMP-MIB;
 
 trellisMIB MODULE-IDENTITY
-    LAST-UPDATED "202612180000Z"
+    LAST-UPDATED "202612181300Z"
     ORGANIZATION "Trellis"
     CONTACT-INFO "https://github.com/jad3675/Linksys-LN1301-Trellis"
     DESCRIPTION
         "Status of a Trellis mesh node and, on the primary, of the whole
         network."
+    REVISION     "202612181300Z"
+    DESCRIPTION
+        "trellisClusterNodeTable is served by every node, members from a
+        copy of the primary's; trellisClusterNodeAddress never carries a
+        prefix length. trellisDeviceTable: every device the primary's
+        history knows. Mesh links with no quality or signal yet are left
+        out of trellisLinkTable."
     REVISION     "202612180000Z"
     DESCRIPTION
         "trellisFirmwareFallback: a node's new firmware did not come up
@@ -628,7 +635,10 @@ trellisClusterNodeTable OBJECT-TYPE
     SYNTAX      SEQUENCE OF TrellisClusterNodeEntry
     MAX-ACCESS  not-accessible
     STATUS      current
-    DESCRIPTION "Every node in the network. Populated on the primary only."
+    DESCRIPTION
+        "Every node in the network, as the primary sees it. Members serve a
+        copy they fetch from the primary in the background (at most a few
+        minutes old); a member that has no recent copy serves no rows."
     ::= { trellisObjects 5 }
 
 trellisClusterNodeEntry OBJECT-TYPE
@@ -726,6 +736,119 @@ trellisClusterNodeFirmware OBJECT-TYPE
 -- Notifications
 
 trellisNotifyObjects OBJECT IDENTIFIER ::= { trellisObjects 6 }
+
+-- Devices
+
+trellisDeviceTable OBJECT-TYPE
+    SYNTAX      SEQUENCE OF TrellisDeviceEntry
+    MAX-ACCESS  not-accessible
+    STATUS      current
+    DESCRIPTION
+        "Every Wi-Fi device in the network's two-week history, connected or
+        not, whichever node it is on. Kept by the primary; members serve a
+        copy, like trellisClusterNodeTable."
+    ::= { trellisObjects 7 }
+
+trellisDeviceEntry OBJECT-TYPE
+    SYNTAX      TrellisDeviceEntry
+    MAX-ACCESS  not-accessible
+    STATUS      current
+    DESCRIPTION "One device."
+    INDEX       { trellisDeviceMac }
+    ::= { trellisDeviceTable 1 }
+
+TrellisDeviceEntry ::= SEQUENCE {
+    trellisDeviceMac          MacAddress,
+    trellisDeviceAddress      MacAddress,
+    trellisDeviceName         DisplayString,
+    trellisDeviceConnected    TruthValue,
+    trellisDeviceNodeName     DisplayString,
+    trellisDeviceSignal       Integer32,
+    trellisDeviceDropsHour    Gauge32,
+    trellisDeviceDropsDay     Gauge32,
+    trellisDeviceRoamsDay     Gauge32,
+    trellisDeviceLastSeen     Gauge32,
+    trellisDeviceFastRoaming  TruthValue
+}
+
+trellisDeviceMac OBJECT-TYPE
+    SYNTAX      MacAddress
+    MAX-ACCESS  not-accessible
+    STATUS      current
+    DESCRIPTION "Device MAC."
+    ::= { trellisDeviceEntry 1 }
+
+trellisDeviceAddress OBJECT-TYPE
+    SYNTAX      MacAddress
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION "Device MAC, readable (the index is not)."
+    ::= { trellisDeviceEntry 2 }
+
+trellisDeviceName OBJECT-TYPE
+    SYNTAX      DisplayString (SIZE (0..64))
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION "Host name it gave (DHCP or mDNS), empty if none."
+    ::= { trellisDeviceEntry 3 }
+
+trellisDeviceConnected OBJECT-TYPE
+    SYNTAX      TruthValue
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION "Whether it is connected to any node now."
+    ::= { trellisDeviceEntry 4 }
+
+trellisDeviceNodeName OBJECT-TYPE
+    SYNTAX      DisplayString (SIZE (0..64))
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION "The node it is on, or was last on."
+    ::= { trellisDeviceEntry 5 }
+
+trellisDeviceSignal OBJECT-TYPE
+    SYNTAX      Integer32 (-127..0)
+    UNITS       "dBm"
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION "Its signal as its node hears it; 0 when not connected."
+    ::= { trellisDeviceEntry 6 }
+
+trellisDeviceDropsHour OBJECT-TYPE
+    SYNTAX      Gauge32
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION "Times it dropped off and came back within two minutes, last hour."
+    ::= { trellisDeviceEntry 7 }
+
+trellisDeviceDropsDay OBJECT-TYPE
+    SYNTAX      Gauge32
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION "As trellisDeviceDropsHour, over the last 24 hours."
+    ::= { trellisDeviceEntry 8 }
+
+trellisDeviceRoamsDay OBJECT-TYPE
+    SYNTAX      Gauge32
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION "Moves between nodes in the last 24 hours."
+    ::= { trellisDeviceEntry 9 }
+
+trellisDeviceLastSeen OBJECT-TYPE
+    SYNTAX      Gauge32
+    UNITS       "seconds"
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION "Seconds since it was last seen (0 while connected)."
+    ::= { trellisDeviceEntry 10 }
+
+trellisDeviceFastRoaming OBJECT-TYPE
+    SYNTAX      TruthValue
+    MAX-ACCESS  read-only
+    STATUS      current
+    DESCRIPTION "Whether its last association used 802.11r."
+    ::= { trellisDeviceEntry 11 }
 
 trellisNotifyNodeName OBJECT-TYPE
     SYNTAX      DisplayString (SIZE (0..64))
@@ -881,7 +1004,11 @@ trellisTableGroup OBJECT-GROUP
         trellisClusterNodeId, trellisClusterNodeName, trellisClusterNodeRole,
         trellisClusterNodeOnline, trellisClusterNodeClients,
         trellisClusterNodeConfigVersion, trellisClusterNodeAddress,
-        trellisClusterNodeLastSeen, trellisClusterNodeFirmware
+        trellisClusterNodeLastSeen, trellisClusterNodeFirmware,
+        trellisDeviceAddress, trellisDeviceName, trellisDeviceConnected,
+        trellisDeviceNodeName, trellisDeviceSignal, trellisDeviceDropsHour,
+        trellisDeviceDropsDay, trellisDeviceRoamsDay, trellisDeviceLastSeen,
+        trellisDeviceFastRoaming
     }
     STATUS      current
     DESCRIPTION "Tables."

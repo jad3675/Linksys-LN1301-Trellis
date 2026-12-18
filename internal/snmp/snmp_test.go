@@ -19,11 +19,12 @@ import (
 func testData() *Data {
 	now := time.Unix(1_800_000_000, 0)
 	st := &platform.Status{
-		CPUPct:    12.4,
-		Wired:     []string{"wan"},
-		MeshMACs:  []string{"02:00:00:00:00:01"},
-		Ifaces:    []platform.IfaceRadio{{Ifname: "phy1-ap0", IfIndex: 12, Role: "ap", SSID: "Home\nNet", Band: "5g", Channel: 64, Width: 80, Up: true, Clients: 1}, {Ifname: "tr-mesh", IfIndex: 14, Role: "mesh", Band: "5g", Channel: 149, Width: 80, Up: true}},
-		Neighbors: []platform.Neighbor{{MAC: "02:00:00:00:00:02", TQ: 255, Signal: -69, TxRate: 864.6, RxRate: 720.6, LastSeenMs: 720, Idle: true, RateAge: 3600}},
+		CPUPct:   12.4,
+		Wired:    []string{"wan"},
+		MeshMACs: []string{"02:00:00:00:00:01"},
+		Ifaces:   []platform.IfaceRadio{{Ifname: "phy1-ap0", IfIndex: 12, Role: "ap", SSID: "Home\nNet", Band: "5g", Channel: 64, Width: 80, Up: true, Clients: 1}, {Ifname: "tr-mesh", IfIndex: 14, Role: "mesh", Band: "5g", Channel: 149, Width: 80, Up: true}},
+		Neighbors: []platform.Neighbor{{MAC: "02:00:00:00:00:02", TQ: 255, Signal: -69, TxRate: 864.6, RxRate: 720.6, LastSeenMs: 720, Idle: true, RateAge: 3600},
+			{MAC: "02:00:00:00:00:03"}}, // just appeared: no quality or signal yet
 		Clients: []platform.Client{
 			{MAC: "AA:BB:CC:DD:EE:0F", Ifname: "phy1-ap0", SSID: "Home\nNet", Band: "5g", Signal: -55, TxRate: 1200.9, TxBytes: 1 << 40, RxBytes: 77, Connected: 3600, IP: "192.168.1.50", Hostname: "pixel"},
 			{MAC: "00:11:22:33:44:55", Ifname: "lan1", Wired: true, VLAN: 30, Speed: 1000, Connected: 600, IP: "192.168.30.9", Hostname: "printer"},
@@ -37,9 +38,15 @@ func testData() *Data {
 			Report:    node.Report{AppliedVersion: 7, Status: st},
 			MeshPeers: []node.MeshPeer{{MAC: "02:00:00:00:00:02", Node: "bbbb", Name: "garage"}},
 		},
-		Nodes: []node.NodeView{
-			{Node: config.Node{ID: "aaaa", Name: "office"}, Primary: true, Self: true, Online: true, Report: &node.Report{AppliedVersion: 7, Status: st, Firmware: "0.3.0-r1"}},
-			{Node: config.Node{ID: "bbbb", Name: "garage"}, Online: false, LastSeen: now.Add(-95 * time.Second)},
+		Net: &node.NetView{At: now,
+			Roster: []node.RosterNode{
+				{ID: "aaaa", Name: "office", Primary: true, Online: true, Clients: 3, Applied: 7, Addr: "192.168.1.2", Firmware: "0.3.0-r1", MeshMACs: []string{"02:00:00:00:00:01"}},
+				{ID: "bbbb", Name: "garage", SeenAgo: 95, MeshMACs: []string{"02:00:00:00:00:02"}},
+			},
+			Devices: []node.DeviceSummary{
+				{MAC: "aa:bb:cc:dd:ee:0f", Name: "pixel", Connected: true, NodeName: "office", Signal: -55, Roams24: 2, FT: true, Last: now},
+				{MAC: "3e:00:00:00:00:08", Name: "ring-doorbell", NodeName: "garage", Drops1h: 4, Drops24: 7, Last: now.Add(-35 * time.Minute)},
+			},
 		},
 		now: func() time.Time { return now },
 	}
@@ -86,11 +93,32 @@ func TestBuild(t *testing.T) {
 		r + ".1.5.1.5.2":                       {"integer", "2"},
 		r + ".1.5.1.9.2":                       {"gauge", "95"},
 		r + ".1.5.1.4.1":                       {"integer", "3"},
+		r + ".1.5.1.8.1":                       {"string", "192.168.1.2"},
+		r + ".1.7.1.3.170.187.204.221.238.15":  {"string", "pixel"},
+		r + ".1.7.1.4.170.187.204.221.238.15":  {"integer", "1"},
+		r + ".1.7.1.6.170.187.204.221.238.15":  {"integer", "-55"},
+		r + ".1.7.1.11.170.187.204.221.238.15": {"integer", "1"},
+		r + ".1.7.1.4.62.0.0.0.0.8":            {"integer", "2"},
+		r + ".1.7.1.5.62.0.0.0.0.8":            {"string", "garage"},
+		r + ".1.7.1.7.62.0.0.0.0.8":            {"gauge", "4"},
+		r + ".1.7.1.10.62.0.0.0.0.8":           {"gauge", "2100"},
 	}
 	for oid, want := range cases {
 		v := find(t, vs, oid)
 		if v.Type != want[0] || v.Value != want[1] {
 			t.Errorf("%s = %s %q, want %s %q", oid, v.Type, v.Value, want[0], want[1])
+		}
+	}
+	// A link with no data yet is left out, not shown as a dead link.
+	if o, _ := ParseOID(r + ".1.3.1.5.2.0.0.0.0.3"); func() bool { _, ok := lookup(vs, o, false); return ok }() {
+		t.Error("empty link row served")
+	}
+	// A member without a copy of the network view serves no network tables.
+	d := testData()
+	d.Net = nil
+	for _, v := range Build(d) {
+		if v.OID.HasPrefix(clusterEntry) || v.OID.HasPrefix(deviceEntry) {
+			t.Fatalf("network table without a view: %s", v.OID)
 		}
 	}
 }
@@ -103,7 +131,7 @@ func TestServe(t *testing.T) {
 		"get", Root.String() + ".1.1.99.0",
 		"getnext", Root.String(),
 		"getnext", Root.String() + ".1.1.15.0", // last scalar -> first radio column
-		"getnext", Root.String() + ".1.5.1.10.2", // last object
+		"getnext", Root.String() + ".1.7.1.11.170.187.204.221.238.15", // last object
 		"set", Root.String() + ".1.1.2.0", "string x",
 		"get", "garbage",
 		"",

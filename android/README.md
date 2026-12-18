@@ -95,3 +95,15 @@ variables, in CI as repository secrets):
 
 Keep the keystore safe: Android only installs updates signed with the same
 key. Without the secrets, CI publishes the debug build instead.
+
+Releases from 0.9.0 on are signed with the release key; the certificate's
+SHA-256 fingerprint is
+
+    86:13:41:64:BF:92:A7:35:E0:9B:DC:77:9F:21:45:7C:5C:09:1B:0D:F7:71:D5:69:15:9E:84:8D:5F:08:55:DB
+
+(`apksigner verify --print-certs trellis-admin.apk`). Releases up to 0.8.1
+were debug-signed, and Android will not update one with the other: uninstall
+the old app once before installing 0.9.0. The app keeps its node list,
+trusted certificates and sign-in in its own storage, so you add the primary
+and accept its certificate again after that. Updates after 0.9.0 install
+over it as usual.

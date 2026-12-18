@@ -704,6 +704,15 @@ served by `trellis snmp-pass`, a `pass_persist` helper that fetches one
 snapshot per walk from the daemon's local socket (cached for 5 s, so a
 table walk is consistent).
 
+The network-wide tables (`trellisClusterNodeTable`, `trellisDeviceTable`)
+are the primary's knowledge. Every node serves them so a monitoring system
+can poll any node and keeps working across a change of primary: a member
+fetches the primary's view over the cluster API (`GET /v1/netview`, mTLS,
+roster members only) in the background whenever its copy is older than
+30 s, and an SNMP request never waits for that. A copy older than five
+minutes is dropped, so a member cut off from the primary serves empty
+tables rather than stale ones (`internal/node/snmpview.go`).
+
 ## Status light
 
 `internal/platform/leds.go` drives `red:status`, `green:status` and

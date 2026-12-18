@@ -156,6 +156,7 @@ type DeviceSummary struct {
 	Node      string    `json:"node,omitempty"` // latest
 	NodeName  string    `json:"node_name,omitempty"`
 	FT        bool      `json:"ft,omitempty"`
+	Signal    int       `json:"signal,omitempty"` // while connected
 	Roams24   int       `json:"roams_24h"`
 	Drops1h   int       `json:"drops_1h"`
 	Drops24   int       `json:"drops_24h"`
@@ -185,7 +186,7 @@ func (a *Agent) Devices() (*DevicesView, error) {
 }
 
 func (a *Agent) deviceSummaryLocked(d *devhist.Device, now time.Time) DeviceSummary {
-	ds := DeviceSummary{MAC: d.MAC, Name: d.Name, Connected: d.Connected(), Last: d.Last, FT: d.FT,
+	ds := DeviceSummary{MAC: d.MAC, Name: d.Name, Connected: d.Connected(), Last: d.Last, FT: d.FT, Signal: d.Signal(),
 		Drops1h: d.Drops(now.Add(-time.Hour)), Drops24: d.Drops(now.Add(-24 * time.Hour))}
 	if ds.Name == "" {
 		ds.Name = a.tel.hosts[d.MAC].hostname

@@ -3,6 +3,9 @@ zabbix_export:
   template_groups:
   - uuid: 1aa1606f135447f580cae7717d94baa7
     name: Templates/Network devices
+  host_groups:
+  - uuid: 6dbe0aaf64bb455da540dd1d54ef1004
+    name: Trellis nodes
   templates:
   - uuid: 206b1c2b2f5b489ca4bde5366d77fa45
     template: Trellis mesh node by SNMP
@@ -12,10 +15,10 @@ zabbix_export:
 
       MIBs used: TRELLIS-MIB (on the node at /TRELLIS-MIB.txt in the admin UI, or mibs/ in the repository).
 
-      Link this template to every node, polled at its own address. Also link "Linux by SNMP" for CPU, memory, storage and interface counters. The primary additionally reports every node (cluster node discovery) and sends notifications (Trellis notifications item); configure snmptrapd as shown in the Trellis SNMP settings.
+      Normally not linked by hand: "Trellis network by SNMP" creates one host per node with this template. It can also be linked to a host per node, polled at the node's own address. The current primary sends notifications (Trellis notifications item); configure snmptrapd as shown in the Trellis SNMP settings.
     vendor:
       name: Trellis
-      version: 7.0-4
+      version: 7.0-5
     groups:
     - name: Templates/Network devices
     items:
@@ -165,17 +168,6 @@ zabbix_export:
       tags:
       - tag: component
         value: system
-      triggers:
-      - uuid: 107884a5b4ea4681851a3f7ce398c885
-        expression: last(/Trellis mesh node by SNMP/trellis.primary.name,#1)<>last(/Trellis mesh node by SNMP/trellis.primary.name,#2) and length(last(/Trellis mesh node by SNMP/trellis.primary.name))>0
-        name: 'Trellis: Primary node has changed'
-        event_name: 'Trellis: Primary node has changed (now: {ITEM.VALUE})'
-        priority: INFO
-        description: Someone promoted another node. Acknowledge to close.
-        manual_close: 'YES'
-        tags:
-        - tag: scope
-          value: notice
     - uuid: c26f85284d83428ba679ff3abab4ecf7
       name: Wi-Fi clients
       type: SNMP_AGENT
@@ -306,7 +298,7 @@ zabbix_export:
         correlation_tag: node
         type: MULTIPLE
         priority: HIGH
-        description: The primary reports that a node stopped reporting. Closed by the matching node-up notification. The polled "Node ... is offline" trigger on the primary covers the same condition; disable one of the two if you get both.
+        description: The primary reports that a node stopped reporting. Closed by the matching node-up notification. The "Node ... is offline" trigger of the Trellis network template covers the same condition; disable one of the two if you get both.
         manual_close: 'YES'
         tags:
         - tag: node
@@ -453,20 +445,6 @@ zabbix_export:
       description: |-
         MIB: TRELLIS-MIB
         Walk of trellisClientTable, used by client discovery.
-      tags:
-      - tag: component
-        value: raw
-    - uuid: 4ef2d6dd838f4bbbbbc55d17eb5ba09c
-      name: SNMP walk cluster nodes
-      type: SNMP_AGENT
-      snmp_oid: walk[1.3.6.1.4.1.8072.9999.9999.4747.1.5.1]
-      key: trellis.cluster.walk
-      history: '0'
-      value_type: TEXT
-      trends: '0'
-      description: |-
-        MIB: TRELLIS-MIB
-        Walk of trellisClusterNodeTable (filled on the primary only).
       tags:
       - tag: component
         value: raw
@@ -753,11 +731,19 @@ zabbix_export:
         delay: '0'
         value_type: FLOAT
         units: dBm
+        description: |-
+          MIB: TRELLIS-MIB
+          Signal of the neighbour as this node hears it. Readings of 0 (no data yet) are discarded.
         preprocessing:
         - type: SNMP_WALK_VALUE
           parameters:
           - 1.3.6.1.4.1.8072.9999.9999.4747.1.3.1.6.{#SNMPINDEX}
           - '0'
+        - type: IN_RANGE
+          parameters:
+          - '-127'
+          - '-1'
+          error_handler: DISCARD_VALUE
         master_item:
           key: trellis.link.walk
         tags:
@@ -837,6 +823,8 @@ zabbix_export:
       graph_prototypes:
       - uuid: b1b70dbc183548368afa14b4771c51ff
         name: 'Mesh link {#PEERNAME} ({#PEERMAC}): Quality and signal'
+        ymin_type_1: FIXED
+        ymax_type_1: FIXED
         graph_items:
         - color: 1A7C11
           item:
@@ -892,6 +880,11 @@ zabbix_export:
           parameters:
           - 1.3.6.1.4.1.8072.9999.9999.4747.1.4.1.6.{#SNMPINDEX}
           - '0'
+        - type: IN_RANGE
+          parameters:
+          - '-127'
+          - '-1'
+          error_handler: DISCARD_VALUE
         master_item:
           key: trellis.client.walk
         tags:
@@ -1084,193 +1077,6 @@ zabbix_export:
       - type: DISCARD_UNCHANGED_HEARTBEAT
         parameters:
         - 1h
-    - uuid: b5c79b68197d46ad8202628a8c94d3ae
-      name: Cluster node discovery
-      type: DEPENDENT
-      key: trellis.cluster.discovery
-      delay: '0'
-      lifetime: 7d
-      description: Every node of the network, as the primary sees it. Empty on members.
-      item_prototypes:
-      - uuid: c6d23537d3b344ba985aac5f9bd3ecc8
-        name: 'Node {#NODENAME}: Online'
-        type: DEPENDENT
-        key: trellis.cluster.online[{#NODEID}]
-        delay: '0'
-        valuemap:
-          name: SNMPv2-TC::TruthValue
-        preprocessing:
-        - type: SNMP_WALK_VALUE
-          parameters:
-          - 1.3.6.1.4.1.8072.9999.9999.4747.1.5.1.5.{#SNMPINDEX}
-          - '0'
-        master_item:
-          key: trellis.cluster.walk
-        tags:
-        - tag: component
-          value: cluster
-        - tag: node
-          value: '{#NODENAME}'
-        trigger_prototypes:
-        - uuid: 88f5d2f33e584c0599e296c5cebbd426
-          expression: min(/Trellis mesh node by SNMP/trellis.cluster.online[{#NODEID}],3m)=2
-          name: 'Trellis: Node {#NODENAME} is offline'
-          priority: HIGH
-          description: The node has not reported to the primary for 3 minutes. Seen from the primary; the trap trigger covers the same condition.
-          tags:
-          - tag: scope
-            value: availability
-      - uuid: c999352632eb408884d5326d8db0f3fe
-        name: 'Node {#NODENAME}: Clients'
-        type: DEPENDENT
-        key: trellis.cluster.clients[{#NODEID}]
-        delay: '0'
-        preprocessing:
-        - type: SNMP_WALK_VALUE
-          parameters:
-          - 1.3.6.1.4.1.8072.9999.9999.4747.1.5.1.6.{#SNMPINDEX}
-          - '0'
-        master_item:
-          key: trellis.cluster.walk
-        tags:
-        - tag: component
-          value: cluster
-        - tag: node
-          value: '{#NODENAME}'
-      - uuid: 936ee3ff5b7046dbaabaf4f630b57600
-        name: 'Node {#NODENAME}: Configuration version'
-        type: DEPENDENT
-        key: trellis.cluster.version[{#NODEID}]
-        delay: '0'
-        preprocessing:
-        - type: SNMP_WALK_VALUE
-          parameters:
-          - 1.3.6.1.4.1.8072.9999.9999.4747.1.5.1.7.{#SNMPINDEX}
-          - '0'
-        - type: DISCARD_UNCHANGED_HEARTBEAT
-          parameters:
-          - 1h
-        master_item:
-          key: trellis.cluster.walk
-        tags:
-        - tag: component
-          value: cluster
-        - tag: node
-          value: '{#NODENAME}'
-      - uuid: 5d0599570e0045b2b09b77ccea20491b
-        name: 'Node {#NODENAME}: Address'
-        type: DEPENDENT
-        key: trellis.cluster.address[{#NODEID}]
-        delay: '0'
-        value_type: CHAR
-        trends: '0'
-        preprocessing:
-        - type: SNMP_WALK_VALUE
-          parameters:
-          - 1.3.6.1.4.1.8072.9999.9999.4747.1.5.1.8.{#SNMPINDEX}
-          - '0'
-        - type: DISCARD_UNCHANGED_HEARTBEAT
-          parameters:
-          - 12h
-        master_item:
-          key: trellis.cluster.walk
-        tags:
-        - tag: component
-          value: cluster
-        - tag: node
-          value: '{#NODENAME}'
-      - uuid: 6639749df69d48a6b27f1b21f657cb13
-        name: 'Node {#NODENAME}: Last report'
-        type: DEPENDENT
-        key: trellis.cluster.lastseen[{#NODEID}]
-        delay: '0'
-        units: s
-        preprocessing:
-        - type: SNMP_WALK_VALUE
-          parameters:
-          - 1.3.6.1.4.1.8072.9999.9999.4747.1.5.1.9.{#SNMPINDEX}
-          - '0'
-        master_item:
-          key: trellis.cluster.walk
-        tags:
-        - tag: component
-          value: cluster
-        - tag: node
-          value: '{#NODENAME}'
-      - uuid: f16490a10812420280f1feffac6d3dee
-        name: 'Node {#NODENAME}: Firmware'
-        type: DEPENDENT
-        key: trellis.cluster.firmware[{#NODEID}]
-        delay: '0'
-        value_type: CHAR
-        trends: '0'
-        preprocessing:
-        - type: SNMP_WALK_VALUE
-          parameters:
-          - 1.3.6.1.4.1.8072.9999.9999.4747.1.5.1.10.{#SNMPINDEX}
-          - '0'
-        - type: DISCARD_UNCHANGED_HEARTBEAT
-          parameters:
-          - 12h
-        master_item:
-          key: trellis.cluster.walk
-        tags:
-        - tag: component
-          value: cluster
-        - tag: node
-          value: '{#NODENAME}'
-      master_item:
-        key: trellis.cluster.walk
-      preprocessing:
-      - type: SNMP_WALK_TO_JSON
-        parameters:
-        - '{#NODEID}'
-        - 1.3.6.1.4.1.8072.9999.9999.4747.1.5.1.2
-        - '0'
-        - '{#NODENAME}'
-        - 1.3.6.1.4.1.8072.9999.9999.4747.1.5.1.3
-        - '0'
-      - type: DISCARD_UNCHANGED_HEARTBEAT
-        parameters:
-        - 1h
-      graph_prototypes:
-      - uuid: 456caff22bdc45b686ae097c73e2c218
-        name: 'Node {#NODENAME}: Clients'
-        ymin_type_1: FIXED
-        graph_items:
-        - color: 1A7C11
-          item:
-            host: Trellis mesh node by SNMP
-            key: trellis.cluster.clients[{#NODEID}]
-          drawtype: BOLD_LINE
-      - uuid: ca36d51dc7f5442792e6d3794250ed91
-        name: 'Node {#NODENAME}: Time since last report'
-        ymin_type_1: FIXED
-        graph_items:
-        - color: 1A7C11
-          item:
-            host: Trellis mesh node by SNMP
-            key: trellis.cluster.lastseen[{#NODEID}]
-          drawtype: BOLD_LINE
-      trigger_prototypes:
-      - uuid: a6e10c30062046f7bca46a80026dd2f4
-        expression: last(/Trellis mesh node by SNMP/trellis.cluster.firmware[{#NODEID}])<>last(/Trellis mesh node by SNMP/trellis.node.firmware) and length(last(/Trellis mesh node by SNMP/trellis.cluster.firmware[{#NODEID}]))>0
-        name: 'Trellis: Node {#NODENAME} runs different firmware than the primary'
-        opdata: 'Node: {ITEM.LASTVALUE1}, primary: {ITEM.LASTVALUE2}'
-        priority: INFO
-        description: Expected during a rollout. If it persists, finish the upgrade from the Firmware page.
-        tags:
-        - tag: scope
-          value: notice
-      - uuid: 8362e043ad0a4d8baf599c64eb7727af
-        expression: min(/Trellis mesh node by SNMP/trellis.cluster.version[{#NODEID}],15m)<last(/Trellis mesh node by SNMP/trellis.config.version) and last(/Trellis mesh node by SNMP/trellis.cluster.online[{#NODEID}])=1
-        name: 'Trellis: Node {#NODENAME} is behind on configuration'
-        opdata: 'Node: {ITEM.LASTVALUE1}, network: {ITEM.LASTVALUE2}'
-        priority: WARNING
-        description: The node is online but has not applied the current configuration for 15 minutes. Check its apply error in the Trellis UI.
-        tags:
-        - tag: scope
-          value: notice
     tags:
     - tag: class
       value: network
@@ -1523,45 +1329,6 @@ zabbix_export:
           - type: STRING
             name: reference
             value: TR014
-      - name: Network (primary only)
-        widgets:
-        - type: graphprototype
-          width: '72'
-          height: '10'
-          fields:
-          - type: INTEGER
-            name: rows
-            value: '2'
-          - type: INTEGER
-            name: columns
-            value: '3'
-          - type: GRAPH_PROTOTYPE
-            name: graphid.0
-            value:
-              host: Trellis mesh node by SNMP
-              name: 'Node {#NODENAME}: Clients'
-          - type: STRING
-            name: reference
-            value: TR015
-        - type: graphprototype
-          y: '10'
-          width: '72'
-          height: '10'
-          fields:
-          - type: INTEGER
-            name: rows
-            value: '2'
-          - type: INTEGER
-            name: columns
-            value: '3'
-          - type: GRAPH_PROTOTYPE
-            name: graphid.0
-            value:
-              host: Trellis mesh node by SNMP
-              name: 'Node {#NODENAME}: Time since last report'
-          - type: STRING
-            name: reference
-            value: TR016
     valuemaps:
     - uuid: 44dc99efa2144ed7b1fdb6248805213f
       name: SNMPv2-TC::TruthValue
@@ -1595,6 +1362,951 @@ zabbix_export:
         newvalue: up
       - value: '2'
         newvalue: down
+  - uuid: 47a7a00aab5f4d68ac48b8023f79ed62
+    template: Trellis network by SNMP
+    name: Trellis network by SNMP
+    description: |-
+      Trellis mesh Wi-Fi network (https://github.com/jad3675/Linksys-LN1301-Trellis).
+
+      MIBs used: TRELLIS-MIB.
+
+      Link to ONE host per network, with an SNMP interface at any node (preferably the primary; every node serves the network tables, members from a copy they fetch from the primary). It discovers the nodes and creates a host for each in the "Trellis nodes" group with the "Trellis mesh node by SNMP" template. Set the SNMPv3 credentials as global macros {$TRELLIS.SNMP.SECURITYNAME}, {$TRELLIS.SNMP.AUTHPASSPHRASE} and {$TRELLIS.SNMP.PRIVPASSPHRASE} (Administration > Macros): discovered hosts do not inherit host macros.
+
+      To follow particular devices, set {$TRELLIS.WATCH.NAMES} and/or {$TRELLIS.WATCH.MACS} on the host.
+    vendor:
+      name: Trellis
+      version: 7.0-5
+    groups:
+    - name: Templates/Network devices
+    items:
+    - uuid: 14ea5e22f9264b4fb72638f58820e75d
+      name: Network name
+      type: SNMP_AGENT
+      snmp_oid: get[1.3.6.1.4.1.8072.9999.9999.4747.1.1.5.0]
+      key: trellis.net.name
+      delay: 1h
+      value_type: CHAR
+      trends: '0'
+      preprocessing:
+      - type: DISCARD_UNCHANGED_HEARTBEAT
+        parameters:
+        - 12h
+      tags:
+      - tag: component
+        value: system
+    - uuid: 129edb8422a0429aac40d849fea0287a
+      name: Primary node
+      type: SNMP_AGENT
+      snmp_oid: get[1.3.6.1.4.1.8072.9999.9999.4747.1.1.8.0]
+      key: trellis.net.primary
+      delay: 5m
+      value_type: CHAR
+      trends: '0'
+      preprocessing:
+      - type: DISCARD_UNCHANGED_HEARTBEAT
+        parameters:
+        - 12h
+      tags:
+      - tag: component
+        value: system
+      triggers:
+      - uuid: c3ed9f78e27a41c8b5688e96e2a7b211
+        expression: last(/Trellis network by SNMP/trellis.net.primary,#1)<>last(/Trellis network by SNMP/trellis.net.primary,#2) and length(last(/Trellis network by SNMP/trellis.net.primary))>0
+        name: 'Trellis network: Primary node has changed'
+        event_name: 'Trellis network: Primary node has changed (now: {ITEM.VALUE})'
+        priority: INFO
+        description: Someone promoted another node. Acknowledge to close.
+        manual_close: 'YES'
+        tags:
+        - tag: scope
+          value: notice
+    - uuid: 125dd7d5c4564cc984b952668fb58ff7
+      name: SNMP walk cluster nodes
+      type: SNMP_AGENT
+      snmp_oid: walk[1.3.6.1.4.1.8072.9999.9999.4747.1.5.1]
+      key: trellis.cluster.walk
+      history: '0'
+      value_type: TEXT
+      trends: '0'
+      description: |-
+        MIB: TRELLIS-MIB
+        Walk of trellisClusterNodeTable, used by node discovery and the roster items.
+      tags:
+      - tag: component
+        value: raw
+    - uuid: 4913df5472ea4d04a8a28d9f68fdc77c
+      name: SNMP walk devices
+      type: SNMP_AGENT
+      snmp_oid: walk[1.3.6.1.4.1.8072.9999.9999.4747.1.7.1]
+      key: trellis.device.walk
+      history: '0'
+      value_type: TEXT
+      trends: '0'
+      description: |-
+        MIB: TRELLIS-MIB
+        Walk of trellisDeviceTable, used by watched device discovery.
+      tags:
+      - tag: component
+        value: raw
+    - uuid: 1cf776eb46204fd9b5ce872011db48e8
+      name: Nodes
+      type: DEPENDENT
+      key: trellis.net.nodes
+      delay: '0'
+      description: Nodes in the network.
+      preprocessing:
+      - type: SNMP_WALK_TO_JSON
+        parameters:
+        - '{#ID}'
+        - 1.3.6.1.4.1.8072.9999.9999.4747.1.5.1.2
+        - '0'
+        - '{#ROLE}'
+        - 1.3.6.1.4.1.8072.9999.9999.4747.1.5.1.4
+        - '0'
+        - '{#ONLINE}'
+        - 1.3.6.1.4.1.8072.9999.9999.4747.1.5.1.5
+        - '0'
+        - '{#APPLIED}'
+        - 1.3.6.1.4.1.8072.9999.9999.4747.1.5.1.7
+        - '0'
+        - '{#FW}'
+        - 1.3.6.1.4.1.8072.9999.9999.4747.1.5.1.10
+        - '0'
+      - type: JAVASCRIPT
+        parameters:
+        - |-
+          var rows = JSON.parse(value);
+          if (rows.length === 0)
+              throw "Empty table: the polled node has no current copy of the network view.";
+          return rows.length;
+      master_item:
+        key: trellis.cluster.walk
+      tags:
+      - tag: component
+        value: cluster
+      triggers:
+      - uuid: 299b486b90654aabb6d6d8edd61b2af2
+        expression: nodata(/Trellis network by SNMP/trellis.net.nodes,10m)=1
+        name: 'Trellis network: No current network view from the polled node'
+        priority: WARNING
+        description: The node this host polls has served no node table for 10 minutes. A member serves a copy it fetches from the primary, so it cannot reach the primary, or this host polls a node that is down. Point the host's interface at another node, preferably the primary.
+        tags:
+        - tag: scope
+          value: availability
+    - uuid: a7fb04d22c5b493cb9af20efb6ef5cc9
+      name: Nodes online
+      type: DEPENDENT
+      key: trellis.net.nodes.online
+      delay: '0'
+      description: Nodes that reported to the primary in the last three minutes.
+      preprocessing:
+      - type: SNMP_WALK_TO_JSON
+        parameters:
+        - '{#ID}'
+        - 1.3.6.1.4.1.8072.9999.9999.4747.1.5.1.2
+        - '0'
+        - '{#ROLE}'
+        - 1.3.6.1.4.1.8072.9999.9999.4747.1.5.1.4
+        - '0'
+        - '{#ONLINE}'
+        - 1.3.6.1.4.1.8072.9999.9999.4747.1.5.1.5
+        - '0'
+        - '{#APPLIED}'
+        - 1.3.6.1.4.1.8072.9999.9999.4747.1.5.1.7
+        - '0'
+        - '{#FW}'
+        - 1.3.6.1.4.1.8072.9999.9999.4747.1.5.1.10
+        - '0'
+      - type: JAVASCRIPT
+        parameters:
+        - |-
+          var rows = JSON.parse(value);
+          if (rows.length === 0)
+              throw "Empty table: the polled node has no current copy of the network view.";
+          return rows.filter(function (r) { return r["{#ONLINE}"] == 1; }).length;
+      master_item:
+        key: trellis.cluster.walk
+      tags:
+      - tag: component
+        value: cluster
+    - uuid: f57345163d084c098064ecd48841f60e
+      name: Primary firmware
+      type: DEPENDENT
+      key: trellis.net.firmware
+      delay: '0'
+      value_type: CHAR
+      trends: '0'
+      description: Trellis version on the primary; the other nodes are compared with it.
+      preprocessing:
+      - type: SNMP_WALK_TO_JSON
+        parameters:
+        - '{#ID}'
+        - 1.3.6.1.4.1.8072.9999.9999.4747.1.5.1.2
+        - '0'
+        - '{#ROLE}'
+        - 1.3.6.1.4.1.8072.9999.9999.4747.1.5.1.4
+        - '0'
+        - '{#ONLINE}'
+        - 1.3.6.1.4.1.8072.9999.9999.4747.1.5.1.5
+        - '0'
+        - '{#APPLIED}'
+        - 1.3.6.1.4.1.8072.9999.9999.4747.1.5.1.7
+        - '0'
+        - '{#FW}'
+        - 1.3.6.1.4.1.8072.9999.9999.4747.1.5.1.10
+        - '0'
+      - type: JAVASCRIPT
+        parameters:
+        - |-
+          var rows = JSON.parse(value);
+          if (rows.length === 0)
+              throw "Empty table: the polled node has no current copy of the network view.";
+          var p = rows.filter(function (r) { return r["{#ROLE}"] == 3; });
+          if (p.length !== 1)
+              throw "No primary in the roster.";
+          return p[0]["{#FW}"];
+      - type: DISCARD_UNCHANGED_HEARTBEAT
+        parameters:
+        - 1h
+      master_item:
+        key: trellis.cluster.walk
+      tags:
+      - tag: component
+        value: cluster
+    - uuid: 09d36dc1873948a7ae09fb4ea7259c58
+      name: Configuration version
+      type: DEPENDENT
+      key: trellis.net.config.version
+      delay: '0'
+      description: Configuration version the primary runs; the other nodes are compared with it.
+      preprocessing:
+      - type: SNMP_WALK_TO_JSON
+        parameters:
+        - '{#ID}'
+        - 1.3.6.1.4.1.8072.9999.9999.4747.1.5.1.2
+        - '0'
+        - '{#ROLE}'
+        - 1.3.6.1.4.1.8072.9999.9999.4747.1.5.1.4
+        - '0'
+        - '{#ONLINE}'
+        - 1.3.6.1.4.1.8072.9999.9999.4747.1.5.1.5
+        - '0'
+        - '{#APPLIED}'
+        - 1.3.6.1.4.1.8072.9999.9999.4747.1.5.1.7
+        - '0'
+        - '{#FW}'
+        - 1.3.6.1.4.1.8072.9999.9999.4747.1.5.1.10
+        - '0'
+      - type: JAVASCRIPT
+        parameters:
+        - |-
+          var rows = JSON.parse(value);
+          if (rows.length === 0)
+              throw "Empty table: the polled node has no current copy of the network view.";
+          var p = rows.filter(function (r) { return r["{#ROLE}"] == 3; });
+          if (p.length !== 1)
+              throw "No primary in the roster.";
+          return p[0]["{#APPLIED}"];
+      - type: DISCARD_UNCHANGED_HEARTBEAT
+        parameters:
+        - 1h
+      master_item:
+        key: trellis.cluster.walk
+      tags:
+      - tag: component
+        value: cluster
+    discovery_rules:
+    - uuid: 494caa8803284f89b6a99e5832aaa8c0
+      name: Node discovery
+      type: DEPENDENT
+      key: trellis.cluster.discovery
+      delay: '0'
+      lifetime: 7d
+      enabled_lifetime_type: DISABLE_NEVER
+      description: Every node of the network, as the primary sees it.
+      item_prototypes:
+      - uuid: ddd8b532fda64184adf3825933ab61a9
+        name: 'Node {#NODENAME}: Online'
+        type: DEPENDENT
+        key: trellis.cluster.online[{#NODEID}]
+        delay: '0'
+        valuemap:
+          name: SNMPv2-TC::TruthValue
+        preprocessing:
+        - type: SNMP_WALK_VALUE
+          parameters:
+          - 1.3.6.1.4.1.8072.9999.9999.4747.1.5.1.5.{#SNMPINDEX}
+          - '0'
+        master_item:
+          key: trellis.cluster.walk
+        tags:
+        - tag: component
+          value: cluster
+        - tag: node
+          value: '{#NODENAME}'
+        trigger_prototypes:
+        - uuid: 4b677eb3118e42adb7b9638793262cf3
+          expression: min(/Trellis network by SNMP/trellis.cluster.online[{#NODEID}],3m)=2
+          name: 'Trellis network: Node {#NODENAME} is offline'
+          priority: HIGH
+          description: The node has not reported to the primary for 3 minutes. The "Node is down" trap on the primary's node host covers the same condition; disable one of the two if you get both.
+          tags:
+          - tag: scope
+            value: availability
+      - uuid: cc3341a55ecb4b20b728cef5e298e043
+        name: 'Node {#NODENAME}: Clients'
+        type: DEPENDENT
+        key: trellis.cluster.clients[{#NODEID}]
+        delay: '0'
+        preprocessing:
+        - type: SNMP_WALK_VALUE
+          parameters:
+          - 1.3.6.1.4.1.8072.9999.9999.4747.1.5.1.6.{#SNMPINDEX}
+          - '0'
+        master_item:
+          key: trellis.cluster.walk
+        tags:
+        - tag: component
+          value: cluster
+        - tag: node
+          value: '{#NODENAME}'
+      - uuid: a63284512fdb42eda8a0c941a8b329a3
+        name: 'Node {#NODENAME}: Configuration version'
+        type: DEPENDENT
+        key: trellis.cluster.version[{#NODEID}]
+        delay: '0'
+        preprocessing:
+        - type: SNMP_WALK_VALUE
+          parameters:
+          - 1.3.6.1.4.1.8072.9999.9999.4747.1.5.1.7.{#SNMPINDEX}
+          - '0'
+        - type: DISCARD_UNCHANGED_HEARTBEAT
+          parameters:
+          - 1h
+        master_item:
+          key: trellis.cluster.walk
+        tags:
+        - tag: component
+          value: cluster
+        - tag: node
+          value: '{#NODENAME}'
+      - uuid: dfd2d35c47c2426f976c6409de3b27c1
+        name: 'Node {#NODENAME}: Address'
+        type: DEPENDENT
+        key: trellis.cluster.address[{#NODEID}]
+        delay: '0'
+        value_type: CHAR
+        trends: '0'
+        preprocessing:
+        - type: SNMP_WALK_VALUE
+          parameters:
+          - 1.3.6.1.4.1.8072.9999.9999.4747.1.5.1.8.{#SNMPINDEX}
+          - '0'
+        - type: DISCARD_UNCHANGED_HEARTBEAT
+          parameters:
+          - 12h
+        master_item:
+          key: trellis.cluster.walk
+        tags:
+        - tag: component
+          value: cluster
+        - tag: node
+          value: '{#NODENAME}'
+      - uuid: fcec1471600b4285bfa5f1cb32c661ab
+        name: 'Node {#NODENAME}: Last report'
+        type: DEPENDENT
+        key: trellis.cluster.lastseen[{#NODEID}]
+        delay: '0'
+        units: s
+        preprocessing:
+        - type: SNMP_WALK_VALUE
+          parameters:
+          - 1.3.6.1.4.1.8072.9999.9999.4747.1.5.1.9.{#SNMPINDEX}
+          - '0'
+        master_item:
+          key: trellis.cluster.walk
+        tags:
+        - tag: component
+          value: cluster
+        - tag: node
+          value: '{#NODENAME}'
+      - uuid: d88bbf8ca5074af5ae74628483493911
+        name: 'Node {#NODENAME}: Firmware'
+        type: DEPENDENT
+        key: trellis.cluster.firmware[{#NODEID}]
+        delay: '0'
+        value_type: CHAR
+        trends: '0'
+        preprocessing:
+        - type: SNMP_WALK_VALUE
+          parameters:
+          - 1.3.6.1.4.1.8072.9999.9999.4747.1.5.1.10.{#SNMPINDEX}
+          - '0'
+        - type: DISCARD_UNCHANGED_HEARTBEAT
+          parameters:
+          - 12h
+        master_item:
+          key: trellis.cluster.walk
+        tags:
+        - tag: component
+          value: cluster
+        - tag: node
+          value: '{#NODENAME}'
+      master_item:
+        key: trellis.cluster.walk
+      preprocessing:
+      - type: SNMP_WALK_TO_JSON
+        parameters:
+        - '{#NODEID}'
+        - 1.3.6.1.4.1.8072.9999.9999.4747.1.5.1.2
+        - '0'
+        - '{#NODENAME}'
+        - 1.3.6.1.4.1.8072.9999.9999.4747.1.5.1.3
+        - '0'
+        - '{#NODEADDR}'
+        - 1.3.6.1.4.1.8072.9999.9999.4747.1.5.1.8
+        - '0'
+      - type: JAVASCRIPT
+        parameters:
+        - |-
+          if (JSON.parse(value).length === 0)
+              throw "Empty table: the polled node has no current copy of the network view (is the primary reachable?).";
+          return value;
+      - type: DISCARD_UNCHANGED_HEARTBEAT
+        parameters:
+        - 1h
+      trigger_prototypes:
+      - uuid: 5237b201e69d4f6aa1d26422301f7662
+        expression: last(/Trellis network by SNMP/trellis.cluster.firmware[{#NODEID}])<>last(/Trellis network by SNMP/trellis.net.firmware) and length(last(/Trellis network by SNMP/trellis.cluster.firmware[{#NODEID}]))>0
+        name: 'Trellis network: Node {#NODENAME} runs different firmware than the primary'
+        opdata: 'Node: {ITEM.LASTVALUE1}, primary: {ITEM.LASTVALUE2}'
+        priority: INFO
+        description: Expected during a rollout. If it persists, finish the upgrade from the Firmware page.
+        tags:
+        - tag: scope
+          value: notice
+      - uuid: 79646c29c93c4e7c8a57f77af1d3d75c
+        expression: min(/Trellis network by SNMP/trellis.cluster.version[{#NODEID}],15m)<last(/Trellis network by SNMP/trellis.net.config.version) and last(/Trellis network by SNMP/trellis.cluster.online[{#NODEID}])=1
+        name: 'Trellis network: Node {#NODENAME} is behind on configuration'
+        opdata: 'Node: {ITEM.LASTVALUE1}, network: {ITEM.LASTVALUE2}'
+        priority: WARNING
+        description: The node is online but has not applied the current configuration for 15 minutes. Check its apply error in the Trellis UI.
+        tags:
+        - tag: scope
+          value: notice
+      graph_prototypes:
+      - uuid: 6db6c73cfddf45a4bfd56a57e6a60d1f
+        name: 'Node {#NODENAME}: Clients'
+        ymin_type_1: FIXED
+        graph_items:
+        - color: 1A7C11
+          item:
+            host: Trellis network by SNMP
+            key: trellis.cluster.clients[{#NODEID}]
+          drawtype: BOLD_LINE
+      - uuid: 1e4eb62f1f414440b6559ab2a61cfc94
+        name: 'Node {#NODENAME}: Time since last report'
+        ymin_type_1: FIXED
+        graph_items:
+        - color: 1A7C11
+          item:
+            host: Trellis network by SNMP
+            key: trellis.cluster.lastseen[{#NODEID}]
+          drawtype: BOLD_LINE
+    - uuid: 1bba5dd335d249b2881eb7cdcccc20c8
+      name: Node host discovery
+      type: DEPENDENT
+      key: trellis.cluster.hosts
+      delay: '0'
+      filter:
+        evaltype: AND
+        conditions:
+        - macro: '{#NODEADDR}'
+          value: ^[0-9]{1,3}([.][0-9]{1,3}){3}$
+          formulaid: A
+      lifetime: 30d
+      enabled_lifetime_type: DISABLE_NEVER
+      description: 'Creates a host per node, with the "Trellis mesh node by SNMP" template and an SNMPv3 interface at the node''s address. The credentials come from the global macros {$TRELLIS.SNMP.SECURITYNAME}, {$TRELLIS.SNMP.AUTHPASSPHRASE} and {$TRELLIS.SNMP.PRIVPASSPHRASE}: discovered hosts do not inherit this host''s macros.'
+      master_item:
+        key: trellis.cluster.walk
+      preprocessing:
+      - type: SNMP_WALK_TO_JSON
+        parameters:
+        - '{#NODEID}'
+        - 1.3.6.1.4.1.8072.9999.9999.4747.1.5.1.2
+        - '0'
+        - '{#NODENAME}'
+        - 1.3.6.1.4.1.8072.9999.9999.4747.1.5.1.3
+        - '0'
+        - '{#NODEADDR}'
+        - 1.3.6.1.4.1.8072.9999.9999.4747.1.5.1.8
+        - '0'
+      - type: JAVASCRIPT
+        parameters:
+        - |-
+          if (JSON.parse(value).length === 0)
+              throw "Empty table: the polled node has no current copy of the network view (is the primary reachable?).";
+          return value;
+      - type: DISCARD_UNCHANGED_HEARTBEAT
+        parameters:
+        - 1h
+      host_prototypes:
+      - uuid: c0ae1e65d0d8457a8224e196db7dd9b1
+        host: trellis-{#NODEID}
+        name: Trellis {#NODENAME}
+        group_links:
+        - group:
+            name: Trellis nodes
+        templates:
+        - name: Trellis mesh node by SNMP
+        tags:
+        - tag: trellis-node
+          value: '{#NODENAME}'
+        custom_interfaces: 'YES'
+        interfaces:
+        - type: SNMP
+          ip: '{#NODEADDR}'
+          port: '161'
+          details:
+            version: SNMPV3
+            securityname: '{$TRELLIS.SNMP.SECURITYNAME}'
+            securitylevel: AUTHPRIV
+            authprotocol: SHA256
+            authpassphrase: '{$TRELLIS.SNMP.AUTHPASSPHRASE}'
+            privprotocol: AES128
+            privpassphrase: '{$TRELLIS.SNMP.PRIVPASSPHRASE}'
+    - uuid: f3f30fb20cd84ddb91f2cb2ccc91355f
+      name: Watched device discovery
+      type: DEPENDENT
+      key: trellis.device.discovery
+      delay: '0'
+      filter:
+        evaltype: OR
+        conditions:
+        - macro: '{#DEVNAME}'
+          value: '{$TRELLIS.WATCH.NAMES}'
+          formulaid: A
+        - macro: '{#DEVMAC}'
+          value: '{$TRELLIS.WATCH.MACS}'
+          formulaid: B
+      lifetime: 7d
+      description: Devices from the network's two-week history whose name matches {$TRELLIS.WATCH.NAMES} or whose MAC matches {$TRELLIS.WATCH.MACS}. Both match nothing by default. Thresholds can be set per device with context macros, e.g. {$TRELLIS.WATCH.MISSING.MAX:"doorbell"}.
+      item_prototypes:
+      - uuid: 0574f82e03114631b34ce5ceef33b896
+        name: 'Device {#DEVNAME} ({#DEVMAC}): Connected'
+        type: DEPENDENT
+        key: trellis.device.connected[{#SNMPINDEX}]
+        delay: '0'
+        valuemap:
+          name: SNMPv2-TC::TruthValue
+        preprocessing:
+        - type: SNMP_WALK_VALUE
+          parameters:
+          - 1.3.6.1.4.1.8072.9999.9999.4747.1.7.1.4.{#SNMPINDEX}
+          - '0'
+        master_item:
+          key: trellis.device.walk
+        tags:
+        - tag: component
+          value: device
+        - tag: device
+          value: '{#DEVNAME}'
+      - uuid: 7459fa273c9c4b0fa0969e10bb6fb8d7
+        name: 'Device {#DEVNAME} ({#DEVMAC}): Node'
+        type: DEPENDENT
+        key: trellis.device.node[{#SNMPINDEX}]
+        delay: '0'
+        value_type: CHAR
+        trends: '0'
+        description: The node it is on, or was last on.
+        preprocessing:
+        - type: SNMP_WALK_VALUE
+          parameters:
+          - 1.3.6.1.4.1.8072.9999.9999.4747.1.7.1.5.{#SNMPINDEX}
+          - '0'
+        - type: DISCARD_UNCHANGED_HEARTBEAT
+          parameters:
+          - 12h
+        master_item:
+          key: trellis.device.walk
+        tags:
+        - tag: component
+          value: device
+        - tag: device
+          value: '{#DEVNAME}'
+      - uuid: 0679d112d03846a784641e5852827816
+        name: 'Device {#DEVNAME} ({#DEVMAC}): Signal'
+        type: DEPENDENT
+        key: trellis.device.signal[{#SNMPINDEX}]
+        delay: '0'
+        value_type: FLOAT
+        units: dBm
+        description: Signal as its node hears it. No values while it is not connected.
+        preprocessing:
+        - type: SNMP_WALK_VALUE
+          parameters:
+          - 1.3.6.1.4.1.8072.9999.9999.4747.1.7.1.6.{#SNMPINDEX}
+          - '0'
+        - type: IN_RANGE
+          parameters:
+          - '-127'
+          - '-1'
+          error_handler: DISCARD_VALUE
+        master_item:
+          key: trellis.device.walk
+        tags:
+        - tag: component
+          value: device
+        - tag: device
+          value: '{#DEVNAME}'
+      - uuid: 73a6f2708f5347cf8d09e74d0acdec30
+        name: 'Device {#DEVNAME} ({#DEVMAC}): Drops in the last hour'
+        type: DEPENDENT
+        key: trellis.device.drops.hour[{#SNMPINDEX}]
+        delay: '0'
+        description: Times it dropped off and came back within two minutes.
+        preprocessing:
+        - type: SNMP_WALK_VALUE
+          parameters:
+          - 1.3.6.1.4.1.8072.9999.9999.4747.1.7.1.7.{#SNMPINDEX}
+          - '0'
+        master_item:
+          key: trellis.device.walk
+        tags:
+        - tag: component
+          value: device
+        - tag: device
+          value: '{#DEVNAME}'
+      - uuid: 1ad2ac623382485c84916397d0ede93d
+        name: 'Device {#DEVNAME} ({#DEVMAC}): Drops in the last 24 hours'
+        type: DEPENDENT
+        key: trellis.device.drops.day[{#SNMPINDEX}]
+        delay: '0'
+        preprocessing:
+        - type: SNMP_WALK_VALUE
+          parameters:
+          - 1.3.6.1.4.1.8072.9999.9999.4747.1.7.1.8.{#SNMPINDEX}
+          - '0'
+        master_item:
+          key: trellis.device.walk
+        tags:
+        - tag: component
+          value: device
+        - tag: device
+          value: '{#DEVNAME}'
+      - uuid: 47fef325b74c46e6a22f547efd0079ba
+        name: 'Device {#DEVNAME} ({#DEVMAC}): Roams in the last 24 hours'
+        type: DEPENDENT
+        key: trellis.device.roams[{#SNMPINDEX}]
+        delay: '0'
+        preprocessing:
+        - type: SNMP_WALK_VALUE
+          parameters:
+          - 1.3.6.1.4.1.8072.9999.9999.4747.1.7.1.9.{#SNMPINDEX}
+          - '0'
+        master_item:
+          key: trellis.device.walk
+        tags:
+        - tag: component
+          value: device
+        - tag: device
+          value: '{#DEVNAME}'
+      - uuid: e827490609144b4dafab5d02ad96bb90
+        name: 'Device {#DEVNAME} ({#DEVMAC}): Time since last seen'
+        type: DEPENDENT
+        key: trellis.device.lastseen[{#SNMPINDEX}]
+        delay: '0'
+        units: s
+        description: 0 while connected.
+        preprocessing:
+        - type: SNMP_WALK_VALUE
+          parameters:
+          - 1.3.6.1.4.1.8072.9999.9999.4747.1.7.1.10.{#SNMPINDEX}
+          - '0'
+        master_item:
+          key: trellis.device.walk
+        tags:
+        - tag: component
+          value: device
+        - tag: device
+          value: '{#DEVNAME}'
+      master_item:
+        key: trellis.device.walk
+      preprocessing:
+      - type: SNMP_WALK_TO_JSON
+        parameters:
+        - '{#DEVMAC}'
+        - 1.3.6.1.4.1.8072.9999.9999.4747.1.7.1.2
+        - '2'
+        - '{#DEVNAME}'
+        - 1.3.6.1.4.1.8072.9999.9999.4747.1.7.1.3
+        - '0'
+      - type: JAVASCRIPT
+        parameters:
+        - |-
+          if (JSON.parse(value).length === 0)
+              throw "Empty table: the polled node has no current copy of the network view (is the primary reachable?).";
+          return value;
+      - type: DISCARD_UNCHANGED_HEARTBEAT
+        parameters:
+        - 1h
+      trigger_prototypes:
+      - uuid: 1ba28df273934a2fae3e70b4076361cd
+        expression: last(/Trellis network by SNMP/trellis.device.lastseen[{#SNMPINDEX}])>{$TRELLIS.WATCH.MISSING.MAX:"{#DEVNAME}"}
+        name: 'Trellis network: Watched device {#DEVNAME} ({#DEVMAC}) has gone missing'
+        event_name: 'Trellis network: Watched device {#DEVNAME} ({#DEVMAC}) has gone missing (not seen for {ITEM.LASTVALUE1})'
+        priority: WARNING
+        description: Not connected to any node for longer than {$TRELLIS.WATCH.MISSING.MAX}. Last seen on the node in the "Node" item.
+        tags:
+        - tag: scope
+          value: availability
+      - uuid: d3d8ead41cbc4120843b518c04336a17
+        expression: max(/Trellis network by SNMP/trellis.device.signal[{#SNMPINDEX}],15m)<{$TRELLIS.WATCH.SIGNAL.MIN:"{#DEVNAME}"} and last(/Trellis network by SNMP/trellis.device.connected[{#SNMPINDEX}])=1
+        name: 'Trellis network: Watched device {#DEVNAME} ({#DEVMAC}) has weak signal'
+        event_name: 'Trellis network: Watched device {#DEVNAME} ({#DEVMAC}) has weak signal (below {$TRELLIS.WATCH.SIGNAL.MIN:"{#DEVNAME}"} dBm for 15m)'
+        opdata: 'Signal: {ITEM.LASTVALUE1}'
+        priority: INFO
+        description: The device has stayed below the signal threshold for 15 minutes. A node closer to it, or moving it, helps.
+        tags:
+        - tag: scope
+          value: performance
+      - uuid: deff2722f3fb4847962023ccbae8bd54
+        expression: last(/Trellis network by SNMP/trellis.device.drops.hour[{#SNMPINDEX}])>={$TRELLIS.WATCH.DROPS.MAX:"{#DEVNAME}"}
+        recovery_mode: RECOVERY_EXPRESSION
+        recovery_expression: last(/Trellis network by SNMP/trellis.device.drops.hour[{#SNMPINDEX}])=0
+        name: 'Trellis network: Watched device {#DEVNAME} ({#DEVMAC}) keeps dropping off'
+        event_name: 'Trellis network: Watched device {#DEVNAME} ({#DEVMAC}) keeps dropping off ({ITEM.LASTVALUE1} drops in the last hour)'
+        priority: WARNING
+        description: The device dropped off and came back at least {$TRELLIS.WATCH.DROPS.MAX} times within an hour. Closes after an hour without drops. Devices page in the Trellis UI shows where and when.
+        tags:
+        - tag: scope
+          value: availability
+      graph_prototypes:
+      - uuid: b687c072c31a4e968833d00214d3d7b6
+        name: 'Device {#DEVNAME} ({#DEVMAC}): Signal'
+        graph_items:
+        - color: 1A7C11
+          item:
+            host: Trellis network by SNMP
+            key: trellis.device.signal[{#SNMPINDEX}]
+          drawtype: BOLD_LINE
+      - uuid: 218d79aad59f46c2b2b7eb095d6adfab
+        name: 'Device {#DEVNAME} ({#DEVMAC}): Drops'
+        ymin_type_1: FIXED
+        graph_items:
+        - color: 1A7C11
+          item:
+            host: Trellis network by SNMP
+            key: trellis.device.drops.hour[{#SNMPINDEX}]
+          drawtype: BOLD_LINE
+        - sortorder: '1'
+          color: F63100
+          item:
+            host: Trellis network by SNMP
+            key: trellis.device.drops.day[{#SNMPINDEX}]
+          drawtype: BOLD_LINE
+    tags:
+    - tag: class
+      value: network
+    - tag: target
+      value: trellis
+    macros:
+    - macro: '{$TRELLIS.WATCH.DROPS.MAX}'
+      value: '3'
+      description: 'Drops within an hour at which a watched device raises a problem. Per device: {$TRELLIS.WATCH.DROPS.MAX:"<name>"}.'
+    - macro: '{$TRELLIS.WATCH.MACS}'
+      value: ^CHANGE_IF_NEEDED$
+      description: Regular expression for the MACs of devices to watch, lower case with colons, e.g. ^(aa:bb:cc:dd:ee:ff|11:22:33:44:55:66)$
+    - macro: '{$TRELLIS.WATCH.MISSING.MAX}'
+      value: 30m
+      description: 'How long a watched device may be away before it counts as missing. Per device: {$TRELLIS.WATCH.MISSING.MAX:"<name>"}.'
+    - macro: '{$TRELLIS.WATCH.NAMES}'
+      value: ^CHANGE_IF_NEEDED$
+      description: Regular expression for the host names of devices to watch, e.g. ^(doorbell|thermostat)$
+    - macro: '{$TRELLIS.WATCH.SIGNAL.MIN}'
+      value: '-75'
+      description: 'Signal in dBm a watched device should stay above. Per device: {$TRELLIS.WATCH.SIGNAL.MIN:"<name>"}.'
+    dashboards:
+    - uuid: 77a2375cbc874a68a8f378f77d95e349
+      name: Trellis network
+      pages:
+      - name: Overview
+        widgets:
+        - type: item
+          width: '12'
+          height: '3'
+          fields:
+          - type: ITEM
+            name: itemid.0
+            value:
+              host: Trellis network by SNMP
+              key: trellis.net.nodes
+          - type: STRING
+            name: reference
+            value: TR015
+        - type: item
+          x: '12'
+          width: '12'
+          height: '3'
+          fields:
+          - type: ITEM
+            name: itemid.0
+            value:
+              host: Trellis network by SNMP
+              key: trellis.net.nodes.online
+          - type: STRING
+            name: reference
+            value: TR016
+        - type: item
+          x: '24'
+          width: '12'
+          height: '3'
+          fields:
+          - type: ITEM
+            name: itemid.0
+            value:
+              host: Trellis network by SNMP
+              key: trellis.net.primary
+          - type: STRING
+            name: reference
+            value: TR017
+        - type: item
+          x: '36'
+          width: '12'
+          height: '3'
+          fields:
+          - type: ITEM
+            name: itemid.0
+            value:
+              host: Trellis network by SNMP
+              key: trellis.net.firmware
+          - type: STRING
+            name: reference
+            value: TR018
+        - type: item
+          x: '48'
+          width: '12'
+          height: '3'
+          fields:
+          - type: ITEM
+            name: itemid.0
+            value:
+              host: Trellis network by SNMP
+              key: trellis.net.config.version
+          - type: STRING
+            name: reference
+            value: TR019
+        - type: item
+          x: '60'
+          width: '12'
+          height: '3'
+          fields:
+          - type: ITEM
+            name: itemid.0
+            value:
+              host: Trellis network by SNMP
+              key: trellis.net.name
+          - type: STRING
+            name: reference
+            value: TR020
+        - type: graph
+          y: '3'
+          width: '72'
+          height: '5'
+          fields:
+          - type: GRAPH
+            name: graphid.0
+            value:
+              host: Trellis network by SNMP
+              name: 'Trellis network: Nodes'
+          - type: STRING
+            name: reference
+            value: TR021
+        - type: graphprototype
+          y: '8'
+          width: '72'
+          height: '10'
+          fields:
+          - type: INTEGER
+            name: rows
+            value: '2'
+          - type: INTEGER
+            name: columns
+            value: '3'
+          - type: GRAPH_PROTOTYPE
+            name: graphid.0
+            value:
+              host: Trellis network by SNMP
+              name: 'Node {#NODENAME}: Clients'
+          - type: STRING
+            name: reference
+            value: TR022
+        - type: graphprototype
+          y: '18'
+          width: '72'
+          height: '10'
+          fields:
+          - type: INTEGER
+            name: rows
+            value: '2'
+          - type: INTEGER
+            name: columns
+            value: '3'
+          - type: GRAPH_PROTOTYPE
+            name: graphid.0
+            value:
+              host: Trellis network by SNMP
+              name: 'Node {#NODENAME}: Time since last report'
+          - type: STRING
+            name: reference
+            value: TR023
+      - name: Watched devices
+        widgets:
+        - type: graphprototype
+          width: '72'
+          height: '10'
+          fields:
+          - type: INTEGER
+            name: rows
+            value: '2'
+          - type: INTEGER
+            name: columns
+            value: '3'
+          - type: GRAPH_PROTOTYPE
+            name: graphid.0
+            value:
+              host: Trellis network by SNMP
+              name: 'Device {#DEVNAME} ({#DEVMAC}): Signal'
+          - type: STRING
+            name: reference
+            value: TR024
+        - type: graphprototype
+          y: '10'
+          width: '72'
+          height: '10'
+          fields:
+          - type: INTEGER
+            name: rows
+            value: '2'
+          - type: INTEGER
+            name: columns
+            value: '3'
+          - type: GRAPH_PROTOTYPE
+            name: graphid.0
+            value:
+              host: Trellis network by SNMP
+              name: 'Device {#DEVNAME} ({#DEVMAC}): Drops'
+          - type: STRING
+            name: reference
+            value: TR025
+    valuemaps:
+    - uuid: 8320c916477e407f91a145b3411d9215
+      name: SNMPv2-TC::TruthValue
+      mappings:
+      - value: '1'
+        newvalue: 'true'
+      - value: '2'
+        newvalue: 'false'
   triggers:
   - uuid: 1403b6b2b6e84f58a66c5230dd68c83b
     expression: min(/Trellis mesh node by SNMP/trellis.primary.contact.age,5m)>{$TRELLIS.PRIMARY.CONTACT.MAX} and last(/Trellis mesh node by SNMP/trellis.node.role)=2
@@ -1639,4 +2351,19 @@ zabbix_export:
       item:
         host: Trellis mesh node by SNMP
         key: trellis.mesh.neighbors
+      drawtype: BOLD_LINE
+  - uuid: fbf167ec5d484db7853d957d2ed0a072
+    name: 'Trellis network: Nodes'
+    ymin_type_1: FIXED
+    graph_items:
+    - color: 1A7C11
+      item:
+        host: Trellis network by SNMP
+        key: trellis.net.nodes
+      drawtype: BOLD_LINE
+    - sortorder: '1'
+      color: F63100
+      item:
+        host: Trellis network by SNMP
+        key: trellis.net.nodes.online
       drawtype: BOLD_LINE

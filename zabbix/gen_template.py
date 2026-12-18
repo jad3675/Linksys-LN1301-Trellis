@@ -1,5 +1,11 @@
 #!/usr/bin/env python3
-"""Generates trellis_snmp.yaml, the Zabbix 7.0+ template for TRELLIS-MIB.
+"""Generates trellis_snmp.yaml, the Zabbix 7.0+ templates for TRELLIS-MIB.
+
+Two templates in one file:
+  Trellis mesh node by SNMP     one host per node: radios, links, clients, traps
+  Trellis network by SNMP       one host per network: the node roster, watched
+                                devices, and host prototypes that create the
+                                node hosts above
 
 UUIDs are derived from names so re-running keeps them stable (Zabbix
 matches template entities by UUID on re-import). They carry v4 version
@@ -8,6 +14,8 @@ and variant bits because Zabbix's importer insists on that format.
 import uuid, yaml, sys, os
 
 T = 'Trellis mesh node by SNMP'
+N = 'Trellis network by SNMP'
+NODE_GROUP = 'Trellis nodes'
 B = '1.3.6.1.4.1.8072.9999.9999.4747'
 
 def uid(*parts):
@@ -67,7 +75,15 @@ def proto(rule, name, key, master, oid_col, value_type=None, units=None, valuema
     if triggers: it['trigger_prototypes'] = triggers
     return it
 
-def lld(name, key, master, macros, protos, desc, lifetime=None, status=None, filt=None):
+# An empty table on the network template means the polled node has no
+# current copy of the network view, not that the network has no nodes:
+# fail the step so discovery keeps what it has instead of losing it all.
+EMPTY_GUARD = {'type': 'JAVASCRIPT', 'parameters': [
+    'if (JSON.parse(value).length === 0)\n'
+    '    throw "Empty table: the polled node has no current copy of the network view (is the primary reachable?).";\n'
+    'return value;']}
+
+def lld(name, key, master, macros, protos, desc, lifetime=None, status=None, filt=None, guard=False, keep=False):
     params = []
     for m, oid, fmt in macros:
         params += [m, f'{B}.{oid}', fmt]
@@ -75,15 +91,20 @@ def lld(name, key, master, macros, protos, desc, lifetime=None, status=None, fil
     if status: r['status'] = status
     if filt: r['filter'] = filt
     if lifetime: r['lifetime'] = lifetime
+    if keep: r['enabled_lifetime_type'] = 'DISABLE_NEVER'
     r['description'] = desc
     r['item_prototypes'] = protos
     r['master_item'] = {'key': master}
-    r['preprocessing'] = [{'type': 'SNMP_WALK_TO_JSON', 'parameters': params},
-                          {'type': 'DISCARD_UNCHANGED_HEARTBEAT', 'parameters': ['1h']}]
+    r['preprocessing'] = [{'type': 'SNMP_WALK_TO_JSON', 'parameters': params}] + ([EMPTY_GUARD] if guard else []) + \
+                         [{'type': 'DISCARD_UNCHANGED_HEARTBEAT', 'parameters': ['1h']}]
     return r
 
-def ref(key):
-    return f'/{T}/{key}'
+def ref(key, host=T):
+    return f'/{host}/{key}'
+
+# A signal of 0 dBm is "no reading" (a link or station that just appeared,
+# a device that is not connected), never a real level.
+NO_ZERO_SIGNAL = [{'type': 'IN_RANGE', 'parameters': ['-127', '-1'], 'error_handler': 'DISCARD_VALUE'}]
 
 # ------------------------------------------------------------------ scalars
 
@@ -109,11 +130,7 @@ items = [
                  trig('Trellis: Configuration has been verifying for too long', f'min({ref("trellis.config.state")},10m)=2', 'WARNING',
                       desc='A backhaul change normally verifies within three minutes.'),
              ]),
-    snmp_get('Primary node', '1.1.8.0', 'trellis.primary.name', delay='5m', value_type='CHAR', pre=heartbeat(),
-             triggers=[trig('Trellis: Primary node has changed',
-                            f'last({ref("trellis.primary.name")},#1)<>last({ref("trellis.primary.name")},#2) and length(last({ref("trellis.primary.name")}))>0',
-                            'INFO', event_name='Trellis: Primary node has changed (now: {ITEM.VALUE})', manual=True, scope='notice',
-                            desc='Someone promoted another node. Acknowledge to close.')]),
+    snmp_get('Primary node', '1.1.8.0', 'trellis.primary.name', delay='5m', value_type='CHAR', pre=heartbeat()),
     snmp_get('Wi-Fi clients', '1.1.9.0', 'trellis.clients', component='wireless', desc='MIB: TRELLIS-MIB\nStations associated with this node.'),
     snmp_get('Wired clients', '1.1.14.0', 'trellis.clients.wired', component='network',
              desc='MIB: TRELLIS-MIB\nDevices on this node\'s edge Ethernet ports seen in the last five minutes.'),
@@ -168,7 +185,7 @@ def trap_trig(name, problem, recovery, prio, desc, corr_tag, corr_value, manual=
 
 items[-1]['triggers'] = [
     trap_trig('Trellis: Node {NODE} is down (trap)', 'trellisNodeDown|4747[.]0[.]1[^0-9]', 'trellisNodeUp|4747[.]0[.]2[^0-9]', 'HIGH',
-              'The primary reports that a node stopped reporting. Closed by the matching node-up notification. The polled "Node ... is offline" trigger on the primary covers the same condition; disable one of the two if you get both.',
+              'The primary reports that a node stopped reporting. Closed by the matching node-up notification. The "Node ... is offline" trigger of the Trellis network template covers the same condition; disable one of the two if you get both.',
               'node', name_tag),
     trap_trig('Trellis: Backhaul {NODE} / {PEER} degraded (trap)', 'trellisBackhaulDegraded|4747[.]0[.]3[^0-9]', 'trellisBackhaulRecovered|4747[.]0[.]4[^0-9]', 'WARNING',
               'A mesh link stayed below the TQ or signal threshold set in the Trellis SNMP settings for 90 seconds.',
@@ -193,7 +210,6 @@ items += [
     walk_master('SNMP walk radios', 'trellis.radio.walk', '1.2.1', 'MIB: TRELLIS-MIB\nWalk of trellisRadioTable, used by radio discovery.'),
     walk_master('SNMP walk mesh links', 'trellis.link.walk', '1.3.1', 'MIB: TRELLIS-MIB\nWalk of trellisLinkTable, used by mesh link discovery.'),
     walk_master('SNMP walk clients', 'trellis.client.walk', '1.4.1', 'MIB: TRELLIS-MIB\nWalk of trellisClientTable, used by client discovery.'),
-    walk_master('SNMP walk cluster nodes', 'trellis.cluster.walk', '1.5.1', 'MIB: TRELLIS-MIB\nWalk of trellisClusterNodeTable (filled on the primary only).'),
 ]
 
 radio = lld('Radio discovery', 'trellis.radio.discovery', 'trellis.radio.walk',
@@ -248,7 +264,8 @@ link = lld('Mesh link discovery', 'trellis.link.discovery', 'trellis.link.walk',
                    'tags': tags(scope='availability')},
               ]),
         proto('link', 'Mesh link {#PEERNAME} ({#PEERMAC}): Signal', 'trellis.link.signal[{#SNMPINDEX}]', 'trellis.link.walk', '1.3.1.6', value_type='FLOAT', units='dBm',
-              component='wireless', extra_tags={'peer': '{#PEERNAME}'},
+              component='wireless', extra_tags={'peer': '{#PEERNAME}'}, pre_extra=NO_ZERO_SIGNAL,
+              desc='MIB: TRELLIS-MIB\nSignal of the neighbour as this node hears it. Readings of 0 (no data yet) are discarded.',
               triggers=[{'uuid': uid('tproto', 'link-signal'), 'expression': f'max({ref("trellis.link.signal[{#SNMPINDEX}]")},5m)<{{$TRELLIS.MESH.SIGNAL.MIN}}',
                          'name': 'Trellis: Mesh link to {#PEERNAME} has weak signal',
                          'event_name': 'Trellis: Mesh link to {#PEERNAME} has weak signal (below {$TRELLIS.MESH.SIGNAL.MIN} dBm for 5m)',
@@ -267,7 +284,8 @@ def conn_filter(v):
 
 client = lld('Client discovery', 'trellis.client.discovery', 'trellis.client.walk', CLIENT_MACROS,
     [
-        proto('client', 'Client {#MAC} {#HOSTNAME}: Signal', 'trellis.client.signal[{#SNMPINDEX}]', 'trellis.client.walk', '1.4.1.6', value_type='FLOAT', units='dBm', component='client', extra_tags={'client': '{#MAC}'}),
+        proto('client', 'Client {#MAC} {#HOSTNAME}: Signal', 'trellis.client.signal[{#SNMPINDEX}]', 'trellis.client.walk', '1.4.1.6', value_type='FLOAT', units='dBm', component='client', extra_tags={'client': '{#MAC}'},
+              pre_extra=NO_ZERO_SIGNAL),
         proto('client', 'Client {#MAC} {#HOSTNAME}: TX rate', 'trellis.client.txrate[{#SNMPINDEX}]', 'trellis.client.walk', '1.4.1.7', units='bps',
               pre_extra=[{'type': 'MULTIPLIER', 'parameters': ['1000']}], component='client', extra_tags={'client': '{#MAC}'}),
         proto('client', 'Client {#MAC} {#HOSTNAME}: Traffic to client', 'trellis.client.out[{#SNMPINDEX}]', 'trellis.client.walk', '1.4.1.9', units='bps',
@@ -295,19 +313,19 @@ wired = lld('Wired client discovery', 'trellis.wired.discovery', 'trellis.client
 
 COLORS = ['1A7C11', 'F63100', '2774A4', 'A54F10', 'FC6EA3', '6C59DC', 'AC8C14', '611F27']
 
-def gitem(key, i=0, side=None, drawtype=None):
-    g = {'color': COLORS[i % len(COLORS)], 'item': {'host': T, 'key': key}}
+def gitem(key, i=0, side=None, drawtype=None, host=T):
+    g = {'color': COLORS[i % len(COLORS)], 'item': {'host': host, 'key': key}}
     if i: g = {'sortorder': str(i), **g}
     if drawtype: g['drawtype'] = drawtype
     if side: g['yaxisside'] = side
     return g
 
-def graph(kind, name, keys, ymin0=False, ymax100=False, sides=None, gtype=None):
+def graph(kind, name, keys, ymin0=False, ymax100=False, sides=None, gtype=None, host=T):
     g = {'uuid': uid(kind, name), 'name': name}
     if gtype: g['type'] = gtype
     if ymin0: g['ymin_type_1'] = 'FIXED'
     if ymax100: g['ymax_type_1'] = 'FIXED'
-    g['graph_items'] = [gitem(k, i, side=(sides or {}).get(k), drawtype='BOLD_LINE') for i, k in enumerate(keys)]
+    g['graph_items'] = [gitem(k, i, side=(sides or {}).get(k), drawtype='BOLD_LINE', host=host) for i, k in enumerate(keys)]
     return g
 
 radio['graph_prototypes'] = [
@@ -316,55 +334,11 @@ radio['graph_prototypes'] = [
 ]
 link['graph_prototypes'] = [
     graph('gproto', 'Mesh link {#PEERNAME} ({#PEERMAC}): Quality and signal',
-          ['trellis.link.tq[{#SNMPINDEX}]', 'trellis.link.signal[{#SNMPINDEX}]'], sides={'trellis.link.signal[{#SNMPINDEX}]': 'RIGHT'}),
+          ['trellis.link.tq[{#SNMPINDEX}]', 'trellis.link.signal[{#SNMPINDEX}]'], sides={'trellis.link.signal[{#SNMPINDEX}]': 'RIGHT'},
+          ymin0=True, ymax100=True),
     graph('gproto', 'Mesh link {#PEERNAME} ({#PEERMAC}): PHY rate',
           ['trellis.link.txrate[{#SNMPINDEX}]', 'trellis.link.rxrate[{#SNMPINDEX}]'], ymin0=True),
 ]
-
-cluster = lld('Cluster node discovery', 'trellis.cluster.discovery', 'trellis.cluster.walk',
-    [('{#NODEID}', '1.5.1.2', '0'), ('{#NODENAME}', '1.5.1.3', '0')],
-    [
-        proto('cluster', 'Node {#NODENAME}: Online', 'trellis.cluster.online[{#NODEID}]', 'trellis.cluster.walk', '1.5.1.5', valuemap='SNMPv2-TC::TruthValue',
-              component='cluster', extra_tags={'node': '{#NODENAME}'},
-              triggers=[{'uuid': uid('tproto', 'node-offline'), 'expression': f'min({ref("trellis.cluster.online[{#NODEID}]")},3m)=2',
-                         'name': 'Trellis: Node {#NODENAME} is offline', 'priority': 'HIGH',
-                         'description': 'The node has not reported to the primary for 3 minutes. Seen from the primary; the trap trigger covers the same condition.',
-                         'tags': tags(scope='availability')}]),
-        proto('cluster', 'Node {#NODENAME}: Clients', 'trellis.cluster.clients[{#NODEID}]', 'trellis.cluster.walk', '1.5.1.6', component='cluster', extra_tags={'node': '{#NODENAME}'}),
-        proto('cluster', 'Node {#NODENAME}: Configuration version', 'trellis.cluster.version[{#NODEID}]', 'trellis.cluster.walk', '1.5.1.7', component='cluster',
-              extra_tags={'node': '{#NODENAME}'}, pre_extra=heartbeat('1h')),
-        proto('cluster', 'Node {#NODENAME}: Address', 'trellis.cluster.address[{#NODEID}]', 'trellis.cluster.walk', '1.5.1.8', value_type='CHAR',
-              component='cluster', extra_tags={'node': '{#NODENAME}'}, pre_extra=heartbeat('12h')),
-        proto('cluster', 'Node {#NODENAME}: Last report', 'trellis.cluster.lastseen[{#NODEID}]', 'trellis.cluster.walk', '1.5.1.9', units='s',
-              component='cluster', extra_tags={'node': '{#NODENAME}'}),
-        proto('cluster', 'Node {#NODENAME}: Firmware', 'trellis.cluster.firmware[{#NODEID}]', 'trellis.cluster.walk', '1.5.1.10', value_type='CHAR',
-              component='cluster', extra_tags={'node': '{#NODENAME}'}, pre_extra=heartbeat('12h')),
-    ],
-    'Every node of the network, as the primary sees it. Empty on members.', lifetime='7d')
-
-cluster['graph_prototypes'] = [
-    graph('gproto', 'Node {#NODENAME}: Clients', ['trellis.cluster.clients[{#NODEID}]'], ymin0=True),
-    graph('gproto', 'Node {#NODENAME}: Time since last report', ['trellis.cluster.lastseen[{#NODEID}]'], ymin0=True),
-]
-
-# A member running an old configuration while online.
-cluster['trigger_prototypes'] = [{
-    'uuid': uid('tproto', 'node-firmware'),
-    'expression': f'last({ref("trellis.cluster.firmware[{#NODEID}]")})<>last({ref("trellis.node.firmware")}) and length(last({ref("trellis.cluster.firmware[{#NODEID}]")}))>0',
-    'name': 'Trellis: Node {#NODENAME} runs different firmware than the primary',
-    'opdata': 'Node: {ITEM.LASTVALUE1}, primary: {ITEM.LASTVALUE2}',
-    'priority': 'INFO',
-    'description': 'Expected during a rollout. If it persists, finish the upgrade from the Firmware page.',
-    'tags': tags(scope='notice'),
-}, {
-    'uuid': uid('tproto', 'node-behind'),
-    'expression': f'min({ref("trellis.cluster.version[{#NODEID}]")},15m)<last({ref("trellis.config.version")}) and last({ref("trellis.cluster.online[{#NODEID}]")})=1',
-    'name': 'Trellis: Node {#NODENAME} is behind on configuration',
-    'opdata': 'Node: {ITEM.LASTVALUE1}, network: {ITEM.LASTVALUE2}',
-    'priority': 'WARNING',
-    'description': 'The node is online but has not applied the current configuration for 15 minutes. Check its apply error in the Trellis UI.',
-    'tags': tags(scope='notice'),
-}]
 
 graphs = [
     graph('graph', 'Trellis: Clients', ['trellis.clients', 'trellis.clients.wired'], ymin0=True),
@@ -378,20 +352,20 @@ graphs = [
 
 _refs = iter(f'TR{i:03d}' for i in range(1000))
 
-def w_item(key, x, y, w=12, h=3):
+def w_item(key, x, y, w=12, h=3, host=T):
     return {'type': 'item', 'x': str(x), 'y': str(y), 'width': str(w), 'height': str(h), 'fields': [
-        {'type': 'ITEM', 'name': 'itemid.0', 'value': {'host': T, 'key': key}},
+        {'type': 'ITEM', 'name': 'itemid.0', 'value': {'host': host, 'key': key}},
         {'type': 'STRING', 'name': 'reference', 'value': next(_refs)},
     ]}
 
-def w_graph(name, x, y, w=24, h=5):
+def w_graph(name, x, y, w=24, h=5, host=T):
     return {'type': 'graph', 'x': str(x), 'y': str(y), 'width': str(w), 'height': str(h), 'fields': [
-        {'type': 'GRAPH', 'name': 'graphid.0', 'value': {'host': T, 'name': name}},
+        {'type': 'GRAPH', 'name': 'graphid.0', 'value': {'host': host, 'name': name}},
         {'type': 'STRING', 'name': 'reference', 'value': next(_refs)},
     ]}
 
-def w_proto(name, x, y, w=72, h=5, columns=2, rows=1):
-    f = [{'type': 'GRAPH_PROTOTYPE', 'name': 'graphid.0', 'value': {'host': T, 'name': name}}]
+def w_proto(name, x, y, w=72, h=5, columns=2, rows=1, host=T):
+    f = [{'type': 'GRAPH_PROTOTYPE', 'name': 'graphid.0', 'value': {'host': host, 'name': name}}]
     if columns != 2: f.insert(0, {'type': 'INTEGER', 'name': 'columns', 'value': str(columns)})
     if rows != 1: f.insert(0, {'type': 'INTEGER', 'name': 'rows', 'value': str(rows)})
     f.append({'type': 'STRING', 'name': 'reference', 'value': next(_refs)})
@@ -419,24 +393,20 @@ dashboard = {'uuid': uid('dashboard', 'Trellis node'), 'name': 'Trellis node', '
         w_proto('Radio {#IFNAME} ({#SSID}): Airtime', 0, 3, h=10, columns=3, rows=2),
         w_proto('Radio {#IFNAME} ({#SSID}): Clients', 0, 13, h=10, columns=3, rows=2),
     ]),
-    page('Network (primary only)', [
-        w_proto('Node {#NODENAME}: Clients', 0, 0, h=10, columns=3, rows=2),
-        w_proto('Node {#NODENAME}: Time since last report', 0, 10, h=10, columns=3, rows=2),
-    ]),
-]}
+    ]}
 
 template = {
     'uuid': uid('template', T), 'template': T, 'name': T,
     'description': (
         'Trellis mesh Wi-Fi node (https://github.com/jad3675/Linksys-LN1301-Trellis).\n\n'
         'MIBs used: TRELLIS-MIB (on the node at /TRELLIS-MIB.txt in the admin UI, or mibs/ in the repository).\n\n'
-        'Link this template to every node, polled at its own address. Also link "Linux by SNMP" for CPU, memory, '
-        'storage and interface counters. The primary additionally reports every node (cluster node discovery) and '
+        'Normally not linked by hand: "Trellis network by SNMP" creates one host per node with this template. '
+        'It can also be linked to a host per node, polled at the node\'s own address. The current primary '
         'sends notifications (Trellis notifications item); configure snmptrapd as shown in the Trellis SNMP settings.'),
-    'vendor': {'name': 'Trellis', 'version': '7.0-4'},
+    'vendor': {'name': 'Trellis', 'version': '7.0-5'},
     'groups': [{'name': 'Templates/Network devices'}],
     'items': items,
-    'discovery_rules': [radio, link, client, wired, cluster],
+    'discovery_rules': [radio, link, client, wired],
     'tags': tags(**{'class': 'network'}) + [{'tag': 'target', 'value': 'trellis'}],
     'macros': [
         {'macro': '{$TRELLIS.AIRTIME.OTHER.MAX}', 'value': '50', 'description': 'Share of a radio\'s airtime (%) used by other traffic above which to warn (30 minute minimum).'},
@@ -456,17 +426,297 @@ template = {
     ],
 }
 
+# ================================================================== network
+# One host per network, polled at any node (the primary is the natural
+# choice; every node serves the same tables). It keeps the roster, the
+# watched devices, and creates a host per node from host prototypes.
+
+def net_get(name, oid, key, **kw):
+    it = snmp_get(name, oid, key, **kw)
+    it['uuid'] = uid('net-item', key)
+    for t in it.get('triggers', []): t['uuid'] = uid('net-trigger', t['name'])
+    return it
+
+def net_walk(name, key, oid, desc):
+    it = walk_master(name, key, oid, desc)
+    it['uuid'] = uid('net-item', key)
+    return it
+
+ROSTER = [('{#ID}', '1.5.1.2', '0'), ('{#ROLE}', '1.5.1.4', '0'), ('{#ONLINE}', '1.5.1.5', '0'),
+          ('{#APPLIED}', '1.5.1.7', '0'), ('{#FW}', '1.5.1.10', '0')]
+
+def roster_item(name, key, js, value_type=None, desc=None, triggers=None):
+    """A value computed from the whole roster (the cluster table walk)."""
+    params = []
+    for m, oid, fmt in ROSTER:
+        params += [m, f'{B}.{oid}', fmt]
+    it = {'uuid': uid('net-item', key), 'name': name, 'type': 'DEPENDENT', 'key': key, 'delay': '0'}
+    if value_type: it['value_type'] = value_type
+    if value_type in ('CHAR', 'TEXT'): it['trends'] = '0'
+    if desc: it['description'] = desc
+    it['preprocessing'] = [{'type': 'SNMP_WALK_TO_JSON', 'parameters': params},
+                           {'type': 'JAVASCRIPT', 'parameters': [
+                               'var rows = JSON.parse(value);\n'
+                               'if (rows.length === 0)\n'
+                               '    throw "Empty table: the polled node has no current copy of the network view.";\n' + js]}]
+    it['master_item'] = {'key': 'trellis.cluster.walk'}
+    it['tags'] = tags(component='cluster')
+    if triggers: it['triggers'] = triggers
+    return it
+
+PRIMARY_ROW = ('var p = rows.filter(function (r) { return r["{#ROLE}"] == 3; });\n'
+               'if (p.length !== 1)\n'
+               '    throw "No primary in the roster.";\n')
+
+net_items = [
+    net_get('Network name', '1.1.5.0', 'trellis.net.name', delay='1h', value_type='CHAR', pre=heartbeat()),
+    net_get('Primary node', '1.1.8.0', 'trellis.net.primary', delay='5m', value_type='CHAR', pre=heartbeat(),
+            triggers=[trig('Trellis network: Primary node has changed',
+                           f'last({ref("trellis.net.primary", N)},#1)<>last({ref("trellis.net.primary", N)},#2) and length(last({ref("trellis.net.primary", N)}))>0',
+                           'INFO', event_name='Trellis network: Primary node has changed (now: {ITEM.VALUE})', manual=True, scope='notice',
+                           desc='Someone promoted another node. Acknowledge to close.')]),
+    net_walk('SNMP walk cluster nodes', 'trellis.cluster.walk', '1.5.1',
+             'MIB: TRELLIS-MIB\nWalk of trellisClusterNodeTable, used by node discovery and the roster items.'),
+    net_walk('SNMP walk devices', 'trellis.device.walk', '1.7.1',
+             'MIB: TRELLIS-MIB\nWalk of trellisDeviceTable, used by watched device discovery.'),
+    roster_item('Nodes', 'trellis.net.nodes', 'return rows.length;',
+                desc='Nodes in the network.',
+                triggers=[trig('Trellis network: No current network view from the polled node',
+                               f'nodata({ref("trellis.net.nodes", N)},10m)=1', 'WARNING',
+                               desc='The node this host polls has served no node table for 10 minutes. A member serves a copy it fetches from '
+                                    'the primary, so it cannot reach the primary, or this host polls a node that is down. '
+                                    'Point the host\'s interface at another node, preferably the primary.')]),
+    roster_item('Nodes online', 'trellis.net.nodes.online',
+                'return rows.filter(function (r) { return r["{#ONLINE}"] == 1; }).length;',
+                desc='Nodes that reported to the primary in the last three minutes.'),
+    roster_item('Primary firmware', 'trellis.net.firmware', PRIMARY_ROW + 'return p[0]["{#FW}"];', value_type='CHAR',
+                desc='Trellis version on the primary; the other nodes are compared with it.'),
+    roster_item('Configuration version', 'trellis.net.config.version', PRIMARY_ROW + 'return p[0]["{#APPLIED}"];',
+                desc='Configuration version the primary runs; the other nodes are compared with it.'),
+]
+for it in net_items:
+    if it['key'] in ('trellis.net.firmware', 'trellis.net.config.version'):
+        it['preprocessing'].append({'type': 'DISCARD_UNCHANGED_HEARTBEAT', 'parameters': ['1h']})
+
+NODE_MACROS = [('{#NODEID}', '1.5.1.2', '0'), ('{#NODENAME}', '1.5.1.3', '0'), ('{#NODEADDR}', '1.5.1.8', '0')]
+
+def nref(key):
+    return ref(key, N)
+
+nodes = lld('Node discovery', 'trellis.cluster.discovery', 'trellis.cluster.walk', NODE_MACROS,
+    [
+        proto('cluster', 'Node {#NODENAME}: Online', 'trellis.cluster.online[{#NODEID}]', 'trellis.cluster.walk', '1.5.1.5', valuemap='SNMPv2-TC::TruthValue',
+              component='cluster', extra_tags={'node': '{#NODENAME}'},
+              triggers=[{'uuid': uid('tproto', 'node-offline'), 'expression': f'min({nref("trellis.cluster.online[{#NODEID}]")},3m)=2',
+                         'name': 'Trellis network: Node {#NODENAME} is offline', 'priority': 'HIGH',
+                         'description': 'The node has not reported to the primary for 3 minutes. The "Node is down" trap on the primary\'s node host covers the same condition; disable one of the two if you get both.',
+                         'tags': tags(scope='availability')}]),
+        proto('cluster', 'Node {#NODENAME}: Clients', 'trellis.cluster.clients[{#NODEID}]', 'trellis.cluster.walk', '1.5.1.6', component='cluster', extra_tags={'node': '{#NODENAME}'}),
+        proto('cluster', 'Node {#NODENAME}: Configuration version', 'trellis.cluster.version[{#NODEID}]', 'trellis.cluster.walk', '1.5.1.7', component='cluster',
+              extra_tags={'node': '{#NODENAME}'}, pre_extra=heartbeat('1h')),
+        proto('cluster', 'Node {#NODENAME}: Address', 'trellis.cluster.address[{#NODEID}]', 'trellis.cluster.walk', '1.5.1.8', value_type='CHAR',
+              component='cluster', extra_tags={'node': '{#NODENAME}'}, pre_extra=heartbeat('12h')),
+        proto('cluster', 'Node {#NODENAME}: Last report', 'trellis.cluster.lastseen[{#NODEID}]', 'trellis.cluster.walk', '1.5.1.9', units='s',
+              component='cluster', extra_tags={'node': '{#NODENAME}'}),
+        proto('cluster', 'Node {#NODENAME}: Firmware', 'trellis.cluster.firmware[{#NODEID}]', 'trellis.cluster.walk', '1.5.1.10', value_type='CHAR',
+              component='cluster', extra_tags={'node': '{#NODENAME}'}, pre_extra=heartbeat('12h')),
+    ],
+    'Every node of the network, as the primary sees it.', lifetime='7d', guard=True, keep=True)
+
+nodes['trigger_prototypes'] = [{
+    'uuid': uid('tproto', 'node-firmware'),
+    'expression': f'last({nref("trellis.cluster.firmware[{#NODEID}]")})<>last({nref("trellis.net.firmware")}) and length(last({nref("trellis.cluster.firmware[{#NODEID}]")}))>0',
+    'name': 'Trellis network: Node {#NODENAME} runs different firmware than the primary',
+    'opdata': 'Node: {ITEM.LASTVALUE1}, primary: {ITEM.LASTVALUE2}',
+    'priority': 'INFO',
+    'description': 'Expected during a rollout. If it persists, finish the upgrade from the Firmware page.',
+    'tags': tags(scope='notice'),
+}, {
+    'uuid': uid('tproto', 'node-behind'),
+    'expression': f'min({nref("trellis.cluster.version[{#NODEID}]")},15m)<last({nref("trellis.net.config.version")}) and last({nref("trellis.cluster.online[{#NODEID}]")})=1',
+    'name': 'Trellis network: Node {#NODENAME} is behind on configuration',
+    'opdata': 'Node: {ITEM.LASTVALUE1}, network: {ITEM.LASTVALUE2}',
+    'priority': 'WARNING',
+    'description': 'The node is online but has not applied the current configuration for 15 minutes. Check its apply error in the Trellis UI.',
+    'tags': tags(scope='notice'),
+}]
+nodes['graph_prototypes'] = [
+    graph('gproto', 'Node {#NODENAME}: Clients', ['trellis.cluster.clients[{#NODEID}]'], ymin0=True, host=N),
+    graph('gproto', 'Node {#NODENAME}: Time since last report', ['trellis.cluster.lastseen[{#NODEID}]'], ymin0=True, host=N),
+]
+
+# Host prototypes live in a rule of their own, limited to rows with an
+# address: a node the primary has no report for yet (just restarted) still
+# gets its status items above, but no host with an empty interface. A host
+# whose address drops out briefly is kept and stays enabled.
+hosts = lld('Node host discovery', 'trellis.cluster.hosts', 'trellis.cluster.walk', NODE_MACROS, [],
+    'Creates a host per node, with the "' + T + '" template and an SNMPv3 interface at the node\'s address. '
+    'The credentials come from the global macros {$TRELLIS.SNMP.SECURITYNAME}, {$TRELLIS.SNMP.AUTHPASSPHRASE} and '
+    '{$TRELLIS.SNMP.PRIVPASSPHRASE}: discovered hosts do not inherit this host\'s macros.',
+    lifetime='30d', guard=True, keep=True,
+    filt={'evaltype': 'AND', 'conditions': [{'macro': '{#NODEADDR}', 'value': '^[0-9]{1,3}([.][0-9]{1,3}){3}$', 'formulaid': 'A'}]})
+del hosts['item_prototypes']
+hosts['host_prototypes'] = [{
+    'uuid': uid('hproto', 'node'),
+    'host': 'trellis-{#NODEID}',
+    'name': 'Trellis {#NODENAME}',
+    'group_links': [{'group': {'name': NODE_GROUP}}],
+    'templates': [{'name': T}],
+    'tags': [{'tag': 'trellis-node', 'value': '{#NODENAME}'}],
+    'custom_interfaces': 'YES',
+    'interfaces': [{
+        'type': 'SNMP', 'ip': '{#NODEADDR}', 'port': '161',
+        'details': {
+            'version': 'SNMPV3',
+            'securityname': '{$TRELLIS.SNMP.SECURITYNAME}',
+            'securitylevel': 'AUTHPRIV',
+            'authprotocol': 'SHA256',
+            'authpassphrase': '{$TRELLIS.SNMP.AUTHPASSPHRASE}',
+            'privprotocol': 'AES128',
+            'privpassphrase': '{$TRELLIS.SNMP.PRIVPASSPHRASE}',
+        },
+    }],
+}]
+
+# Watched devices: only those whose name or MAC matches the macros get items,
+# so a phone gets a handful of items on one host, not a host of its own.
+def dref(key):
+    return nref(key + '[{#SNMPINDEX}]')
+W = '"{#DEVNAME}"'
+watched = lld('Watched device discovery', 'trellis.device.discovery', 'trellis.device.walk',
+    [('{#DEVMAC}', '1.7.1.2', '2'), ('{#DEVNAME}', '1.7.1.3', '0')],
+    [
+        proto('device', 'Device {#DEVNAME} ({#DEVMAC}): Connected', 'trellis.device.connected[{#SNMPINDEX}]', 'trellis.device.walk', '1.7.1.4',
+              valuemap='SNMPv2-TC::TruthValue', component='device', extra_tags={'device': '{#DEVNAME}'}),
+        proto('device', 'Device {#DEVNAME} ({#DEVMAC}): Node', 'trellis.device.node[{#SNMPINDEX}]', 'trellis.device.walk', '1.7.1.5', value_type='CHAR',
+              component='device', extra_tags={'device': '{#DEVNAME}'}, pre_extra=heartbeat('12h'),
+              desc='The node it is on, or was last on.'),
+        proto('device', 'Device {#DEVNAME} ({#DEVMAC}): Signal', 'trellis.device.signal[{#SNMPINDEX}]', 'trellis.device.walk', '1.7.1.6', value_type='FLOAT', units='dBm',
+              component='device', extra_tags={'device': '{#DEVNAME}'}, pre_extra=NO_ZERO_SIGNAL,
+              desc='Signal as its node hears it. No values while it is not connected.'),
+        proto('device', 'Device {#DEVNAME} ({#DEVMAC}): Drops in the last hour', 'trellis.device.drops.hour[{#SNMPINDEX}]', 'trellis.device.walk', '1.7.1.7',
+              component='device', extra_tags={'device': '{#DEVNAME}'},
+              desc='Times it dropped off and came back within two minutes.'),
+        proto('device', 'Device {#DEVNAME} ({#DEVMAC}): Drops in the last 24 hours', 'trellis.device.drops.day[{#SNMPINDEX}]', 'trellis.device.walk', '1.7.1.8',
+              component='device', extra_tags={'device': '{#DEVNAME}'}),
+        proto('device', 'Device {#DEVNAME} ({#DEVMAC}): Roams in the last 24 hours', 'trellis.device.roams[{#SNMPINDEX}]', 'trellis.device.walk', '1.7.1.9',
+              component='device', extra_tags={'device': '{#DEVNAME}'}),
+        proto('device', 'Device {#DEVNAME} ({#DEVMAC}): Time since last seen', 'trellis.device.lastseen[{#SNMPINDEX}]', 'trellis.device.walk', '1.7.1.10', units='s',
+              component='device', extra_tags={'device': '{#DEVNAME}'}, desc='0 while connected.'),
+    ],
+    'Devices from the network\'s two-week history whose name matches {$TRELLIS.WATCH.NAMES} or whose MAC matches {$TRELLIS.WATCH.MACS}. '
+    'Both match nothing by default. Thresholds can be set per device with context macros, e.g. {$TRELLIS.WATCH.MISSING.MAX:"doorbell"}.',
+    lifetime='7d', guard=True,
+    filt={'evaltype': 'OR', 'conditions': [
+        {'macro': '{#DEVNAME}', 'value': '{$TRELLIS.WATCH.NAMES}', 'formulaid': 'A'},
+        {'macro': '{#DEVMAC}', 'value': '{$TRELLIS.WATCH.MACS}', 'formulaid': 'B'},
+    ]})
+watched['trigger_prototypes'] = [{
+    'uuid': uid('tproto', 'device-missing'),
+    'expression': f'last({dref("trellis.device.lastseen")})>{{$TRELLIS.WATCH.MISSING.MAX:{W}}}',
+    'name': 'Trellis network: Watched device {#DEVNAME} ({#DEVMAC}) has gone missing',
+    'event_name': 'Trellis network: Watched device {#DEVNAME} ({#DEVMAC}) has gone missing (not seen for {ITEM.LASTVALUE1})',
+    'priority': 'WARNING',
+    'description': 'Not connected to any node for longer than {$TRELLIS.WATCH.MISSING.MAX}. Last seen on the node in the "Node" item.',
+    'tags': tags(scope='availability'),
+}, {
+    'uuid': uid('tproto', 'device-weak'),
+    'expression': f'max({dref("trellis.device.signal")},15m)<{{$TRELLIS.WATCH.SIGNAL.MIN:{W}}} and last({dref("trellis.device.connected")})=1',
+    'name': 'Trellis network: Watched device {#DEVNAME} ({#DEVMAC}) has weak signal',
+    'event_name': 'Trellis network: Watched device {#DEVNAME} ({#DEVMAC}) has weak signal (below {$TRELLIS.WATCH.SIGNAL.MIN:' + W + '} dBm for 15m)',
+    'opdata': 'Signal: {ITEM.LASTVALUE1}',
+    'priority': 'INFO',
+    'description': 'The device has stayed below the signal threshold for 15 minutes. A node closer to it, or moving it, helps.',
+    'tags': tags(scope='performance'),
+}, {
+    'uuid': uid('tproto', 'device-drops'),
+    'expression': f'last({dref("trellis.device.drops.hour")})>={{$TRELLIS.WATCH.DROPS.MAX:{W}}}',
+    'recovery_mode': 'RECOVERY_EXPRESSION',
+    'recovery_expression': f'last({dref("trellis.device.drops.hour")})=0',
+    'name': 'Trellis network: Watched device {#DEVNAME} ({#DEVMAC}) keeps dropping off',
+    'event_name': 'Trellis network: Watched device {#DEVNAME} ({#DEVMAC}) keeps dropping off ({ITEM.LASTVALUE1} drops in the last hour)',
+    'priority': 'WARNING',
+    'description': 'The device dropped off and came back at least {$TRELLIS.WATCH.DROPS.MAX} times within an hour. '
+                   'Closes after an hour without drops. Devices page in the Trellis UI shows where and when.',
+    'tags': tags(scope='availability'),
+}]
+watched['graph_prototypes'] = [
+    graph('gproto', 'Device {#DEVNAME} ({#DEVMAC}): Signal', ['trellis.device.signal[{#SNMPINDEX}]'], host=N),
+    graph('gproto', 'Device {#DEVNAME} ({#DEVMAC}): Drops', ['trellis.device.drops.hour[{#SNMPINDEX}]', 'trellis.device.drops.day[{#SNMPINDEX}]'], ymin0=True, host=N),
+]
+
+net_graphs = [graph('graph', 'Trellis network: Nodes', ['trellis.net.nodes', 'trellis.net.nodes.online'], ymin0=True, host=N)]
+
+net_dashboard = {'uuid': uid('dashboard', 'Trellis network'), 'name': 'Trellis network', 'pages': [
+    page('Overview', [
+        w_item('trellis.net.nodes', 0, 0, host=N), w_item('trellis.net.nodes.online', 12, 0, host=N),
+        w_item('trellis.net.primary', 24, 0, host=N), w_item('trellis.net.firmware', 36, 0, host=N),
+        w_item('trellis.net.config.version', 48, 0, host=N), w_item('trellis.net.name', 60, 0, host=N),
+        w_graph('Trellis network: Nodes', 0, 3, w=72, host=N),
+        w_proto('Node {#NODENAME}: Clients', 0, 8, h=10, columns=3, rows=2, host=N),
+        w_proto('Node {#NODENAME}: Time since last report', 0, 18, h=10, columns=3, rows=2, host=N),
+    ]),
+    page('Watched devices', [
+        w_proto('Device {#DEVNAME} ({#DEVMAC}): Signal', 0, 0, h=10, columns=3, rows=2, host=N),
+        w_proto('Device {#DEVNAME} ({#DEVMAC}): Drops', 0, 10, h=10, columns=3, rows=2, host=N),
+    ]),
+]}
+
+network = {
+    'uuid': uid('template', N), 'template': N, 'name': N,
+    'description': (
+        'Trellis mesh Wi-Fi network (https://github.com/jad3675/Linksys-LN1301-Trellis).\n\n'
+        'MIBs used: TRELLIS-MIB.\n\n'
+        'Link to ONE host per network, with an SNMP interface at any node (preferably the primary; every node '
+        'serves the network tables, members from a copy they fetch from the primary). It discovers the nodes and '
+        'creates a host for each in the "' + NODE_GROUP + '" group with the "' + T + '" template. Set the SNMPv3 '
+        'credentials as global macros {$TRELLIS.SNMP.SECURITYNAME}, {$TRELLIS.SNMP.AUTHPASSPHRASE} and '
+        '{$TRELLIS.SNMP.PRIVPASSPHRASE} (Administration > Macros): discovered hosts do not inherit host macros.\n\n'
+        'To follow particular devices, set {$TRELLIS.WATCH.NAMES} and/or {$TRELLIS.WATCH.MACS} on the host.'),
+    'vendor': {'name': 'Trellis', 'version': '7.0-5'},
+    'groups': [{'name': 'Templates/Network devices'}],
+    'items': net_items,
+    'discovery_rules': [nodes, hosts, watched],
+    'tags': tags(**{'class': 'network'}) + [{'tag': 'target', 'value': 'trellis'}],
+    'macros': [
+        {'macro': '{$TRELLIS.WATCH.DROPS.MAX}', 'value': '3', 'description': 'Drops within an hour at which a watched device raises a problem. Per device: {$TRELLIS.WATCH.DROPS.MAX:"<name>"}.'},
+        {'macro': '{$TRELLIS.WATCH.MACS}', 'value': '^CHANGE_IF_NEEDED$', 'description': 'Regular expression for the MACs of devices to watch, lower case with colons, e.g. ^(aa:bb:cc:dd:ee:ff|11:22:33:44:55:66)$'},
+        {'macro': '{$TRELLIS.WATCH.MISSING.MAX}', 'value': '30m', 'description': 'How long a watched device may be away before it counts as missing. Per device: {$TRELLIS.WATCH.MISSING.MAX:"<name>"}.'},
+        {'macro': '{$TRELLIS.WATCH.NAMES}', 'value': '^CHANGE_IF_NEEDED$', 'description': 'Regular expression for the host names of devices to watch, e.g. ^(doorbell|thermostat)$'},
+        {'macro': '{$TRELLIS.WATCH.SIGNAL.MIN}', 'value': '-75', 'description': 'Signal in dBm a watched device should stay above. Per device: {$TRELLIS.WATCH.SIGNAL.MIN:"<name>"}.'},
+    ],
+    'dashboards': [net_dashboard],
+    'valuemaps': [
+        {'uuid': uid('net-vm', 'truth'), 'name': 'SNMPv2-TC::TruthValue', 'mappings': [{'value': '1', 'newvalue': 'true'}, {'value': '2', 'newvalue': 'false'}]},
+    ],
+}
+
+# The network template's entities get UUIDs of their own. Some of them
+# (node discovery and its prototypes) used to live on the node template;
+# reusing their UUIDs would make an import try to move them between
+# templates instead of creating them here.
+def renamespace(o):
+    if isinstance(o, dict):
+        for k, v in o.items():
+            if k == 'uuid': o[k] = uid('network-template', v)
+            else: renamespace(v)
+    elif isinstance(o, list):
+        for v in o: renamespace(v)
+renamespace(network)
+renamespace(net_graphs)
+
 doc = {'zabbix_export': {
     'version': '7.0',
     'template_groups': [{'uuid': uid('group', 'Templates/Network devices'), 'name': 'Templates/Network devices'}],
-    'templates': [template],
+    'host_groups': [{'uuid': uid('hostgroup', NODE_GROUP), 'name': NODE_GROUP}],
+    'templates': [template, network],
     'triggers': [
         trig('Trellis: Lost contact with the primary',
              f'min({ref("trellis.primary.contact.age")},5m)>{{$TRELLIS.PRIMARY.CONTACT.MAX}} and last({ref("trellis.node.role")})=2',
              'HIGH', opdata='Last contact: {ITEM.LASTVALUE1} ago',
              desc='This member cannot reach the primary. It keeps serving clients with its current configuration, but changes no longer reach it. If the primary is gone for good, promote a member.'),
     ],
-    'graphs': graphs,
+    'graphs': graphs + net_graphs,
 }}
 
 # Zabbix matches the group by name; the official templates use this one.

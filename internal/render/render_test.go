@@ -428,3 +428,23 @@ func TestFastRoamingPerNetwork(t *testing.T) {
 	)
 	mustNot(t, out.Script, "tr_ap_bbb222_1.ieee80211r", "tr_ap_bbb222_1.mobility_domain")
 }
+
+func TestRoutingAlgo(t *testing.T) {
+	render := func(routing, override string) string {
+		in := input(t)
+		in.Cluster = doc(t)
+		in.Cluster.Backhaul.Routing = routing
+		in.SelfID = self
+		in.Hostname = "office"
+		in.RoutingOverride = override
+		out, err := Render(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out.Script
+	}
+	mustHave(t, render("", ""), "set network.bat0.routing_algo='BATMAN_IV'")
+	mustHave(t, render(config.RoutingV, ""), "set network.bat0.routing_algo='BATMAN_V'")
+	mustHave(t, render("", config.RoutingV), "set network.bat0.routing_algo='BATMAN_V'")
+	mustHave(t, render(config.RoutingV, config.RoutingIV), "set network.bat0.routing_algo='BATMAN_IV'")
+}

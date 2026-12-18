@@ -28,6 +28,19 @@ type Neighbor struct {
 	// are then from the last time it did, RateAge seconds ago.
 	Idle    bool  `json:"idle,omitempty"`
 	RateAge int64 `json:"rate_age,omitempty"`
+	// Throughput is BATMAN_V's estimate of the link in Mbit/s (its routing
+	// metric). Zero under BATMAN_IV, which measures delivery (TQ) instead.
+	Throughput float64 `json:"throughput,omitempty"`
+}
+
+// Route is batman-adv's chosen next hop towards another node.
+type Route struct {
+	Orig string `json:"orig"` // the destination's mesh MAC
+	Via  string `json:"via"`  // the neighbour it is sent through
+	// The path metric: TQ (0..255) under BATMAN_IV, estimated end-to-end
+	// throughput in Mbit/s under BATMAN_V.
+	TQ         int     `json:"tq,omitempty"`
+	Throughput float64 `json:"throughput,omitempty"`
 }
 
 // Client is an associated Wi-Fi station.
@@ -97,22 +110,33 @@ type Counter struct {
 
 // Status is a point-in-time health report.
 type Status struct {
-	Hostname  string       `json:"hostname"`
-	BootID    string       `json:"boot_id,omitempty"` // kernel boot id: changes on every reboot
-	BridgeMAC string       `json:"bridge_mac,omitempty"`
-	Release   string       `json:"release"`
-	Uptime    int64        `json:"uptime"`
-	Load      [3]float64   `json:"load"`
-	MemTotal  uint64       `json:"mem_total"`
-	MemAvail  uint64       `json:"mem_avail"`
-	IPv4      []string     `json:"ipv4,omitempty"`
-	Wired     []string     `json:"wired,omitempty"` // ports with carrier
-	MeshMACs  []string     `json:"mesh_macs,omitempty"`
-	Neighbors []Neighbor   `json:"neighbors,omitempty"`
+	Hostname  string     `json:"hostname"`
+	BootID    string     `json:"boot_id,omitempty"` // kernel boot id: changes on every reboot
+	BridgeMAC string     `json:"bridge_mac,omitempty"`
+	Release   string     `json:"release"`
+	Uptime    int64      `json:"uptime"`
+	Load      [3]float64 `json:"load"`
+	MemTotal  uint64     `json:"mem_total"`
+	MemAvail  uint64     `json:"mem_avail"`
+	IPv4      []string   `json:"ipv4,omitempty"`
+	Wired     []string   `json:"wired,omitempty"` // ports with carrier
+	MeshMACs  []string   `json:"mesh_macs,omitempty"`
+	Neighbors []Neighbor `json:"neighbors,omitempty"`
+	// Routing is the batman-adv algorithm bat0 runs ("BATMAN_IV" or
+	// "BATMAN_V"), empty when there is no bat0.
+	Routing string  `json:"routing,omitempty"`
+	Routes  []Route `json:"routes,omitempty"`
+	// MeshPeers counts authenticated 802.11s peers. Peers without batman
+	// neighbours mean the nodes disagree on the routing algorithm.
+	MeshPeers int          `json:"mesh_peers,omitempty"`
 	Clients   []Client     `json:"clients,omitempty"`
 	Ifaces    []IfaceRadio `json:"ifaces,omitempty"`
 	Heard     []Heard      `json:"heard,omitempty"`
 	Beacons   []BeaconSeen `json:"beacons,omitempty"`
+
+	// Uplink is set when the upstream gateway is reached through one of
+	// this node's Ethernet ports rather than through the mesh.
+	Uplink bool `json:"uplink,omitempty"`
 
 	// Wired-client inputs, used locally by the agent.
 	FDB        []FDBEntry     `json:"-"`
@@ -203,10 +227,14 @@ func (p *Platform) CollectStatus(ports, ifnames []string, meshIf string) *Status
 				st.MeshMACs = append(st.MeshMACs, strings.TrimSpace(string(b)))
 			}
 		}
-		st.Neighbors = p.neighbors()
+		st.Routing = p.routingAlgo()
+		st.Neighbors, st.Routes = p.neighbors()
 		peers := map[string]Station{}
 		for _, s := range p.stations(meshIf) {
 			peers[s.MAC] = s
+			if s.Authorized {
+				st.MeshPeers++
+			}
 		}
 		now := time.Now()
 		for i, n := range st.Neighbors {
@@ -326,44 +354,96 @@ type batNeigh struct {
 	HardIfname    string `json:"hard_ifname"`
 	NeighAddress  string `json:"neigh_address"`
 	LastSeenMsecs int    `json:"last_seen_msecs"`
+	Throughput    uint64 `json:"throughput"` // kbit/s, BATMAN_V only
 }
 
 type batOrig struct {
 	HardIfname   string `json:"hard_ifname"`
 	OrigAddress  string `json:"orig_address"`
 	NeighAddress string `json:"neigh_address"`
-	TQ           int    `json:"tq"`
+	TQ           int    `json:"tq"`         // BATMAN_IV
+	Throughput   uint64 `json:"throughput"` // kbit/s, BATMAN_V
 	Best         bool   `json:"best"`
 }
 
-func (p *Platform) neighbors() []Neighbor {
+// neighbors returns batman-adv's direct neighbours and its best route to
+// every originator. Under BATMAN_IV the metric is TQ; under BATMAN_V it is
+// throughput, which batctl reports in kbit/s.
+func (p *Platform) neighbors() ([]Neighbor, []Route) {
 	out, err := p.run("", "batctl", "meshif", "bat0", "neighbors_json")
 	if err != nil {
-		return nil
+		return nil, nil
 	}
-	var ns []batNeigh
-	if json.Unmarshal([]byte(out), &ns) != nil {
-		return nil
-	}
-	tq := map[string]int{}
+	ns, routes := parseBatman(out, "")
 	if out, err := p.run("", "batctl", "meshif", "bat0", "originators_json"); err == nil {
+		ns, routes = parseBatman("", out, ns...)
+	}
+	return ns, routes
+}
+
+// parseBatman turns batctl's neighbours and originators JSON into
+// neighbours and best routes. Pass the neighbours parsed earlier when
+// parsing originators alone.
+func parseBatman(neighJSON, origJSON string, ns ...Neighbor) ([]Neighbor, []Route) {
+	if neighJSON != "" {
+		var raw []batNeigh
+		if json.Unmarshal([]byte(neighJSON), &raw) != nil {
+			return nil, nil
+		}
+		for _, n := range raw {
+			ns = append(ns, Neighbor{MAC: n.NeighAddress, Iface: n.HardIfname, LastSeenMs: n.LastSeenMsecs,
+				Throughput: float64(n.Throughput) / 1000})
+		}
+	}
+	var routes []Route
+	if origJSON != "" {
 		var origs []batOrig
-		if json.Unmarshal([]byte(out), &origs) == nil {
+		if json.Unmarshal([]byte(origJSON), &origs) == nil {
+			idx := map[string]int{}
+			for i, n := range ns {
+				idx[n.MAC] = i
+			}
 			for _, o := range origs {
+				if !o.Best {
+					continue
+				}
+				routes = append(routes, Route{Orig: o.OrigAddress, Via: o.NeighAddress, TQ: o.TQ, Throughput: float64(o.Throughput) / 1000})
 				// A direct neighbour's own originator entry routed via itself
 				// carries the link quality to it.
-				if o.Best && o.OrigAddress == o.NeighAddress {
-					tq[o.NeighAddress] = o.TQ
+				if i, ok := idx[o.NeighAddress]; ok && o.OrigAddress == o.NeighAddress && o.TQ > 0 {
+					ns[i].TQ = o.TQ
 				}
 			}
 		}
 	}
-	res := make([]Neighbor, 0, len(ns))
-	for _, n := range ns {
-		res = append(res, Neighbor{MAC: n.NeighAddress, Iface: n.HardIfname, LastSeenMs: n.LastSeenMsecs, TQ: tq[n.NeighAddress]})
+	sort.Slice(ns, func(i, j int) bool { return ns[i].MAC < ns[j].MAC })
+	sort.Slice(routes, func(i, j int) bool { return routes[i].Orig < routes[j].Orig })
+	return ns, routes
+}
+
+// routingAlgo returns the algorithm bat0 runs, from "batctl ra":
+//
+//	Active routing protocol configuration:
+//	 * bat0: BATMAN_IV
+func (p *Platform) routingAlgo() string {
+	out, err := p.run("", "batctl", "routing_algo")
+	if err != nil {
+		return ""
 	}
-	sort.Slice(res, func(i, j int) bool { return res[i].MAC < res[j].MAC })
-	return res
+	return parseRoutingAlgo(out, "bat0")
+}
+
+func parseRoutingAlgo(out, meshIf string) string {
+	for _, line := range strings.Split(out, "\n") {
+		f := strings.Fields(strings.TrimSpace(line))
+		if len(f) == 3 && f[0] == "*" && f[1] == meshIf+":" {
+			return f[2]
+		}
+		if strings.HasPrefix(strings.TrimSpace(line), "Selected") {
+			break // the rest is the default for new interfaces
+		}
+	}
+	return ""
 }
 
 func (p *Platform) clients(ifname string) []Client {

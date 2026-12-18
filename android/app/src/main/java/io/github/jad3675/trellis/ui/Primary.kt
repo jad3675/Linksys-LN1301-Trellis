@@ -129,7 +129,7 @@ fun PrimaryScreen(view: DashboardView, state: UiState, vm: AppViewModel, snackba
             when (state.tab) {
                 Tab.Overview -> OverviewTab(view, state.events, vm, state.wifi)
                 Tab.Clients -> ClientsTab(state.clients, vm, state.devices)
-                Tab.Radios -> RadiosTab(state.wifi, vm)
+                Tab.Radios -> RadiosTab(state.wifi, vm, state.routing)
                 Tab.Alerts -> AlertsTab(state.alerts, vm)
                 Tab.Nodes -> NodesTab(view, vm, state.diag, state.speed, state.speedLeft)
                 Tab.Graphs -> GraphsTab(view, state, vm)
@@ -242,14 +242,15 @@ private fun NodeCard(
             KeyValue("Mesh links", "none")
         } else {
             n.neighbors.forEach { nb ->
-                val pct = nb.tq * 100 / 255
+                val score = linkScore(nb.tq, nb.throughput)
+                val qual = linkQual(nb.tq, nb.throughput)
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 2.dp)) {
                     Box(
-                        Modifier.width((4 + pct * 0.6).dp).height(8.dp)
-                            .background(tqColor(nb.tq, LocalStatus.current), RoundedCornerShape(3.dp)),
+                        Modifier.width((4 + score * 60).dp).height(8.dp)
+                            .background(linkColor(nb.tq, nb.throughput, LocalStatus.current), RoundedCornerShape(3.dp)),
                     )
                     Text(
-                        "  ${nb.name.ifBlank { nb.mac }} · $pct%" + (if (nb.signal != 0) " · ${nb.signal} dBm" else "") +
+                        "  ${nb.name.ifBlank { nb.mac }}" + (if (qual.isNotBlank()) " · $qual" else "") + (if (nb.signal != 0) " · ${nb.signal} dBm" else "") +
                             linkRateText(nb.txRate, nb.idle, nb.rateAge).let { if (it.isNotBlank()) " · $it" else "" },
                         style = MaterialTheme.typography.bodySmall,
                     )

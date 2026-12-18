@@ -97,6 +97,7 @@ const state = {
   diag: null, // node ID, 'all' or 'self' while a bundle is being collected
   fwPlan: null, // { when: 'now'|'later', at: 'YYYY-MM-DDTHH:MM' } on the firmware tab
   wifi: null, radioOpen: {}, radioFocus: '', // radios tab
+  routing: null, // radios tab: mesh routing view
   history: null, histOpen: {}, // settings: configuration history
   alerts: null, alertEdit: null, // alerts tab
   clientMac: '', clientDetail: null, // client detail panel
@@ -375,8 +376,8 @@ function nodeCard(n) {
 
   const nb = (n.neighbors || []).map((x) =>
     h('div', { class: 'small' },
-      h('span', { class: 'bar', style: `width:${Math.max(4, Math.round((x.tq || 0) / 255 * 60))}px;background:${tqColor(x.tq)}` }), ' ',
-      x.name || x.mac, x.tq ? ` · ${Math.round(x.tq / 255 * 100)}%` : '',
+      h('span', { class: 'bar', style: `width:${Math.max(4, Math.round(linkScore(x) * 60))}px;background:${linkColor(x)}` }), ' ',
+      x.name || x.mac, linkQualText(x) ? ` · ${linkQualText(x)}` : '',
       h('div', { class: 'muted' }, [x.signal ? `${x.signal} dBm` : '', linkRateText(x)].filter(Boolean).join(' · '))));
   const ifaces = (st.ifaces || []).filter((i) => i.channel).map((i) => `${i.ifname}: ch ${i.channel}/${i.width}`);
   const clients = liveClients(st.clients);
@@ -685,7 +686,7 @@ function settingsTab() {
       h('p', { class: 'muted small' }, 'All nodes must share this channel. Changing it is staged (members first, primary last) but still causes a short outage for mesh-only nodes. Prefer channels 149 to 165 in the US: no radar detection, full power.'),
       h('div', { class: 'row' }, h('div', {}, h('label', {}, 'Channel'), f.bch), h('div', {}, h('label', {}, 'Width'), f.bw)),
       h('label', { class: 'inline' }, f.rotate, 'Generate a new mesh key'),
-      h('p', { class: 'muted small' }, `Mesh ID ${c.backhaul.mesh_id}`)),
+      h('p', { class: 'muted small' }, `Mesh ID ${c.backhaul.mesh_id} · routing ${c.backhaul.routing === 'batman_v' ? 'BATMAN_V' : 'BATMAN_IV'} (change it on the Radios tab)`)),
     h('div', { class: 'panel' },
       h('h3', {}, 'SSH access'),
       h('p', { class: 'muted small' }, 'Password login is disabled on all nodes. Paste OpenSSH public keys, one per line, to allow root login.'),
@@ -777,6 +778,26 @@ function fmtDur(s) {
   if (!s && s !== 0) return '-';
   if (s < 60) return `${s}s`;
   return fmtUptime(s);
+}
+
+// A link's quality: TQ (delivery) under BATMAN_IV, estimated throughput
+// under BATMAN_V, which has no TQ. linkScore is 0..1 for bars and colours.
+function linkScore(x) {
+  if (x.tq) return x.tq / 255;
+  if (x.throughput) return Math.min(1, x.throughput / 600);
+  return 0;
+}
+function linkQualText(x) {
+  if (x.tq) return `${Math.round(x.tq / 255 * 100)}%`;
+  if (x.throughput) return `≈${mbps(x.throughput)} Mb/s`;
+  return '';
+}
+function linkColor(x) {
+  if (x.tq) return tqColor(x.tq);
+  if (!x.throughput) return 'var(--muted)';
+  if (x.throughput >= 300) return 'var(--ok)';
+  if (x.throughput >= 80) return 'var(--warn)';
+  return 'var(--bad)';
 }
 
 function tqColor(tq) {
@@ -974,6 +995,11 @@ function chartsFor(m, macNames) {
     const pct = (pts) => pts.map((v) => (v === null ? null : v / 255 * 100));
     out.push(lineChart({ ...base, title: 'Mesh link quality (TQ)', fmt: (v) => `${Math.round(v)}%`, min: 0, max: 100, clamp: true,
       series: links.filter((l) => S[`link.${l}.tq`]).map((l) => ({ name: lname(l), pts: pct(S[`link.${l}.tq`]) })) }));
+    const tput = links.filter((l) => S[`link.${l}.tput`]);
+    if (tput.length) {
+      out.push(lineChart({ ...base, title: 'Mesh link throughput (BATMAN_V estimate)', fmt: (v) => `${Math.round(v)} Mb/s`, min: 0,
+        series: tput.map((l) => ({ name: lname(l), pts: S[`link.${l}.tput`] })) }));
+    }
     out.push(lineChart({ ...base, title: 'Mesh link signal', fmt: (v) => `${Math.round(v)} dBm`,
       series: links.filter((l) => S[`link.${l}.signal`]).map((l) => ({ name: lname(l), pts: S[`link.${l}.signal`] })) }));
     out.push(lineChart({ ...base, title: 'Mesh link PHY rate (while carrying traffic)', fmt: (v) => `${Math.round(v)} Mb/s`, min: 0,
@@ -1025,7 +1051,10 @@ function linkPairs(v) {
   }
   return Object.values(pairs).map((p) => ({
     ...p,
-    tq: Math.min(...p.dirs.map((d) => d.tq || 255)),
+    // The worse direction. Under BATMAN_V there is no TQ, only throughput.
+    tq: p.dirs.some((d) => d.tq) ? Math.min(...p.dirs.filter((d) => d.tq).map((d) => d.tq)) : 0,
+    throughput: p.dirs.some((d) => d.throughput) ? Math.min(...p.dirs.filter((d) => d.throughput).map((d) => d.throughput)) : 0,
+    score: Math.min(...p.dirs.map(linkScore)),
     signal: Math.min(...p.dirs.map((d) => d.signal || 0)),
     rate: Math.min(...p.dirs.map((d) => d.tx_rate || Infinity)),
     idle: p.dirs.every((d) => d.idle),
@@ -1074,7 +1103,7 @@ function topology(v) {
     const A = pos[p.a], Bp = pos[p.b];
     if (!A || !Bp) continue;
     const width = p.rate === Infinity ? 2 : Math.max(2, Math.min(7, p.rate / 200));
-    g.append(s('line', { x1: A.x, y1: A.y, x2: Bp.x, y2: Bp.y, stroke: tqHex(p.tq), 'stroke-width': width, 'stroke-linecap': 'round', 'stroke-opacity': p.idle ? 0.55 : 1 }));
+    g.append(s('line', { x1: A.x, y1: A.y, x2: Bp.x, y2: Bp.y, stroke: pairHex(p), 'stroke-width': width, 'stroke-linecap': 'round', 'stroke-opacity': p.idle ? 0.55 : 1 }));
   }
   // Labels slide along their link to the first spot that covers no node,
   // node name or other label; where nothing fits, only the quality is
@@ -1096,7 +1125,7 @@ function topology(v) {
     const A = pos[p.a], Bp = pos[p.b];
     if (!A || !Bp) continue;
     const [U, D] = A.y <= Bp.y ? [A, Bp] : [Bp, A];
-    const q = `${Math.round(p.tq / 255 * 100)}%`;
+    const q = linkQualText(p) || '?';
     const full = [q + (p.signal ? ` · ${p.signal} dBm` : '')];
     if (p.rate !== Infinity) full.push(`${p.idle ? 'idle · ' : ''}${Math.round(p.rate)} Mb/s`);
     else if (p.idle) full.push('idle');
@@ -1127,12 +1156,20 @@ function topology(v) {
     g.append(grp);
   }
   return h('div', { class: 'panel topo' }, h('h3', {}, 'Topology'), g,
-    h('p', { class: 'muted small' }, 'Circles show clients per node (Wi-Fi and wired). Lines are mesh links (colour by quality, thickness by the PHY rate while carrying traffic, faded when idle); dashed lines are wired uplinks. Click a node for details.'));
+    h('p', { class: 'muted small' }, 'Circles show clients per node (Wi-Fi and wired). Lines are mesh links (colour by quality: delivery under BATMAN_IV, estimated throughput under BATMAN_V; thickness by the PHY rate while carrying traffic, faded when idle); dashed lines are wired uplinks. Click a node for details.'));
 }
 
 function tqHex(tq) {
   if (tq >= 200) return '#1f9d55';
   if (tq >= 150) return '#c27c0e';
+  return '#d1343e';
+}
+
+function pairHex(p) {
+  if (p.tq) return tqHex(p.tq);
+  if (!p.throughput) return '#8a8f98';
+  if (p.throughput >= 300) return '#1f9d55';
+  if (p.throughput >= 80) return '#c27c0e';
   return '#d1343e';
 }
 
@@ -1146,6 +1183,7 @@ function eventBadge(kind) {
     survey_done: ['Survey done', 'accent'], channel_plan_applied: ['Channels changed', 'accent'], radar_detected: ['Radar', 'warn'],
     backhaul_channel_changed: ['Backhaul channel', 'accent'], config_restored: ['Config restored', 'warn'],
     firmware_fallback: ['Firmware fell back', 'bad'],
+    routing_changed: ['Routing switched', 'ok'], routing_rolled_back: ['Routing switched back', 'bad'],
   }[kind] || [kind, ''];
   return h('span', { class: 'badge ' + m[1] }, m[0]);
 }
@@ -1165,7 +1203,7 @@ function overviewTab() {
   const online = v.nodes.filter((n) => n.online).length;
   const allClients = v.nodes.flatMap((n) => (n.online ? liveClients(st(n).clients) : []));
   const pairs = linkPairs(v);
-  const worst = pairs.slice().sort((a, b) => a.tq - b.tq)[0];
+  const worst = pairs.slice().sort((a, b) => a.score - b.score)[0];
   const day = (state.events || []).filter((e) => Date.now() - new Date(e.at) < 86400000);
   const tile = (lbl, big, sub) => h('div', { class: 'tile' }, h('div', { class: 'lbl' }, lbl), h('div', { class: 'big' }, big), sub ? h('div', { class: 'small muted' }, sub) : null);
   const sel = v.nodes.find((n) => n.id === state.selNode);
@@ -1173,7 +1211,7 @@ function overviewTab() {
     h('div', { class: 'tiles' },
       tile('Nodes online', `${online} / ${v.nodes.length}`, online < v.nodes.length ? 'some nodes are offline' : 'all reporting'),
       tile('Clients', String(allClients.length), bandSplit(allClients) || 'none'),
-      tile('Weakest mesh link', worst ? `${Math.round(worst.tq / 255 * 100)}%` : '-', worst ? `${nodeName(worst.a)} / ${nodeName(worst.b)}${worst.signal ? `, ${worst.signal} dBm` : ''}` : 'no mesh links'),
+      tile('Weakest mesh link', worst ? (linkQualText(worst) || '-') : '-', worst ? `${nodeName(worst.a)} / ${nodeName(worst.b)}${worst.signal ? `, ${worst.signal} dBm` : ''}` : 'no mesh links'),
       tile('Events (24 h)', String(day.length), day.length ? `latest: ${day[0].kind.replace('_', ' ')}` : 'quiet'),
       tile('Config', `v${v.cluster.version}`, v.staging ? 'rolling out' : 'applied')),
     state.wifi && !state.wifi.error ? insightsPanel(state.wifi.insights.filter((i) => i.level === 'warn'), 3) : null,
@@ -1637,6 +1675,9 @@ boot();
 
 async function loadWifi() {
   try { state.wifi = await api('GET', '/api/wifi'); } catch (e) { state.wifi = { error: e.message }; }
+  if (state.tab === 'radio') {
+    try { state.routing = await api('GET', '/api/mesh/routing'); } catch (e) { state.routing = { error: e.message }; }
+  }
 }
 
 function insightAction(a) {
@@ -1644,6 +1685,7 @@ function insightAction(a) {
   const go = (label, fn) => h('button', { onclick: fn }, label);
   if (a === 'survey') return go('Survey', () => openTab('radio'));
   if (a === 'plan' || a === 'backhaul') return go('Review', () => openTab('radio'));
+  if (a === 'routing') return go('Routing', () => { state.radioFocus = 'routing'; openTab('radio'); });
   if (a === 'settings') return go('Settings', () => { state.radioFocus = 'settings'; openTab('radio'); });
   if (a === 'clients') return go('Clients', () => { state.clientKind = 'wifi'; state.clientSort = { key: 'signal', dir: 1 }; openTab('clients'); });
   if (a.startsWith('client:')) return go('Client', () => { state.clientMac = a.slice(7); openTab('clients'); });
@@ -1908,6 +1950,61 @@ function handsOffPanel(w) {
       'Steering still shows what it would have done, and surveys or plans you start yourself still work. Turn it on to rule the automation in or out when something misbehaves.'));
 }
 
+// ------------------------------------------------------------------ mesh routing
+
+const algo = (r) => (r === 'batman_v' ? 'BATMAN_V' : 'BATMAN_IV');
+
+// routingPanel: the mesh's routing algorithm, what each node runs, a switch
+// in progress, and a preview of each node's path to the uplink under each.
+function routingPanel(rv) {
+  if (!rv) return null;
+  if (rv.error) return h('div', { class: 'panel', id: 'mesh-routing' }, h('h3', {}, 'Mesh routing'), h('p', { class: 'error' }, rv.error));
+  const other = rv.routing === 'batman_v' ? 'batman_iv' : 'batman_v';
+  const t = rv.trial;
+  const left = t ? Math.max(0, Math.round((new Date(t.deadline) - Date.now()) / 1000)) : 0;
+  const nodes = h('div', { class: 'small' }, rv.nodes.map((n) => {
+    const ok = n.running === algo(rv.routing);
+    return h('span', { class: 'badge ' + (!n.online ? '' : ok ? 'ok' : 'warn'), title: n.online ? '' : 'offline' },
+      `${n.name}: ${n.running || (n.online ? 'unknown' : 'offline')}`);
+  }));
+  const pv = rv.preview;
+  let preview = null;
+  if (pv && pv.note) preview = h('p', { class: 'muted small' }, pv.note);
+  else if (pv && pv.paths.length) {
+    const fmtPath = (p, m) => (p && p.length ? `${p.join(' → ')} (≈${m ? mbps(m) : '?'} Mb/s)` : '-');
+    const est = Object.entries(pv.basis || {}).map(([k, n]) => `${n} from ${k === 'batman_v' ? 'BATMAN_V' : k === 'rate' ? 'the last rate under traffic' : 'signal alone'}`).join(', ');
+    preview = h('div', {},
+      h('p', { class: 'small' }, rv.routing === 'batman_v'
+        ? 'Paths to the wired uplink now, and what BATMAN_V picks from its own measurements.'
+        : `Under BATMAN_V, ${pv.changes} of ${pv.paths.length} node${pv.paths.length === 1 ? '' : 's'} would reach the uplink (${pv.uplinks.join(', ')}) another way.`),
+      h('table', {},
+        h('thead', {}, h('tr', {}, h('th', {}, 'Node'), h('th', {}, 'Now'), h('th', {}, 'BATMAN_V'))),
+        h('tbody', {}, pv.paths.map((p) => h('tr', { class: p.changed ? 'hl' : '' },
+          h('td', {}, p.node), h('td', { class: 'small' }, fmtPath(p.now, p.now_mbps)),
+          h('td', { class: 'small' }, fmtPath(p.v, p.v_mbps), p.changed ? h('span', { class: 'badge accent' }, 'changes') : null))))),
+      h('p', { class: 'muted small' }, `Estimates: the weakest link of each path, halved at every node that forwards. Link figures: ${est || 'none'}. The real numbers come after the switch.`));
+  }
+  const last = rv.last ? h('p', { class: rv.last.ok ? 'notice small' : 'error small' },
+    `${new Date(rv.last.at).toLocaleTimeString()}: ${rv.last.detail}`) : null;
+  return h('div', { class: 'panel', id: 'mesh-routing' },
+    h('h3', {}, 'Mesh routing', h('span', { class: 'badge accent' }, algo(rv.routing)), t ? h('span', { class: 'badge warn' }, 'switching') : null),
+    h('p', { class: 'muted small' }, 'BATMAN_IV picks paths by packet delivery, so a weak direct link that rarely loses packets can win over a much faster two-hop path. BATMAN_V picks by estimated throughput. Switching is staged like a backhaul change: members first, then this node. Every node that is online must come back on the new algorithm within a few minutes, or the whole network switches back on its own.'),
+    nodes,
+    t ? h('p', { class: 'notice small' }, `Switching to ${algo(t.to)}: waiting for ${t.expect.length} member${t.expect.length === 1 ? '' : 's'}. Automatic switch back to ${algo(t.from)} in ${fmtDur(left)} if they do not all report.`) : null,
+    last,
+    preview,
+    t ? null : h('div', { class: 'btns' }, h('button', {
+      class: other === 'batman_v' ? 'primary' : '',
+      onclick: async () => {
+        const msg = other === 'batman_v'
+          ? 'Switch the mesh to BATMAN_V (experimental)? Mesh-only nodes lose contact for a minute or two while the nodes switch. If any node that is online now does not come back on BATMAN_V within a few minutes, the network switches back to BATMAN_IV by itself.'
+          : 'Switch the mesh back to BATMAN_IV? Mesh-only nodes lose contact for a minute or two while the nodes switch.';
+        if (!confirm(msg)) return;
+        try { state.routing = await api('PUT', '/api/mesh/routing', { routing: other }); toast('Routing switch started'); renderPrimary(); } catch (e) { toast(e.message); }
+      },
+    }, other === 'batman_v' ? 'Switch to BATMAN_V (experimental)' : 'Switch back to BATMAN_IV')));
+}
+
 function radioTab() {
   const w = state.wifi;
   if (!w) return h('p', { class: 'muted' }, 'Loading…');
@@ -1917,14 +2014,16 @@ function radioTab() {
     insightsPanel(w.insights),
     planPanel(w),
     h('div', { class: 'grid2' }, surveyPanel(w), backhaulPanel(w)),
+    routingPanel(state.routing),
     h('h2', {}, 'Radios'),
     h('div', { class: 'grid2' }, w.nodes.map(nodeRadiosPanel)),
     h('p', { class: 'small muted' }, 'Airtime busy is the share of time the channel was in use over the last 10 seconds: by this radio (blue), by everything else (amber): other networks and interference. On the backhaul every node hears the others talking on the shared channel; that part is estimated from what each node it hears sends, and shown in grey.'),
     steeringPanel(w),
     radioSettings(w));
-  if (state.radioFocus === 'settings') {
+  if (state.radioFocus === 'settings' || state.radioFocus === 'routing') {
+    const id = state.radioFocus === 'routing' ? '#mesh-routing' : '#radio-settings';
     state.radioFocus = '';
-    setTimeout(() => { const el = $('#radio-settings'); if (el) el.scrollIntoView({ behavior: 'smooth' }); }, 0);
+    setTimeout(() => { const el = $(id); if (el) el.scrollIntoView({ behavior: 'smooth' }); }, 0);
   }
   return out;
 }

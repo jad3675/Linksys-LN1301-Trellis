@@ -64,6 +64,35 @@ type Backhaul struct {
 	Key     string `json:"key"`
 	Channel int    `json:"channel"`
 	Width   int    `json:"width"`
+	// Routing is the batman-adv routing algorithm: RoutingIV (empty, the
+	// default) or RoutingV. Nodes on different algorithms peer over
+	// 802.11s but do not route for each other, so this is part of the
+	// backhaul and a change is staged like a channel change.
+	Routing string `json:"routing,omitempty"`
+}
+
+// Routing algorithms. RoutingIV is stored as the empty string, so documents
+// from before the setting existed are unchanged (and so is their backhaul
+// fingerprint).
+const (
+	RoutingIV = "batman_iv" // packet delivery ratio (TQ)
+	RoutingV  = "batman_v"  // estimated link throughput
+)
+
+// RoutingName returns the routing algorithm, RoutingIV or RoutingV.
+func (b Backhaul) RoutingName() string {
+	if b.Routing == RoutingV {
+		return RoutingV
+	}
+	return RoutingIV
+}
+
+// KernelAlgo returns the routing algorithm as batman-adv names it.
+func KernelAlgo(routing string) string {
+	if routing == RoutingV {
+		return "BATMAN_V"
+	}
+	return "BATMAN_IV"
 }
 
 // RadioDefaults are the client radio settings used when a node has no
@@ -361,6 +390,9 @@ func (c *Cluster) Validate() error {
 	}
 	if err := validWidth(Band5G, b.Width); err != nil {
 		add("backhaul: %v", err)
+	}
+	if b.Routing != "" && b.Routing != RoutingV {
+		add("routing must be %q or %q", RoutingIV, RoutingV)
 	}
 
 	// Radio defaults.

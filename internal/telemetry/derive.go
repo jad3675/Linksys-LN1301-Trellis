@@ -28,7 +28,7 @@ func delta(prev, cur uint64, dt float64) float64 {
 //	ap.<band>.rx/.tx          client traffic per band (rx = from clients)
 //	mesh.rx/.tx               backhaul radio traffic
 //	wired.rx/.tx              all wired ports with carrier
-//	link.<mac>.tq/.signal/.rate   per mesh neighbour
+//	link.<mac>.tq/.tput/.signal/.rate   per mesh neighbour (tput: BATMAN_V estimate)
 //	air.<band>.busy/.other    client radio airtime, percent
 //	air.mesh.busy/.other      backhaul radio airtime, percent
 func Derive(prev, cur *platform.Status, dt time.Duration) map[string]float64 {
@@ -170,6 +170,9 @@ func Derive(prev, cur *platform.Status, dt time.Duration) map[string]float64 {
 		k := "link." + strings.ToLower(n.MAC)
 		if n.TQ > 0 {
 			v[k+".tq"] = float64(n.TQ)
+		}
+		if n.Throughput > 0 { // BATMAN_V's estimate, Mbit/s
+			v[k+".tput"] = n.Throughput
 		}
 		if n.Signal != 0 {
 			v[k+".signal"] = float64(n.Signal)

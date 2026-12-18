@@ -112,6 +112,8 @@ data class MeshNeighbor(
     /** Not carrying traffic now; the rates are from [rateAge] seconds ago. */
     val idle: Boolean = false,
     @SerialName("rate_age") val rateAge: Long = 0,
+    /** BATMAN_V's link estimate in Mbit/s; 0 under BATMAN_IV, which has [tq] instead. */
+    val throughput: Double = 0.0,
 )
 
 /** A client of one node: a Wi-Fi station or a device on an edge port. */
@@ -262,6 +264,8 @@ data class NeighborView(
     val idle: Boolean = false,
     @SerialName("rate_age") val rateAge: Long = 0,
     val iface: String = "",
+    /** BATMAN_V's link estimate in Mbit/s; 0 under BATMAN_IV, which has [tq] instead. */
+    val throughput: Double = 0.0,
 )
 
 // Go embeds config.Node in NodeView, so roster fields arrive flattened.
@@ -651,6 +655,57 @@ data class WifiSettings(
 
 @Serializable
 data class HandsOff(val on: Boolean)
+
+// ------------------------------------------------------------------ mesh routing
+
+@Serializable
+data class RoutingRequest(val routing: String)
+
+/** The mesh's batman-adv routing algorithm ("batman_iv" or "batman_v"). */
+@Serializable
+data class RoutingView(
+    val routing: String = "batman_iv",
+    val nodes: List<RoutingNode> = emptyList(),
+    val trial: RoutingTrial? = null,
+    val last: RoutingResult? = null,
+    val preview: RoutingPreview? = null,
+)
+
+@Serializable
+data class RoutingNode(val id: String = "", val name: String = "", val online: Boolean = false, val running: String = "")
+
+/** A switch the primary is watching; it undoes itself at [deadline]. */
+@Serializable
+data class RoutingTrial(
+    val from: String = "",
+    val to: String = "",
+    val version: Long = 0,
+    val started: String = "",
+    val deadline: String = "",
+    val expect: List<String> = emptyList(),
+)
+
+@Serializable
+data class RoutingResult(val at: String = "", val to: String = "", val ok: Boolean = false, val detail: String = "")
+
+@Serializable
+data class RoutingPreview(
+    val uplinks: List<String> = emptyList(),
+    val paths: List<PreviewPath> = emptyList(),
+    val note: String = "",
+    val changes: Int = 0,
+    val basis: Map<String, Int> = emptyMap(),
+)
+
+@Serializable
+data class PreviewPath(
+    val node: String = "",
+    val now: List<String>? = null,
+    @SerialName("now_mbps") val nowMbps: Double = 0.0,
+    val v: List<String>? = null,
+    @SerialName("v_mbps") val vMbps: Double = 0.0,
+    val changed: Boolean = false,
+)
 
 /** PUT /api/wifi: the settings plus fast roaming. */
 @Serializable

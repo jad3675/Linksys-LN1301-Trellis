@@ -20,6 +20,7 @@ func testData() *Data {
 	now := time.Unix(1_800_000_000, 0)
 	st := &platform.Status{
 		CPUPct:   12.4,
+		Routing:  "BATMAN_IV",
 		Wired:    []string{"wan"},
 		MeshMACs: []string{"02:00:00:00:00:01"},
 		Ifaces:   []platform.IfaceRadio{{Ifname: "phy1-ap0", IfIndex: 12, Role: "ap", SSID: "Home\nNet", Band: "5g", Channel: 64, Width: 80, Up: true, Clients: 1}, {Ifname: "tr-mesh", IfIndex: 14, Role: "mesh", Band: "5g", Channel: 149, Width: 80, Up: true}},
@@ -113,6 +114,23 @@ func TestBuild(t *testing.T) {
 	if o, _ := ParseOID(r + ".1.3.1.5.2.0.0.0.0.3"); func() bool { _, ok := lookup(vs, o, false); return ok }() {
 		t.Error("empty link row served")
 	}
+	if v := find(t, vs, r+".1.1.16.0"); v.Value != "1" {
+		t.Errorf("routing scalar under BATMAN_IV: %+v", v)
+	}
+	// BATMAN_V: no TQ column, a throughput column instead.
+	dv := testData()
+	dv.Local.Report.Status.Routing = "BATMAN_V"
+	dv.Local.Report.Status.Neighbors = []platform.Neighbor{{MAC: "02:00:00:00:00:02", Signal: -69, Throughput: 548.4}}
+	vv := Build(dv)
+	if v := find(t, vv, r+".1.1.16.0"); v.Value != "2" {
+		t.Errorf("routing scalar under BATMAN_V: %+v", v)
+	}
+	if v := find(t, vv, r+".1.3.1.12.2.0.0.0.0.2"); v.Type != "gauge" || v.Value != "548400" {
+		t.Errorf("throughput column: %+v", v)
+	}
+	if o, _ := ParseOID(r + ".1.3.1.5.2.0.0.0.0.2"); func() bool { _, ok := lookup(vv, o, false); return ok }() {
+		t.Error("TQ served under BATMAN_V")
+	}
 	// A member without a copy of the network view serves no network tables.
 	d := testData()
 	d.Net = nil
@@ -130,7 +148,7 @@ func TestServe(t *testing.T) {
 		"get", Root.String() + ".1.1.2.0",
 		"get", Root.String() + ".1.1.99.0",
 		"getnext", Root.String(),
-		"getnext", Root.String() + ".1.1.15.0", // last scalar -> first radio column
+		"getnext", Root.String() + ".1.1.16.0", // last scalar -> first radio column
 		"getnext", Root.String() + ".1.7.1.11.170.187.204.221.238.15", // last object
 		"set", Root.String() + ".1.1.2.0", "string x",
 		"get", "garbage",

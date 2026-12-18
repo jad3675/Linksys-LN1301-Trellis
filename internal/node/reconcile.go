@@ -106,11 +106,12 @@ func (a *Agent) reconcileOnce() (time.Duration, error) {
 		return wait, nil
 	}
 	in := &render.Input{
-		Seeking:  doc == nil,
-		Cluster:  doc.Clone(),
-		SelfID:   a.id.ID,
-		Hostname: a.hostnameLocked(),
-		SetupAP:  setupAP,
+		Seeking:         doc == nil,
+		Cluster:         doc.Clone(),
+		SelfID:          a.id.ID,
+		Hostname:        a.hostnameLocked(),
+		SetupAP:         setupAP,
+		RoutingOverride: a.routingOverrideLocked(),
 	}
 	var keys []string
 	if doc != nil {
@@ -242,11 +243,12 @@ func (a *Agent) RenderPreview() (string, error) {
 	a.mu.Lock()
 	doc, setupAP, _ := a.planLocked()
 	in := &render.Input{
-		Seeking:  doc == nil,
-		Cluster:  doc.Clone(),
-		SelfID:   a.id.ID,
-		Hostname: a.hostnameLocked(),
-		SetupAP:  setupAP,
+		Seeking:         doc == nil,
+		Cluster:         doc.Clone(),
+		SelfID:          a.id.ID,
+		Hostname:        a.hostnameLocked(),
+		SetupAP:         setupAP,
+		RoutingOverride: a.routingOverrideLocked(),
 	}
 	a.mu.Unlock()
 	var err error

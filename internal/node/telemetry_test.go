@@ -129,3 +129,72 @@ func TestTelemetryAcrossCluster(t *testing.T) {
 	p.cancel()
 	time.Sleep(200 * time.Millisecond)
 }
+
+// A link hovering on the signal threshold raises one alert, not one every
+// few minutes: it must clear the threshold by a margin to recover, and a
+// single stray reading moves neither way.
+func TestBackhaulHysteresis(t *testing.T) {
+	tm := fastTimings()
+	tm.Persist = 400 * time.Millisecond
+	b := newBus()
+	p := startWith(t, b, "", tm)
+	m := startWith(t, b, "", tm)
+	const pMesh, mMesh = "02:00:00:00:00:01", "02:00:00:00:00:02"
+	set := func(sig int) {
+		p.sys.setStatus(&platform.Status{MeshMACs: []string{pMesh}, Neighbors: []platform.Neighbor{{MAC: mMesh, TQ: 250, Signal: -60}}})
+		m.sys.setStatus(&platform.Status{MeshMACs: []string{mMesh}, Neighbors: []platform.Neighbor{{MAC: pMesh, TQ: 250, Signal: sig}}})
+	}
+	set(-60)
+	setupPrimary(t, p)
+	if _, err := p.ButtonPressed(); err != nil {
+		t.Fatal(err)
+	}
+	waitEvent(t, p, EvNodeJoined, 5*time.Second)
+
+	set(-85)
+	waitEvent(t, p, EvBackhaulDegraded, 5*time.Second)
+
+	// Sitting just above the threshold (-80), well past the persistence
+	// time: still inside the margin, so still degraded.
+	set(-79)
+	time.Sleep(1500 * time.Millisecond)
+	for drained := false; !drained; {
+		select {
+		case ev := <-p.events:
+			if ev.Kind == EvBackhaulRecovered || ev.Kind == EvBackhaulDegraded {
+				t.Fatalf("flapped: %+v", ev)
+			}
+		default:
+			drained = true
+		}
+	}
+
+	// A clear recovery counts, even with the odd bad reading in it: the
+	// median carries it.
+	stop := time.Now().Add(3 * time.Second)
+	go func() {
+		for i := 0; time.Now().Before(stop); i++ {
+			if i%4 == 3 {
+				set(-88)
+			} else {
+				set(-70)
+			}
+			time.Sleep(60 * time.Millisecond)
+		}
+	}()
+	ev := waitEvent(t, p, EvBackhaulRecovered, 5*time.Second)
+	if ev.Detail == "" {
+		t.Fatalf("recovered %+v", ev)
+	}
+}
+
+func TestMedianNonZero(t *testing.T) {
+	for _, c := range []struct {
+		in   []int
+		want int
+	}{{nil, 0}, {[]int{0, 0}, 0}, {[]int{-81}, -81}, {[]int{-79, 0, -81, -60}, -79}, {[]int{-80, -81}, -80}} {
+		if got := medianNonZero(c.in); got != c.want {
+			t.Errorf("median(%v) = %d, want %d", c.in, got, c.want)
+		}
+	}
+}

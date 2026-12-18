@@ -402,6 +402,50 @@ Members move first. The primary moves last.
    primary publishes clears the failure.
 4. If it never reaches the primary, it settles on the newest version.
 
+### Routing algorithm
+
+`backhaul.routing` is batman-adv's routing algorithm, `batman_v` or empty
+for BATMAN_IV (so documents from before the setting keep their backhaul
+fingerprint). It is part of the backhaul: the renderer writes
+`network.bat0.routing_algo`, and netifd destroys and recreates bat0 when it
+changes. Nodes on different algorithms peer over 802.11s but ignore each
+other's batman packets. A change goes through the staged rollout above,
+with two additions (`internal/node/routing.go`):
+
+- **Routing trial (primary).** Any document change that switches the
+  algorithm, other than an automatic rollback, starts a trial stored with
+  the state: the members online at that moment, and a deadline of
+  `StagedHold + Verify + RoutingGrace` (60 s + 3 min + 2 min). It succeeds
+  when the primary runs the new algorithm and every expected member has
+  reported since then with the new version applied, not failed, and its
+  `batctl ra` showing the new algorithm. At the deadline the primary
+  publishes the old algorithm again (history source `routing rollback`,
+  not itself watched) and emits `routing_rolled_back`. Success emits
+  `routing_changed`.
+- **Self-heal (member).** A member with authenticated 802.11s peers but no
+  batman neighbours, no contact with the primary for `HealAfter` (5 min,
+  counted from start-up at the latest) and no backhaul verification under
+  way renders the other algorithm, and alternates every `HealAfter` while
+  that lasts. The override ends when the document agrees with it, which
+  happens as soon as the member reaches the primary and syncs.
+
+Under BATMAN_V, `batctl` reports throughput (kbit/s) where BATMAN_IV
+reports TQ: per neighbour (ELP's estimate of the link) and per originator
+(the path). The status carries it as `throughput` in Mbit/s, TQ is zero,
+and everything that judged links by TQ falls back to signal and
+throughput. BATMAN_V reads ath11k's expected throughput, refreshed by its
+own probe packets on idle links. Under BATMAN_IV the same counter sits at
+the basic rate (6 Mbit/s) on links that carry only broadcasts.
+
+The **preview** (`GET /api/mesh/routing`) models BATMAN_V on the reports:
+link estimates from BATMAN_V's metric when it runs, otherwise 0.82 of the
+rate the link last carried data at (the ratio ath11k reports), otherwise
+a conservative figure from signal. A path is worth its weakest link, halved
+at each forwarding node (same radio in and out, as in
+`batadv_v_forward_penalty`). It compares each node's current path to the
+nearest node with a wired uplink (followed through the reported best next
+hops) with the best path under that model.
+
 ## Telemetry
 
 Each node samples itself every 10 seconds (`internal/telemetry`): station
@@ -461,20 +505,22 @@ The primary evaluates health every 10 seconds and records events:
 | Event | When |
 |---|---|
 | `node_down` / `node_up` | a member stops or resumes reporting (90 s) |
-| `backhaul_degraded` / `_recovered` | a node pair's worse direction stays below the TQ or signal threshold, or above it again, for 90 s |
+| `backhaul_degraded` / `_recovered` | a node pair's worse direction, judged on the median of its readings over 90 s, stays below the TQ or signal threshold for 90 s, or clears it by 10/255 TQ and 3 dB for 90 s (between the two, the link keeps its state) |
 | `node_joined`, `node_removed`, `primary_changed` | roster and role changes |
 | `survey_done`, `channel_plan_applied`, `backhaul_channel_changed` | radio management |
 | `radar_detected` | a DFS radio was moved off its channel |
 | `config_restored` | an earlier version or an export was restored |
 | `firmware_fallback` | a node's new firmware did not come up and it went back to its previous slot |
+| `routing_changed` / `routing_rolled_back` | a routing algorithm switch completed, or did not and was undone |
 
 Each event is logged, kept (last 200), sent to the alert targets that want
 it (see Alerts below) and, for the kinds that have one, sent as an SNMP
 notification to the configured receivers. Of the radio management events,
 `radar_detected`, `channel_plan_applied` and `config_restored` have
 notifications (trellisRadarDetected, trellisRadioPlanApplied,
-trellisConfigRestored), as does `firmware_fallback`
-(trellisFirmwareFallback); `survey_done` and `backhaul_channel_changed` are
+trellisConfigRestored), as do `firmware_fallback`
+(trellisFirmwareFallback) and the routing events (trellisRoutingChanged,
+trellisRoutingRolledBack); `survey_done` and `backhaul_channel_changed` are
 logged and alerted only. SNMPv3 notifications use one engine ID for the
 whole network, stored in the cluster document, so a receiver needs one
 `createUser` line whichever node is primary. Engine time is derived from

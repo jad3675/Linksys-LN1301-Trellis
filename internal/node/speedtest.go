@@ -435,6 +435,9 @@ func (a *Agent) pathTextLocked(self *platform.Status, x, y string) string {
 	for _, n := range sx.Neighbors {
 		for _, m := range sy.MeshMACs {
 			if strings.EqualFold(n.MAC, m) {
+				if n.TQ == 0 && n.Throughput > 0 { // BATMAN_V
+					return fmt.Sprintf("direct mesh link, %d dBm, about %.0f Mbit/s", n.Signal, n.Throughput)
+				}
 				return fmt.Sprintf("direct mesh link, %d dBm, %d%% delivery", n.Signal, n.TQ*100/255)
 			}
 		}

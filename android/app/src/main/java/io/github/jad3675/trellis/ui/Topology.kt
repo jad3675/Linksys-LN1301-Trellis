@@ -25,7 +25,14 @@ import kotlin.math.roundToInt
 
 /** One mesh link, judged by its worse direction. */
 /** [rate] is the rate while carrying traffic; [idle] when no direction carries any now. */
-data class LinkPair(val a: String, val b: String, val tq: Int, val signal: Int, val rate: Double?, val idle: Boolean = false)
+/** [tq] is 0 under BATMAN_V, which reports [throughput] (Mbit/s) instead. */
+data class LinkPair(
+    val a: String, val b: String, val tq: Int, val signal: Int, val rate: Double?, val idle: Boolean = false,
+    val throughput: Double = 0.0,
+) {
+    val score get() = linkScore(tq, throughput)
+    val quality get() = linkQual(tq, throughput).ifBlank { "?" }
+}
 
 fun linkPairs(v: DashboardView): List<LinkPair> {
     val dirs = mutableMapOf<Pair<String, String>, MutableList<io.github.jad3675.trellis.net.NeighborView>>()
@@ -35,8 +42,9 @@ fun linkPairs(v: DashboardView): List<LinkPair> {
         dirs.getOrPut(key) { mutableListOf() } += x
     }
     return dirs.map { (k, d) ->
-        LinkPair(k.first, k.second, d.minOf { if (it.tq > 0) it.tq else 255 }, d.minOf { it.signal },
-            d.filter { it.txRate > 0 }.minOfOrNull { it.txRate }, d.all { it.idle })
+        LinkPair(k.first, k.second, d.filter { it.tq > 0 }.minOfOrNull { it.tq } ?: 0, d.minOf { it.signal },
+            d.filter { it.txRate > 0 }.minOfOrNull { it.txRate }, d.all { it.idle },
+            d.filter { it.throughput > 0 }.minOfOrNull { it.throughput } ?: 0.0)
     }
 }
 
@@ -120,7 +128,7 @@ fun TopologyMap(v: DashboardView, selected: String?, onSelect: (String?) -> Unit
             val a = pos[p.a] ?: continue
             val b = pos[p.b] ?: continue
             val width = ((p.rate ?: 400.0) / 200).toFloat().coerceIn(2f, 7f).dp.toPx()
-            drawLine(tqColor(p.tq, status).copy(alpha = if (p.idle) 0.55f else 1f), Offset(a.x, a.y), Offset(b.x, b.y), width)
+            drawLine(linkColor(p.tq, p.throughput, status).copy(alpha = if (p.idle) 0.55f else 1f), Offset(a.x, a.y), Offset(b.x, b.y), width)
         }
         // Labels after all lines so none is drawn over. Each slides along
         // its link until it clears the nodes and the labels already placed;
@@ -140,10 +148,10 @@ fun TopologyMap(v: DashboardView, selected: String?, onSelect: (String?) -> Unit
             val (u, d) = if (a.y <= b.y) a to b else b to a
             val style = TextStyle(fontSize = 9.sp, color = muted)
             val full = listOfNotNull(
-                "${p.tq * 100 / 255}%" + if (p.signal != 0) " · ${p.signal} dBm" else "",
+                p.quality + if (p.signal != 0) " · ${p.signal} dBm" else "",
                 p.rate?.let { (if (p.idle) "idle · " else "") + "${it.roundToInt()} Mb/s" } ?: if (p.idle) "idle" else null,
             ).map { measurer.measure(it, style) }
-            val compact = listOf(measurer.measure("${p.tq * 100 / 255}%", style))
+            val compact = listOf(measurer.measure(p.quality, style))
             fun rectAt(lines: List<androidx.compose.ui.text.TextLayoutResult>, t: Float): androidx.compose.ui.geometry.Rect {
                 val bw = lines.maxOf { it.size.width } + 8.dp.toPx()
                 val bh = lines.sumOf { it.size.height } + 4.dp.toPx()

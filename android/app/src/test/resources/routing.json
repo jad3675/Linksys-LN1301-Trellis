@@ -1,0 +1,139 @@
+{
+  "routing": "batman_iv",
+  "nodes": [
+    {
+      "id": "0b6a1cf0",
+      "name": "Main",
+      "online": true,
+      "running": "BATMAN_IV"
+    },
+    {
+      "id": "1c7b2d01",
+      "name": "Office",
+      "online": true,
+      "running": "BATMAN_IV"
+    },
+    {
+      "id": "2d8c3e12",
+      "name": "Upstairs",
+      "online": true,
+      "running": "BATMAN_IV"
+    },
+    {
+      "id": "3e9d4f23",
+      "name": "Attic",
+      "online": true,
+      "running": "BATMAN_IV"
+    }
+  ],
+  "last": {
+    "at": "2026-12-18T13:00:00Z",
+    "to": "batman_v",
+    "ok": false,
+    "detail": "Attic did not come back on BATMAN_V within 5m0s; switched the network back to BATMAN_IV."
+  },
+  "preview": {
+    "uplinks": [
+      "Main"
+    ],
+    "paths": [
+      {
+        "node": "Attic",
+        "now": [
+          "Attic",
+          "Main"
+        ],
+        "now_mbps": 28.208,
+        "v": [
+          "Attic",
+          "Office",
+          "Main"
+        ],
+        "v_mbps": 265.885,
+        "changed": true
+      },
+      {
+        "node": "Office",
+        "now": [
+          "Office",
+          "Main"
+        ],
+        "now_mbps": 531.77,
+        "v": [
+          "Office",
+          "Main"
+        ],
+        "v_mbps": 531.77,
+        "changed": false
+      },
+      {
+        "node": "Upstairs",
+        "now": [
+          "Upstairs",
+          "Main"
+        ],
+        "now_mbps": 708.972,
+        "v": [
+          "Upstairs",
+          "Main"
+        ],
+        "v_mbps": 708.972,
+        "changed": false
+      }
+    ],
+    "links": [
+      {
+        "from": "Attic",
+        "to": "Main",
+        "mbps": 28.208,
+        "basis": "rate"
+      },
+      {
+        "from": "Attic",
+        "to": "Office",
+        "mbps": 797.6959999999999,
+        "basis": "rate"
+      },
+      {
+        "from": "Main",
+        "to": "Attic",
+        "mbps": 29.52,
+        "basis": "rate"
+      },
+      {
+        "from": "Main",
+        "to": "Office",
+        "mbps": 531.77,
+        "basis": "rate"
+      },
+      {
+        "from": "Main",
+        "to": "Upstairs",
+        "mbps": 708.972,
+        "basis": "rate"
+      },
+      {
+        "from": "Office",
+        "to": "Attic",
+        "mbps": 797.6959999999999,
+        "basis": "rate"
+      },
+      {
+        "from": "Office",
+        "to": "Main",
+        "mbps": 531.77,
+        "basis": "rate"
+      },
+      {
+        "from": "Upstairs",
+        "to": "Main",
+        "mbps": 708.972,
+        "basis": "rate"
+      }
+    ],
+    "changes": 1,
+    "basis": {
+      "rate": 8
+    }
+  }
+}

@@ -26,6 +26,8 @@ type State struct {
 	// Prev is the last document with a different backhaul than Cluster.
 	// Members fall back to it if a backhaul change strands them.
 	Prev *config.Cluster `json:"prev,omitempty"`
+	// Trial is a routing switch the primary is watching (routing.go).
+	Trial *RoutingTrial `json:"routing_trial,omitempty"`
 }
 
 type store struct {

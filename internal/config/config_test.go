@@ -1,6 +1,7 @@
 package config
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -144,5 +145,30 @@ func TestSNMPValidation(t *testing.T) {
 	}
 	if (SNMP{}).TQThreshold() != DefaultMinTQ || (SNMP{MinSignal: -70}).SignalThreshold() != -70 {
 		t.Fatal("thresholds")
+	}
+}
+
+func TestRoutingSetting(t *testing.T) {
+	c := validDoc(t)
+	before := c.BackhaulFingerprint()
+	if c.Backhaul.RoutingName() != RoutingIV || KernelAlgo(c.Backhaul.Routing) != "BATMAN_IV" {
+		t.Fatalf("default routing %q", c.Backhaul.RoutingName())
+	}
+	// Documents from before the setting keep their fingerprint: no staged
+	// rollout just for upgrading.
+	b, _ := json.Marshal(c.Backhaul)
+	if strings.Contains(string(b), "routing") {
+		t.Fatalf("empty routing serialised: %s", b)
+	}
+	c.Backhaul.Routing = RoutingV
+	if err := c.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if c.BackhaulFingerprint() == before || KernelAlgo(c.Backhaul.Routing) != "BATMAN_V" {
+		t.Fatal("BATMAN_V must change the backhaul fingerprint")
+	}
+	c.Backhaul.Routing = "batman_iii"
+	if err := c.Validate(); err == nil {
+		t.Fatal("bad routing accepted")
 	}
 }

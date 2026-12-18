@@ -110,6 +110,7 @@ fun RadiosTab(w: WifiView?, vm: AppViewModel) {
         Text("Loading…", Modifier.padding(16.dp)); return
     }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp)) {
+        HandsOffCard(w, vm)
         InsightsCard(w.insights, vm)
         PlanCard(w, vm)
         SurveyCard(w, vm)
@@ -118,7 +119,8 @@ fun RadiosTab(w: WifiView?, vm: AppViewModel) {
         w.nodes.forEach { NodeRadiosCard(it) }
         Text(
             "Airtime busy is the share of time the channel was in use over the last 10 seconds: by this radio (blue) and by everything " +
-                "else (amber), including other networks, interference and, on the backhaul, other nodes talking to each other.",
+                "else (amber): other networks and interference. On the backhaul every node hears the others talking on the shared " +
+                "channel; that part is estimated from what each node it hears sends, and shown in grey.",
             style = MaterialTheme.typography.bodySmall,
         )
         SteeringCard(w, vm)
@@ -128,23 +130,53 @@ fun RadiosTab(w: WifiView?, vm: AppViewModel) {
 
 /** A radio's busy share, split into its own traffic and the rest. */
 @Composable
-fun AirBar(u: Util?) {
+fun AirBar(u: Util?, mesh: Double? = null) {
     if (u == null) {
         Text("measuring…", style = MaterialTheme.typography.bodySmall); return
     }
     val own = MaterialTheme.colorScheme.primary
     val other = Warn
+    val meshCol = MaterialTheme.colorScheme.outline
     val track = MaterialTheme.colorScheme.surfaceVariant
+    val oth = u.other.coerceIn(0.0, 100.0 - u.self.coerceIn(0.0, 100.0))
+    val m = mesh?.coerceIn(0.0, oth)
     Row(verticalAlignment = Alignment.CenterVertically) {
         Canvas(Modifier.width(72.dp).height(8.dp)) {
             drawRoundRect(track, cornerRadius = CornerRadius(3f, 3f))
             val s = (u.self.coerceIn(0.0, 100.0) / 100 * size.width).toFloat()
-            val o = (u.other.coerceIn(0.0, 100.0 - u.self.coerceIn(0.0, 100.0)) / 100 * size.width).toFloat()
+            val mw = ((m ?: 0.0) / 100 * size.width).toFloat()
+            val o = ((oth - (m ?: 0.0)) / 100 * size.width).toFloat()
             drawRect(own, size = Size(s, size.height))
-            drawRect(other, topLeft = Offset(s, 0f), size = Size(o, size.height))
+            if (mw > 0) drawRect(meshCol, topLeft = Offset(s, 0f), size = Size(mw, size.height))
+            drawRect(other, topLeft = Offset(s + mw, 0f), size = Size(o, size.height))
         }
         Text(" ${u.busy.roundToInt()}%", style = MaterialTheme.typography.bodySmall)
-        Text(" (${u.other.roundToInt()}% other)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(
+            if (m == null) " (${u.other.roundToInt()}% other)" else " (${(oth - m).roundToInt()}% outside the mesh)",
+            style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+/** One switch for every automatic radio and client action. */
+@Composable
+fun HandsOffCard(w: WifiView, vm: AppViewModel) {
+    val on = w.settings.handsOff
+    Section("Hands off") {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                if (on) "On: Trellis changes nothing on its own." else "Off: steering and the nightly survey run as set.",
+                style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f),
+                color = if (on) Warn else MaterialTheme.colorScheme.onSurface,
+            )
+            Switch(checked = on, onCheckedChange = { vm.setHandsOff(it) })
+        }
+        Text(
+            "Stops steering requests, client measurements, the nightly survey and its plan. Steering still shows what it " +
+                "would have done, and surveys or plans you start yourself still work. Turn it on to rule the automation in or out " +
+                "when something misbehaves.",
+            style = MaterialTheme.typography.bodySmall,
+        )
     }
 }
 
@@ -201,7 +233,7 @@ private fun NodeRadiosCard(n: NodeRadios) {
                         style = MaterialTheme.typography.labelSmall,
                     )
                 }
-                AirBar(r.util)
+                AirBar(r.util, r.meshOther)
             }
         }
         val surveyed = n.radios.filter { it.busy.isNotEmpty() || it.nets.isNotEmpty() }

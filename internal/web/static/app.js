@@ -1662,12 +1662,19 @@ function insightsPanel(list, limit) {
 }
 
 // airBar shows a radio's busy share split into its own traffic and the rest.
-function airBar(u) {
+// mesh is the estimated share of "other" that is the mesh's own nodes
+// (backhaul radios only).
+function airBar(u, mesh) {
   if (!u) return h('span', { class: 'muted small' }, 'measuring…');
   const self = Math.max(0, Math.min(100, u.self)), other = Math.max(0, Math.min(100 - self, u.other));
-  return h('span', { class: 'air', title: `${u.busy}% busy: ${u.self}% this radio, ${u.other}% other traffic and interference` },
-    h('span', { class: 'airbar' }, h('span', { class: 'own', style: `width:${self}%` }), h('span', { class: 'oth', style: `width:${other}%` })),
-    h('span', { class: 'small' }, `${Math.round(u.busy)}%`), h('span', { class: 'small muted' }, ` (${Math.round(u.other)}% other)`));
+  const m = mesh === undefined || mesh === null ? null : Math.min(other, mesh);
+  const title = m === null ? `${u.busy}% busy: ${u.self}% this radio, ${u.other}% other traffic and interference`
+    : `${u.busy}% busy: ${u.self}% this radio, about ${Math.round(m)}% your other nodes on the shared backhaul channel, ${Math.round(other - m)}% outside the mesh`;
+  return h('span', { class: 'air', title },
+    h('span', { class: 'airbar' }, h('span', { class: 'own', style: `width:${self}%` }),
+      m === null ? h('span', { class: 'oth', style: `width:${other}%` }) : [h('span', { class: 'mesh', style: `width:${m}%` }), h('span', { class: 'oth', style: `width:${other - m}%` })]),
+    h('span', { class: 'small' }, `${Math.round(u.busy)}%`),
+    h('span', { class: 'small muted' }, m === null ? ` (${Math.round(u.other)}% other)` : ` (${Math.round(other - m)}% outside the mesh)`));
 }
 
 // busyChart draws the busy share of each channel measured in the survey.
@@ -1701,7 +1708,7 @@ function nodeRadiosPanel(n) {
       r.tx_power ? h('div', { class: 'small muted' }, `${Math.round(r.tx_power)} dBm${r.power_cap ? ` (capped at ${r.power_cap}${r.power_max ? `, full power ${r.power_max}` : ''})` : ''}`) : null,
       r.power_ignored ? h('span', { class: 'badge warn', title: 'The driver reports more than the configured cap; the planner leaves this radio alone' }, 'power not honoured') : null),
     h('td', {}, r.role === 'mesh' ? h('span', { class: 'muted' }, '-') : String(r.clients)),
-    h('td', {}, airBar(r.util)),
+    h('td', {}, airBar(r.util, r.mesh_other)),
     h('td', {}, r.error ? h('span', { class: 'error small', title: r.error }, 'scan failed')
       : r.busy || r.nets_all ? `${r.nets_all} network${r.nets_all === 1 ? '' : 's'}` : h('span', { class: 'muted small' }, 'not surveyed'))));
   const detail = open ? n.radios.filter((r) => r.busy || (r.nets && r.nets.length)).map((r) => h('div', { class: 'survey' },
@@ -1885,17 +1892,34 @@ function radioSettings(w) {
   return panel;
 }
 
+// One switch for every automatic radio and client action.
+function handsOffPanel(w) {
+  const on = !!(w.settings || {}).hands_off;
+  return h('div', { class: 'panel' + (on ? ' notice' : '') },
+    h('label', { class: 'inline block' },
+      h('input', {
+        type: 'checkbox', checked: on,
+        onchange: async (e) => {
+          try { state.wifi = await api('POST', '/api/wifi/handsoff', { on: e.target.checked }); toast(e.target.checked ? 'Hands off: Trellis changes nothing on its own' : 'Automation back on'); renderPrimary(); } catch (err) { toast(err.message); }
+        },
+      }),
+      h('strong', {}, 'Hands off')),
+    h('p', { class: 'small muted' }, 'Stops everything Trellis does to the radios and clients on its own: steering requests, client measurements, the nightly survey and its plan. ' +
+      'Steering still shows what it would have done, and surveys or plans you start yourself still work. Turn it on to rule the automation in or out when something misbehaves.'));
+}
+
 function radioTab() {
   const w = state.wifi;
   if (!w) return h('p', { class: 'muted' }, 'Loading…');
   if (w.error) return h('p', { class: 'error' }, w.error);
   const out = h('div', {},
+    handsOffPanel(w),
     insightsPanel(w.insights),
     planPanel(w),
     h('div', { class: 'grid2' }, surveyPanel(w), backhaulPanel(w)),
     h('h2', {}, 'Radios'),
     h('div', { class: 'grid2' }, w.nodes.map(nodeRadiosPanel)),
-    h('p', { class: 'small muted' }, 'Airtime busy is the share of time the channel was in use over the last 10 seconds: by this radio (blue) and by everything else (amber), which includes other networks, interference and, on the backhaul, other nodes talking to each other.'),
+    h('p', { class: 'small muted' }, 'Airtime busy is the share of time the channel was in use over the last 10 seconds: by this radio (blue), by everything else (amber): other networks and interference. On the backhaul every node hears the others talking on the shared channel; that part is estimated from what each node it hears sends, and shown in grey.'),
     steeringPanel(w),
     radioSettings(w));
   if (state.radioFocus === 'settings') {

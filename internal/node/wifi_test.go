@@ -371,3 +371,48 @@ func TestObservePowerMax(t *testing.T) {
 		t.Fatalf("want 24, got %d", get())
 	}
 }
+
+// Seven nodes share the backhaul channel, so each hears the others talk.
+// That is the mesh, not the neighbours' networks.
+func TestMeshShareOfBackhaulAirtime(t *testing.T) {
+	util := func(busy, self, tx float64) *platform.Util {
+		return &platform.Util{Busy: busy, Self: self, Other: busy - self, Tx: tx}
+	}
+	node := func(id string, u *platform.Util) NodeRadios {
+		return NodeRadios{Node: id, Name: id, Radios: []RadioView{{Role: "mesh", Band: "5g", Util: u}}}
+	}
+	// basement is 80% busy, 8% its own (3% sending, 5% receiving) and
+	// hears main and upstairs, which send 40% and 30% of the time.
+	v := &WifiView{Nodes: []NodeRadios{
+		node("basement", util(80, 8, 3)),
+		node("main", util(70, 45, 40)),
+		node("upstairs", util(60, 35, 30)),
+	}}
+	st := map[string]*platform.Status{
+		"basement": {MeshMACs: []string{"02:00:00:00:00:0b"}, Neighbors: []platform.Neighbor{{MAC: "02:00:00:00:00:0a"}, {MAC: "02:00:00:00:00:0c"}}},
+		"main":     {MeshMACs: []string{"02:00:00:00:00:0a"}, Neighbors: []platform.Neighbor{{MAC: "02:00:00:00:00:0b"}}},
+		"upstairs": {MeshMACs: []string{"02:00:00:00:00:0c"}, Neighbors: []platform.Neighbor{{MAC: "02:00:00:00:00:0b"}}},
+	}
+	meshShare(v, st)
+	b := v.Nodes[0].Radios[0]
+	// heard 70, less its own 5% receive = 65 of its 72% "other": 7% left.
+	if b.MeshOther == nil || *b.MeshOther != 65 {
+		t.Fatalf("basement mesh share: %v", b.MeshOther)
+	}
+	if ext := b.Util.Other - *b.MeshOther; ext >= busyOther {
+		t.Fatalf("basement would still warn: %.0f%%", ext)
+	}
+	// Never more than the radio's "other".
+	if m := v.Nodes[1].Radios[0]; m.MeshOther == nil || *m.MeshOther > m.Util.Other {
+		t.Fatalf("main: %v of %v", m.MeshOther, m.Util.Other)
+	}
+
+	// A neighbour on older firmware reports no transmit time: no estimate,
+	// and so no warning built on a guess.
+	v.Nodes[1].Radios[0].Util.Tx = 0
+	v.Nodes[0].Radios[0].MeshOther = nil
+	meshShare(v, st)
+	if v.Nodes[0].Radios[0].MeshOther != nil {
+		t.Fatal("estimated without the neighbour's transmit time")
+	}
+}

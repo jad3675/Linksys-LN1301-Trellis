@@ -310,3 +310,27 @@ func TestEngineEdges(t *testing.T) {
 		t.Errorf("edges: %+v", ed)
 	}
 }
+
+// Hands off: the engine still works out what it would do, and sends
+// nothing at all, not even a beacon report request.
+func TestSteerNoMeasureSendsNothing(t *testing.T) {
+	aps, set := steerSetup()
+	set.Mode, set.NoMeasure = ModeObserve, true
+	e := NewEngine()
+	t0 := time.Date(2026, 12, 17, 3, 0, 0, 0, time.UTC)
+	c := Client{MAC: "AA:BB:CC:00:00:01", Node: "main", Ifname: "a5", Band: Band5G, SSID: "home", Signal: -80, Connected: 600, BTM: true, Beacon: true}
+	h := Hearing{MAC: "aa:bb:cc:00:00:01", Node: "den", Ifname: "b5", Band: Band5G, Signal: -60}
+	for i := 0; i < 10; i++ {
+		at := t0.Add(time.Duration(i) * 15 * time.Second)
+		if cmds := e.Step(Snapshot{At: at, APs: aps, Clients: []Client{c}, Heard: []Hearing{h}}, set); len(cmds) != 0 {
+			t.Fatalf("step %d sent %+v", i, cmds)
+		}
+	}
+	st, ok := e.State("aa:bb:cc:00:00:01", t0.Add(3*time.Minute), true)
+	if !ok || !st.Sticky || st.Target == nil {
+		t.Fatalf("decisions still worked out: %+v", st)
+	}
+	if got := e.Attempts(10); len(got) == 0 || got[0].Outcome != OutObserved {
+		t.Fatalf("would-have-asked not recorded: %+v", got)
+	}
+}

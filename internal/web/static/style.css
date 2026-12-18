@@ -121,6 +121,7 @@ dd.bad { color: var(--bad); }
 .airbar { display: inline-flex; width: 90px; height: .6rem; background: var(--bg); border: 1px solid var(--line); border-radius: 3px; overflow: hidden; vertical-align: middle; margin-right: .4rem; }
 .airbar .own { background: var(--accent); }
 .airbar .oth { background: var(--warn); }
+.airbar .mesh { background: var(--muted); opacity: .55; }
 svg.busy { max-width: 100%; height: auto; display: block; margin: .3rem 0 .6rem; }
 .survey { border-top: 1px solid var(--line); margin-top: .8rem; padding-top: .6rem; }
 label.block { display: block; margin: .5rem 0; }

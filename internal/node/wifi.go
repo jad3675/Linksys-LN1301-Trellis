@@ -288,7 +288,11 @@ func steerSettings(c *config.Cluster) wifi.Settings {
 	if !c.Roaming {
 		mode = wifi.ModeOff // transition requests need 802.11v advertised
 	}
-	return wifi.Settings{Mode: mode, Band: c.Wifi.BandSteer, Sticky: c.Wifi.Sticky(), Gain: config.DefaultSteerGain}
+	hands := c.Wifi.HandsOff
+	if hands && mode == wifi.ModeOn {
+		mode = wifi.ModeObserve // still shows what it would have asked
+	}
+	return wifi.Settings{Mode: mode, Band: c.Wifi.BandSteer, Sticky: c.Wifi.Sticky(), Gain: config.DefaultSteerGain, NoMeasure: hands}
 }
 
 // configuredChannel is the channel a node's client radio on a band should
@@ -524,7 +528,7 @@ func (a *Agent) surveyStepLocked(now time.Time, statuses map[string]*platform.St
 	w := &a.wf
 	c := a.st.Cluster
 	// Nightly start.
-	if at := c.Wifi.SurveyAt; at != "" && w.survey == nil && a.sys.ClockSynced() {
+	if at := c.Wifi.SurveyAt; at != "" && !c.Wifi.HandsOff && w.survey == nil && a.sys.ClockSynced() {
 		loc := c.Wifi.Location()
 		local := now.In(loc)
 		hh, _ := strconv.Atoi(at[:2])
@@ -589,7 +593,7 @@ func (a *Agent) finishSurveyLocked(now time.Time, statuses map[string]*platform.
 	}
 	a.eventLocked(Event{Kind: EvSurveyDone, Detail: detail})
 	a.wifiSaveLocked()
-	if s.Auto && a.st.Cluster.Wifi.AutoApply && plan.Worth {
+	if s.Auto && a.st.Cluster.Wifi.AutoApply && !a.st.Cluster.Wifi.HandsOff && plan.Worth {
 		dfs := false
 		for _, m := range plan.Moves {
 			dfs = dfs || (m.Kind != wifi.MovePower && m.DFS)
@@ -1184,6 +1188,10 @@ type RadioView struct {
 	PowerCap     int            `json:"power_cap,omitempty"` // configured, 0 = maximum
 	PowerIgnored bool           `json:"power_ignored,omitempty"`
 	PowerMax     int            `json:"power_max,omitempty"` // measured full power on this channel
+	// MeshOther estimates how much of a backhaul radio's "other" airtime
+	// is this mesh's other nodes talking (see meshShareLocked); set only
+	// when every node it hears reports what it transmits.
+	MeshOther *float64 `json:"mesh_other,omitempty"`
 	// From the last survey.
 	Nets    []wifi.Net      `json:"nets,omitempty"`  // strongest foreign networks
 	NetsAll int             `json:"nets_all"`        // how many in total
@@ -1330,6 +1338,7 @@ func (a *Agent) Wifi() (*WifiView, error) {
 	for _, at := range w.engine.Attempts(30) {
 		v.Recent = append(v.Recent, SteerView{Attempt: at, Name: a.hostLocked(at.MAC), FromName: a.nodeNameLocked(at.FromNode), ToName: a.nodeNameLocked(at.ToNode)})
 	}
+	meshShare(v, statuses)
 	v.Insights = a.insightsLocked(now, statuses, v)
 	return v, nil
 }
@@ -1402,6 +1411,10 @@ func (a *Agent) insightsLocked(now time.Time, statuses map[string]*platform.Stat
 	add := func(level, title, detail, action string) {
 		out = append(out, Insight{Level: level, Title: title, Detail: detail, Action: action})
 	}
+	if c.Wifi.HandsOff {
+		add("info", "Hands off: Trellis changes nothing on its own",
+			"No steering requests, no client measurements, no nightly survey or plan. Steering decisions are still shown as what it would have done. Surveys and plans you start still work.", "settings")
+	}
 	a.dropInsightsLocked(now, add)
 	if !c.Roaming {
 		add("warn", "Fast roaming is off", "802.11k/v/r lets clients move between nodes smoothly; neighbour lists and steering need it.", "settings")
@@ -1421,23 +1434,35 @@ func (a *Agent) insightsLocked(now time.Time, statuses map[string]*platform.Stat
 				continue
 			}
 			q := n.TQ * 100 / 255
-			if q < 60 && n.Signal >= -70 && !seenPair[wifi.PairKey(id, peer)] {
+			// -65 dBm is comfortably strong for a mesh link; weaker
+			// than that, poor delivery may just be range.
+			if q < 60 && n.Signal >= -65 && !seenPair[wifi.PairKey(id, peer)] {
 				seenPair[wifi.PairKey(id, peer)] = true
-				add("warn", fmt.Sprintf("%s ↔ %s: strong signal, poor delivery", a.nodeNameLocked(id), a.nodeNameLocked(peer)),
-					fmt.Sprintf("Quality %d%% at %d dBm. A good signal with many lost frames usually means interference near one end; a survey with the backhaul included will show it.", q, n.Signal), "survey")
+				add("warn", fmt.Sprintf("%s ↔ %s: good signal, poor delivery", a.nodeNameLocked(id), a.nodeNameLocked(peer)),
+					fmt.Sprintf("Delivery %d%% at %d dBm. A good signal with many lost frames usually means interference near one end; a survey with the backhaul included will show it.", q, n.Signal), "survey")
 			}
 		}
 	}
-	// Busy radios.
+	// Busy radios. On the backhaul, every node hears the others talking
+	// on the shared channel; only what is left after that counts.
 	for _, nr := range v.Nodes {
 		for _, r := range nr.Radios {
-			if r.Util != nil && r.Util.Other >= 40 {
-				what := bandName(r.Band)
-				if r.Role == "mesh" {
-					what = "backhaul"
+			if r.Util == nil {
+				continue
+			}
+			if r.Role != "mesh" {
+				if r.Util.Other >= busyOther {
+					add("warn", fmt.Sprintf("%s %s channel is %0.f%% busy with other traffic", nr.Name, bandName(r.Band), r.Util.Other),
+						"Other networks or interference are using much of the airtime. A survey may find a clearer channel.", "survey")
 				}
-				add("warn", fmt.Sprintf("%s %s channel is %0.f%% busy with other traffic", nr.Name, what, r.Util.Other),
-					"Other networks or interference are using much of the airtime. A survey may find a clearer channel.", "survey")
+				continue
+			}
+			if r.MeshOther == nil {
+				continue // cannot tell the mesh from the neighbours: say nothing
+			}
+			if ext := r.Util.Other - *r.MeshOther; ext >= busyOther {
+				add("warn", fmt.Sprintf("%s backhaul channel is %0.f%% busy with traffic from outside the mesh", nr.Name, ext),
+					fmt.Sprintf("Other networks or interference take about %0.f%% of its airtime, besides the %0.f%% that is your own nodes talking to each other. A survey with the backhaul included may find a clearer channel.", ext, *r.MeshOther), "survey")
 			}
 		}
 		for _, r := range nr.Radios {
@@ -1591,4 +1616,61 @@ func powerCeiling(measured map[int]int, ch, regMax int) int {
 		return best
 	}
 	return min(best, regMax)
+}
+
+// busyOther is the share of a channel's airtime taken by others that is
+// worth a warning.
+const busyOther = 40
+
+// meshShare estimates, for each backhaul radio, how much of its "other"
+// airtime is the mesh itself. All nodes share the backhaul channel, so a
+// node hears its neighbours transmit; what they send to it is already in
+// its own receive time. So: the transmit time of every node it hears,
+// less its own receive time, capped at its "other". Left unset when any of
+// those nodes does not report its transmit time (older firmware), so no
+// warning is raised on a guess.
+func meshShare(v *WifiView, statuses map[string]*platform.Status) {
+	mesh := map[string]*RadioView{}
+	for i := range v.Nodes {
+		for j := range v.Nodes[i].Radios {
+			if r := &v.Nodes[i].Radios[j]; r.Role == "mesh" && r.Util != nil {
+				mesh[v.Nodes[i].Node] = r
+			}
+		}
+	}
+	macNode := map[string]string{}
+	for id, st := range statuses {
+		for _, m := range st.MeshMACs {
+			macNode[strings.ToLower(m)] = id
+		}
+	}
+	reports := func(u *platform.Util) bool { return u.Tx > 0 || u.Self == 0 }
+	for id, r := range mesh {
+		st := statuses[id]
+		if st == nil || !reports(r.Util) {
+			continue
+		}
+		heard, ok := 0.0, true
+		seen := map[string]bool{}
+		for _, n := range st.Neighbors {
+			peer := macNode[strings.ToLower(n.MAC)]
+			if peer == "" || peer == id || seen[peer] {
+				continue
+			}
+			seen[peer] = true
+			pr := mesh[peer]
+			if pr == nil || !reports(pr.Util) {
+				ok = false
+				break
+			}
+			heard += pr.Util.Tx
+		}
+		if !ok {
+			continue
+		}
+		est := heard - (r.Util.Self - r.Util.Tx)
+		est = math.Max(0, math.Min(est, r.Util.Other))
+		est = math.Round(est*10) / 10
+		r.MeshOther = &est
+	}
 }

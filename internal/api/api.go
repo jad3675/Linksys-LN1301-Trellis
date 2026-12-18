@@ -106,6 +106,7 @@ func (s *Server) routes(local bool) http.Handler {
 	mux.HandleFunc("DELETE /api/wifi/plan", s.auth(s.wifiPlanDismiss))
 	mux.HandleFunc("POST /api/wifi/backhaul/apply", s.auth(s.wifiBackhaulApply))
 	mux.HandleFunc("POST /api/wifi/power/reset", s.auth(s.wifiPowerReset))
+	mux.HandleFunc("POST /api/wifi/handsoff", s.auth(s.wifiHandsOff))
 	mux.HandleFunc("GET /api/clients/{mac}", s.auth(s.clientDetail))
 	mux.HandleFunc("GET /api/history", s.auth(s.history))
 	mux.HandleFunc("GET /api/alerts", s.auth(s.alertsView))

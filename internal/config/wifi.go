@@ -44,6 +44,11 @@ type Wifi struct {
 	// Power is "off" to keep transmit power out of channel plans; empty
 	// plans it.
 	Power string `json:"power,omitempty"`
+	// HandsOff stops everything Trellis would otherwise do to the radios
+	// or clients on its own: no steering requests or client measurements,
+	// no nightly survey or plan. What the admin starts (a survey, applying
+	// a plan) still works. A quick way to rule the automation in or out.
+	HandsOff bool `json:"hands_off,omitempty"`
 }
 
 // PlanPower reports whether plans include transmit power.

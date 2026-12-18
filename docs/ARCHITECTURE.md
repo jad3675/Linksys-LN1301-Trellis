@@ -609,6 +609,21 @@ devices, 400 events each, 14 days, 2 MB compressed; the oldest days go
 first when the budget is tight. The store is written gzipped to
 `devices.json.gz` hourly and when the daemon stops.
 
+**Backhaul airtime.** A radio's "other" airtime is busy time that is
+neither its own transmit nor its own receive. All nodes share the backhaul
+channel, so on the backhaul that includes the mesh itself. The primary
+estimates the mesh's part for each node as the transmit time of every
+node it hears (direct batman neighbours) less its own receive time (what
+they sent to it), capped at its "other"; the insight warns only when what
+remains is 40% or more. If any node it hears reports no transmit time
+(firmware before 0.9.1), there is no estimate and no backhaul warning.
+
+**Hands off** (`hands_off` in the Wi-Fi settings, set with
+`POST /api/wifi/handsoff`, preserved by `PUT /api/wifi`): steering runs in
+observe mode and sends nothing, not even beacon report requests; the
+nightly survey and its automatic plan are skipped. Actions the admin
+starts still run.
+
 A device with three or more reconnects in an hour raises an insight. If its
 network offers 802.11r and the device did not use it, the insight suggests
 turning fast roaming off for that network. 802.11r use is read from

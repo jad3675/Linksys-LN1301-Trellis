@@ -27,7 +27,9 @@ def nodev(n, ch2, ch5, u2, u5, um, nets2=None, nets5=None, radar=None):
     b2=[{"channel":c,"busy":v} for c,v in [(1,8),(2,6),(3,5),(4,9),(5,12),(6,21),(7,14),(8,6),(9,4),(10,7),(11,31)]]
     b5=[{"channel":c,"busy":v} for c,v in [(36,4),(40,3),(44,1),(48,2),(52,0),(56,0),(60,1),(64,0)]]
     return {"node":ids[n],"name":n,"online":True,"radar":radar or [],"radios":[
-        rv("ap","2g",ch2,20,u2,4,nets2,b2), rv("ap","5g",ch5,80,u5,3,nets5,b5), rv("mesh","5g",149,80,um,0)]}
+        rv("ap","2g",ch2,20,u2,4,nets2,b2), rv("ap","5g",ch5,80,u5,3,nets5,b5),
+        # the other nodes talking on the shared backhaul: most of "other"
+        dict(rv("mesh","5g",149,80,um,0), mesh_other=round(um["other"]*0.85,1) if um else None)]}
 U=lambda b,s_: {"busy":b,"self":s_,"other":round(b-s_,1)}
 nets2=[{"bssid":"aa:bb:cc:00:00:%02x"%i,"ssid":s,"channel":c,"width":20,"signal":sg} for i,(s,c,sg) in enumerate([("NETGEAR42",6,-58),("xfinitywifi",11,-63),("DIRECT-roku",11,-71),("",1,-80)])]
 nets5=[{"bssid":"aa:bb:cc:00:01:%02x"%i,"ssid":s,"channel":c,"width":80,"signal":sg} for i,(s,c,sg) in enumerate([("NETGEAR42-5G",36,-72),("Spectrum",149,-81)])]
@@ -46,7 +48,7 @@ wifi={"settings":{"steer":"","survey_at":"03:30","tz":"America/New_York","auto_a
  "recent":[{"at":iso(now-dt.timedelta(minutes=m)),"mac":mac,"kind":k,"from_node":ids[f],"from_band":fb,"to_node":ids[t],"to_band":tb,"to_bssid":"","signal":sg,"expected":ex,"sent":False,"outcome":"observed","name":nm,"from_name":f,"to_name":t}
    for m,mac,k,f,fb,t,tb,sg,ex,nm in [(4,"b6:00:00:00:00:01","roam","Main","5g","Upstairs","5g",-80,-61,"Pixel-9"),(31,"08:00:00:00:00:04","roam","Main","5g","Office","5g",-74,-63,"living-room-tv"),(70,"2e:00:00:00:00:02","band","Bedroom","2g","Bedroom","5g",-48,-58,"")]],
  "insights":[
-   {"level":"warn","title":"Office ↔ LivingRoom: strong signal, poor delivery","detail":"Quality 38% at -66 dBm. A good signal with many lost frames usually means interference near one end; a survey with the backhaul included will show it.","action":"survey"},
+   {"level":"warn","title":"Office ↔ LivingRoom: good signal, poor delivery","detail":"Delivery 38% at -61 dBm. A good signal with many lost frames usually means interference near one end; a survey with the backhaul included will show it.","action":"survey"},
    {"level":"warn","title":"Office 2.4 GHz channel is 42% busy with other traffic","detail":"Other networks or interference are using much of the airtime. A survey may find a clearer channel.","action":"survey"},
    {"level":"warn","title":"A better channel layout is available","detail":"2 radios to move; about 37% less interference overall.","action":"plan"},
    {"level":"warn","title":"2 sticky clients","detail":"Holding on to a distant node at weak signal: Pixel-9, living-room-tv. Steering is in observe mode.","action":"clients"},

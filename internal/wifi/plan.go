@@ -156,7 +156,7 @@ func candidates(r PlanRadio, reserved []Span) []cand {
 			continue
 		}
 		sp := SpanOf(r.Band, ch, r.Width)
-		if sp == (Span{}) {
+		if sp == (Span{}) || !Usable(r.Band, ch, r.Width, r.Allowed) {
 			continue
 		}
 		bad := false
@@ -194,11 +194,14 @@ func candidates(r PlanRadio, reserved []Span) []cand {
 			c.q.Busy = math.Round(sum/float64(cnt)*10) / 10
 			c.ext += c.q.Busy / 100 * 2
 		}
-		if DFS(r.Band, ch) {
+		if SpanDFS(r.Band, ch, r.Width) {
 			c.ext += dfsPenalty
 		}
-		if radar[ch] {
-			c.ext += radarPenalty
+		for _, m := range Members(r.Band, ch, r.Width) {
+			if radar[m] {
+				c.ext += radarPenalty
+				break
+			}
 		}
 		out = append(out, c)
 	}
@@ -332,7 +335,7 @@ func MakePlan(in PlanInput, now time.Time) Plan {
 		}
 		to := s.cands[best[i]]
 		m := Move{Kind: MoveChannel, Node: s.node, NodeName: s.name, Radio: s.radio.Radio, Band: s.radio.Band, From: s.radio.Current, To: to.ch,
-			DFS: DFS(s.radio.Band, to.ch), After: to.q}
+			DFS: SpanDFS(s.radio.Band, to.ch, s.radio.Width), After: to.q}
 		m.After.Shared = shared(best, i)
 		if s.current >= 0 {
 			m.Before = s.cands[s.current].q
@@ -398,7 +401,7 @@ func AdviseBackhaul(in BackhaulInput) BackhaulAdvice {
 		r.Allowed, r.Width, r.Band = in.Allowed, in.Width, Band5G
 		for _, c := range candidates(r, nil) {
 			v := c.ext
-			if DFS(Band5G, c.ch) {
+			if SpanDFS(Band5G, c.ch, in.Width) {
 				v += 1.0 - dfsPenalty // 1.0 in total
 			}
 			cost[c.ch] += v

@@ -3,6 +3,8 @@ package platform
 import (
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
@@ -209,15 +211,47 @@ func (p *Platform) Scan(ifname string, ap bool) ([]ScanBSS, []Survey, error) {
 	if ap {
 		args = append(args, "ap-force")
 	}
+	// The channel in use reports counters since boot; the channels the scan
+	// visits report the dwell. Reading before and after puts the channel in
+	// use on the same footing: what it saw during the scan.
+	var before []Survey
+	if s, err := p.run("", "iw", "dev", ifname, "survey", "dump"); err == nil {
+		before = ParseSurveyDump(s)
+	}
 	out, err := p.run("", "iw", args...)
 	if err != nil {
 		return nil, nil, err
 	}
 	var sv []Survey
 	if s, err := p.run("", "iw", "dev", ifname, "survey", "dump"); err == nil {
-		sv = ParseSurveyDump(s)
+		sv = SurveyDuringScan(before, ParseSurveyDump(s))
 	}
 	return ParseScan(out), sv, nil
+}
+
+// SurveyDuringScan replaces the channel in use's counters with how much
+// they moved between two dumps taken around a scan. Without a usable
+// earlier reading (none, a different channel, counters reset) the channel
+// in use is left out rather than compared on a different footing.
+func SurveyDuringScan(before, after []Survey) []Survey {
+	prev := map[int]Survey{}
+	for _, s := range before {
+		if s.InUse {
+			prev[s.Freq] = s
+		}
+	}
+	out := make([]Survey, 0, len(after))
+	for _, s := range after {
+		if s.InUse {
+			b, ok := prev[s.Freq]
+			if !ok || s.Active < b.Active || s.Busy < b.Busy || s.Rx < b.Rx || s.Tx < b.Tx || s.Active-b.Active < 100 {
+				continue
+			}
+			s.Active, s.Busy, s.Rx, s.Tx = s.Active-b.Active, s.Busy-b.Busy, s.Rx-b.Rx, s.Tx-b.Tx
+		}
+		out = append(out, s)
+	}
+	return out
 }
 
 // ---------------------------------------------------------------- hostapd
@@ -474,17 +508,27 @@ func (p *Platform) SwitchChannel(ifname string, sw ChanSwitch) error {
 	return p.ubusCall(ifname, "switch_chan", arg)
 }
 
-// SetTxPower sets a radio's transmit power live through one of its
-// interfaces; 0 returns it to the regulatory maximum. It does not prove
-// the driver honoured it: the status reading does.
+// SetTxPower sets the transmit power of the radio behind ifname, live; 0
+// returns it to the maximum. It is set on the radio (iw phy), which
+// mac80211 applies to every interface on it: set on one interface (iw dev),
+// a radio's other networks would keep their old power until a restart. It
+// does not prove the driver honoured it: the status reading does.
 func (p *Platform) SetTxPower(ifname string, dBm int) error {
 	if dBm < 0 || dBm > 30 {
 		return fmt.Errorf("transmit power %d dBm out of range", dBm)
 	}
-	if dBm == 0 {
-		_, err := p.run("", "iw", "dev", ifname, "set", "txpower", "auto")
-		return err
+	target := []string{"dev", ifname}
+	if b, err := os.ReadFile(filepath.Join("/sys/class/net", filepath.Base(ifname), "phy80211", "name")); err == nil {
+		if phy := strings.TrimSpace(string(b)); phy != "" {
+			target = []string{"phy", phy}
+		}
 	}
-	_, err := p.run("", "iw", "dev", ifname, "set", "txpower", "fixed", strconv.Itoa(dBm*100))
+	args := append(target, "set", "txpower")
+	if dBm == 0 {
+		args = append(args, "auto")
+	} else {
+		args = append(args, "fixed", strconv.Itoa(dBm*100))
+	}
+	_, err := p.run("", "iw", args...)
 	return err
 }

@@ -123,7 +123,12 @@ func PlanPower(in PowerInput) []Move {
 			cur = r.Max - r.Current
 		}
 		// Coverage: clients with nowhere better to go limit the cut; one
-		// already too weak asks for power back.
+		// already too weak asks for power back. A client's signal is what
+		// the node hears of it, which this node's own power does not
+		// change: so it limits the total cut from maximum directly (the
+		// headroom above the floor), not on top of any cut already made.
+		// Uplink is usually the weaker direction, so the downlink keeps at
+		// least that much margin after the cut.
 		floorSig := in.Sticky + coverageSlack
 		worst, worstMAC := 0, ""
 		for _, e := range in.Edges[r.Node+"|"+r.Band] {
@@ -136,7 +141,7 @@ func PlanPower(in PowerInput) []Move {
 		}
 		limit := powerMaxCut
 		if worstMAC != "" {
-			limit = cur + (worst - floorSig)
+			limit = worst - floorSig
 		}
 		next := max(0, min(want, limit, powerMaxCut))
 		if r.Max-next < powerFloor {

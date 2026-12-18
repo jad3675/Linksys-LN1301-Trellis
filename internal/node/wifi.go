@@ -70,7 +70,11 @@ type RadioScan struct {
 	MaxPower int                `json:"max_power,omitempty"`
 	Nets     []platform.ScanBSS `json:"nets,omitempty"`
 	Survey   []platform.Survey  `json:"survey,omitempty"`
-	Error    string             `json:"error,omitempty"`
+	// Window: the channel in use was measured over the scan, like the
+	// others (0.9.2 on). Older scans carry its counters since boot, which
+	// are not comparable and are ignored.
+	Window bool   `json:"window,omitempty"`
+	Error  string `json:"error,omitempty"`
 }
 
 // NodeScan is one node's part of a survey.
@@ -641,12 +645,13 @@ func foreign(c *config.Cluster, own map[string]bool, nets []platform.ScanBSS) []
 }
 
 // busyOf turns a scan's survey into per-channel busy shares. The channel in
-// use has counters since boot that include this radio's own traffic, which
-// is not interference, so that part is taken out.
-func busyOf(sv []platform.Survey) []wifi.ChanBusy {
+// use is measured over the scan (see platform.SurveyDuringScan) and
+// includes this radio's own traffic, which is not interference, so that
+// part is taken out.
+func busyOf(sv []platform.Survey, window bool) []wifi.ChanBusy {
 	var out []wifi.ChanBusy
 	for _, s := range sv {
-		if s.Active == 0 {
+		if s.Active == 0 || (s.InUse && !window) {
 			continue
 		}
 		_, ch := wifi.Channel(s.Freq)
@@ -696,6 +701,7 @@ func (a *Agent) buildPlanLocked(now time.Time, statuses map[string]*platform.Sta
 	in := wifi.PlanInput{Coupling: meshCoupling(statuses), Reserved: []wifi.Span{wifi.SpanOf(wifi.Band5G, c.Backhaul.Channel, c.Backhaul.Width)}}
 	bh := wifi.BackhaulInput{Width: c.Backhaul.Width, Current: c.Backhaul.Channel}
 	var bhAllowed map[int]int
+	var bhNodes []string // node of each bh.Radios entry
 	ids := make([]string, 0, len(w.saved.Results))
 	for id := range w.saved.Results {
 		ids = append(ids, id)
@@ -709,7 +715,7 @@ func (a *Agent) buildPlanLocked(now time.Time, statuses map[string]*platform.Sta
 				continue
 			}
 			pr := wifi.PlanRadio{Radio: r.Radio, Band: r.Band, Width: r.Width, Current: r.Channel, Allowed: r.Allowed,
-				Nets: foreign(c, own, r.Nets), Busy: busyOf(r.Survey)}
+				Nets: foreign(c, own, r.Nets), Busy: busyOf(r.Survey, r.Window)}
 			if len(pr.Allowed) == 0 && r.Band == config.Band2G {
 				pr.Allowed = []int{1, 6, 11} // allowed everywhere
 			}
@@ -721,6 +727,7 @@ func (a *Agent) buildPlanLocked(now time.Time, statuses map[string]*platform.Sta
 				pn.Radios = append(pn.Radios, pr)
 			case "backhaul", "shared":
 				bh.Radios = append(bh.Radios, pr)
+				bhNodes = append(bhNodes, id)
 				if bhAllowed == nil {
 					bhAllowed = map[int]int{}
 				}
@@ -731,6 +738,29 @@ func (a *Agent) buildPlanLocked(now time.Time, statuses map[string]*platform.Sta
 		}
 		if len(pn.Radios) > 0 {
 			in.Nodes = append(in.Nodes, pn)
+		}
+	}
+	// The backhaul's own channel is busy with the mesh itself, which moving
+	// the backhaul takes along: take the mesh's share off that channel. A
+	// node without an estimate means comparing on foreign networks alone.
+	if len(bh.Radios) > 0 {
+		est := meshEstimates(statuses)
+		all := true
+		for _, id := range bhNodes {
+			if _, ok := est[id]; !ok {
+				all = false
+			}
+		}
+		for i := range bh.Radios {
+			if !all {
+				bh.Radios[i].Busy = nil
+				continue
+			}
+			for k := range bh.Radios[i].Busy {
+				if b := &bh.Radios[i].Busy[k]; b.Channel == c.Backhaul.Channel {
+					b.Busy = math.Max(0, b.Busy-est[bhNodes[i]])
+				}
+			}
 		}
 	}
 	plan := wifi.MakePlan(in, now)
@@ -1017,7 +1047,7 @@ func (a *Agent) scanSelf(id string, backhaul bool) *NodeScan {
 		}
 	}
 	for _, r := range out.Radios {
-		rs := RadioScan{Radio: r.Name, Band: r.Band, Role: r.Role, Width: r.Width, Allowed: allowed[r.Name], MaxPower: maxPow[r.Name]}
+		rs := RadioScan{Radio: r.Name, Band: r.Band, Role: r.Role, Width: r.Width, Allowed: allowed[r.Name], MaxPower: maxPow[r.Name], Window: true}
 		ap := false
 		switch r.Role {
 		case "backhaul":
@@ -1116,8 +1146,8 @@ func liveChanges(prev, next *render.Output, radios []platform.Radio) ([]liveOp, 
 		if o.Channel != r.Channel {
 			ch, err1 := strconv.Atoi(r.Channel)
 			_, err2 := strconv.Atoi(o.Channel)
-			if err1 != nil || err2 != nil || wifi.DFS(r.Band, ch) {
-				return nil, false
+			if err1 != nil || err2 != nil || wifi.SpanDFS(r.Band, ch, r.Width) {
+				return nil, false // a radar channel needs its check: restart
 			}
 			width := r.Width
 			if maxW[r.Name] > 0 && width > maxW[r.Name] {
@@ -1321,7 +1351,7 @@ func (a *Agent) Wifi() (*WifiView, error) {
 					if len(nets) > 12 {
 						nets = nets[:12]
 					}
-					rv.Nets, rv.Busy, rv.Error = nets, busyOf(rs.Survey), rs.Error
+					rv.Nets, rv.Busy, rv.Error = nets, busyOf(rs.Survey, rs.Window), rs.Error
 				}
 				nr.Radios = append(nr.Radios, rv)
 			}
@@ -1622,55 +1652,74 @@ func powerCeiling(measured map[int]int, ch, regMax int) int {
 // worth a warning.
 const busyOther = 40
 
-// meshShare estimates, for each backhaul radio, how much of its "other"
-// airtime is the mesh itself. All nodes share the backhaul channel, so a
-// node hears its neighbours transmit; what they send to it is already in
-// its own receive time. So: the transmit time of every node it hears,
-// less its own receive time, capped at its "other". Left unset when any of
-// those nodes does not report its transmit time (older firmware), so no
-// warning is raised on a guess.
+// meshShare sets each backhaul radio's estimated mesh share (see
+// meshEstimates) on the Radios view.
 func meshShare(v *WifiView, statuses map[string]*platform.Status) {
-	mesh := map[string]*RadioView{}
+	est := meshEstimates(statuses)
 	for i := range v.Nodes {
 		for j := range v.Nodes[i].Radios {
-			if r := &v.Nodes[i].Radios[j]; r.Role == "mesh" && r.Util != nil {
-				mesh[v.Nodes[i].Node] = r
+			r := &v.Nodes[i].Radios[j]
+			if r.Role != "mesh" || r.Util == nil {
+				continue
+			}
+			if e, ok := est[v.Nodes[i].Node]; ok {
+				e = math.Max(0, math.Min(e, r.Util.Other))
+				r.MeshOther = &e
 			}
 		}
 	}
+}
+
+// meshEstimates says, per node, how much of its backhaul radio's airtime
+// (percent) is the mesh's other nodes talking. All nodes share the backhaul
+// channel, so a node hears its neighbours transmit; what they send to it is
+// already in its own receive time. So: the transmit time of every node it
+// hears (batman's direct neighbours, whose frames it decodes), less its own
+// receive time, capped at its "other" airtime. A node is left out when any
+// node it hears does not report its transmit time (older firmware): no
+// estimate rather than a guess.
+func meshEstimates(statuses map[string]*platform.Status) map[string]float64 {
+	mesh := map[string]*platform.Util{}
 	macNode := map[string]string{}
 	for id, st := range statuses {
+		if st == nil {
+			continue
+		}
 		for _, m := range st.MeshMACs {
 			macNode[strings.ToLower(m)] = id
 		}
+		for _, ir := range st.Ifaces {
+			if ir.Role == "mesh" && ir.Util != nil {
+				mesh[id] = ir.Util
+			}
+		}
 	}
 	reports := func(u *platform.Util) bool { return u.Tx > 0 || u.Self == 0 }
-	for id, r := range mesh {
-		st := statuses[id]
-		if st == nil || !reports(r.Util) {
+	out := map[string]float64{}
+	for id, u := range mesh {
+		if !reports(u) {
 			continue
 		}
 		heard, ok := 0.0, true
 		seen := map[string]bool{}
-		for _, n := range st.Neighbors {
+		for _, n := range statuses[id].Neighbors {
 			peer := macNode[strings.ToLower(n.MAC)]
 			if peer == "" || peer == id || seen[peer] {
 				continue
 			}
 			seen[peer] = true
-			pr := mesh[peer]
-			if pr == nil || !reports(pr.Util) {
+			pu := mesh[peer]
+			if pu == nil || !reports(pu) {
 				ok = false
 				break
 			}
-			heard += pr.Util.Tx
+			heard += pu.Tx
 		}
 		if !ok {
 			continue
 		}
-		est := heard - (r.Util.Self - r.Util.Tx)
-		est = math.Max(0, math.Min(est, r.Util.Other))
-		est = math.Round(est*10) / 10
-		r.MeshOther = &est
+		est := math.Max(0, math.Min(heard-(u.Self-u.Tx), u.Other))
+		out[id] = math.Round(est*10) / 10
 	}
+	return out
 }

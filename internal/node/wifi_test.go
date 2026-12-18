@@ -378,22 +378,26 @@ func TestMeshShareOfBackhaulAirtime(t *testing.T) {
 	util := func(busy, self, tx float64) *platform.Util {
 		return &platform.Util{Busy: busy, Self: self, Other: busy - self, Tx: tx}
 	}
+	ub, um, uu := util(80, 8, 3), util(70, 45, 40), util(60, 35, 30)
 	node := func(id string, u *platform.Util) NodeRadios {
 		return NodeRadios{Node: id, Name: id, Radios: []RadioView{{Role: "mesh", Band: "5g", Util: u}}}
 	}
+	st := func(mac string, u *platform.Util, heard ...string) *platform.Status {
+		s := &platform.Status{MeshMACs: []string{mac}, Ifaces: []platform.IfaceRadio{{Role: "mesh", Util: u}}}
+		for _, h := range heard {
+			s.Neighbors = append(s.Neighbors, platform.Neighbor{MAC: h})
+		}
+		return s
+	}
 	// basement is 80% busy, 8% its own (3% sending, 5% receiving) and
 	// hears main and upstairs, which send 40% and 30% of the time.
-	v := &WifiView{Nodes: []NodeRadios{
-		node("basement", util(80, 8, 3)),
-		node("main", util(70, 45, 40)),
-		node("upstairs", util(60, 35, 30)),
-	}}
-	st := map[string]*platform.Status{
-		"basement": {MeshMACs: []string{"02:00:00:00:00:0b"}, Neighbors: []platform.Neighbor{{MAC: "02:00:00:00:00:0a"}, {MAC: "02:00:00:00:00:0c"}}},
-		"main":     {MeshMACs: []string{"02:00:00:00:00:0a"}, Neighbors: []platform.Neighbor{{MAC: "02:00:00:00:00:0b"}}},
-		"upstairs": {MeshMACs: []string{"02:00:00:00:00:0c"}, Neighbors: []platform.Neighbor{{MAC: "02:00:00:00:00:0b"}}},
+	sts := map[string]*platform.Status{
+		"basement": st("02:00:00:00:00:0b", ub, "02:00:00:00:00:0a", "02:00:00:00:00:0c"),
+		"main":     st("02:00:00:00:00:0a", um, "02:00:00:00:00:0b"),
+		"upstairs": st("02:00:00:00:00:0c", uu, "02:00:00:00:00:0b"),
 	}
-	meshShare(v, st)
+	v := &WifiView{Nodes: []NodeRadios{node("basement", ub), node("main", um), node("upstairs", uu)}}
+	meshShare(v, sts)
 	b := v.Nodes[0].Radios[0]
 	// heard 70, less its own 5% receive = 65 of its 72% "other": 7% left.
 	if b.MeshOther == nil || *b.MeshOther != 65 {
@@ -402,16 +406,15 @@ func TestMeshShareOfBackhaulAirtime(t *testing.T) {
 	if ext := b.Util.Other - *b.MeshOther; ext >= busyOther {
 		t.Fatalf("basement would still warn: %.0f%%", ext)
 	}
-	// Never more than the radio's "other".
 	if m := v.Nodes[1].Radios[0]; m.MeshOther == nil || *m.MeshOther > m.Util.Other {
 		t.Fatalf("main: %v of %v", m.MeshOther, m.Util.Other)
 	}
 
 	// A neighbour on older firmware reports no transmit time: no estimate,
 	// and so no warning built on a guess.
-	v.Nodes[1].Radios[0].Util.Tx = 0
-	v.Nodes[0].Radios[0].MeshOther = nil
-	meshShare(v, st)
+	um.Tx = 0
+	v = &WifiView{Nodes: []NodeRadios{node("basement", ub), node("main", um), node("upstairs", uu)}}
+	meshShare(v, sts)
 	if v.Nodes[0].Radios[0].MeshOther != nil {
 		t.Fatal("estimated without the neighbour's transmit time")
 	}

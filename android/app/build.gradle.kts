@@ -34,7 +34,11 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = true
+            // Not shrunk: the release is the same code the tests and the
+            // debug build run, signed with the release key. R8 could strip
+            // something only reached by reflection (serializers), and that
+            // would only show on a phone.
+            isMinifyEnabled = false
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfigs.findByName("release")?.let { signingConfig = it }
         }

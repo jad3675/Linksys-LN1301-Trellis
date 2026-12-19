@@ -417,28 +417,28 @@ func (a *Agent) selfAddr(self *platform.Status) string {
 	return ""
 }
 
-// pathTextLocked describes how two nodes are connected right now.
+// pathTextLocked describes how traffic from x to y travels right now: the
+// route batman-adv chose, hop by hop, not merely whether the two nodes can
+// hear each other. Under BATMAN_V a weak direct link is often left unused.
 func (a *Agent) pathTextLocked(self *platform.Status, x, y string) string {
-	statusOf := func(id string) *platform.Status {
-		if id == a.id.ID {
-			return self
+	statuses := map[string]*platform.Status{a.id.ID: self}
+	for id, r := range a.reports {
+		if id != a.id.ID && r.Status != nil {
+			statuses[id] = r.Status
 		}
-		if r := a.reports[id]; r != nil {
-			return r.Status
-		}
-		return nil
 	}
-	sx, sy := statusOf(x), statusOf(y)
+	sx, sy := statuses[x], statuses[y]
 	if sx == nil || sy == nil {
 		return ""
 	}
+	if hops := routeHops(statuses, x, y); len(hops) > 0 {
+		return a.describeHopsLocked(statuses, x, hops)
+	}
+	// No route reported (older firmware): fall back to the neighbour table.
 	for _, n := range sx.Neighbors {
 		for _, m := range sy.MeshMACs {
 			if strings.EqualFold(n.MAC, m) {
-				if n.TQ == 0 && n.Throughput > 0 { // BATMAN_V
-					return fmt.Sprintf("direct mesh link, %d dBm, about %.0f Mbit/s", n.Signal, n.Throughput)
-				}
-				return fmt.Sprintf("direct mesh link, %d dBm, %d%% delivery", n.Signal, n.TQ*100/255)
+				return "mesh neighbours, " + linkText(n)
 			}
 		}
 	}
@@ -446,6 +446,77 @@ func (a *Agent) pathTextLocked(self *platform.Status, x, y string) string {
 		return "both wired"
 	}
 	return "through other nodes"
+}
+
+// routeHops follows each node's best next hop from x towards y and returns
+// the nodes after x, ending with y; nil when the route is unknown.
+func routeHops(statuses map[string]*platform.Status, x, y string) []string {
+	macNode := map[string]string{}
+	for id, st := range statuses {
+		for _, m := range st.MeshMACs {
+			macNode[strings.ToLower(m)] = id
+		}
+	}
+	dst := statuses[y]
+	var hops []string
+	seen := map[string]bool{x: true}
+	for cur := x; cur != y; {
+		st := statuses[cur]
+		if st == nil {
+			return nil
+		}
+		next := ""
+		for _, r := range st.Routes {
+			for _, m := range dst.MeshMACs {
+				if strings.EqualFold(r.Orig, m) {
+					next = macNode[strings.ToLower(r.Via)]
+				}
+			}
+		}
+		if next == "" || seen[next] || len(hops) > 8 {
+			return nil
+		}
+		hops = append(hops, next)
+		seen[next] = true
+		cur = next
+	}
+	return hops
+}
+
+// describeHopsLocked: "direct mesh link, -62 dBm, about 800 Mbit/s", or
+// "via DiningRoom, 2 hops: -60 dBm about 800 Mbit/s, -64 dBm about 420".
+func (a *Agent) describeHopsLocked(statuses map[string]*platform.Status, x string, hops []string) string {
+	var links []string
+	from := x
+	for _, to := range hops {
+		l := "?"
+		for _, n := range statuses[from].Neighbors {
+			for _, m := range statuses[to].MeshMACs {
+				if strings.EqualFold(n.MAC, m) {
+					l = linkText(n)
+				}
+			}
+		}
+		links = append(links, l)
+		from = to
+	}
+	if len(hops) == 1 {
+		return "direct mesh link, " + links[0]
+	}
+	var via []string
+	for _, id := range hops[:len(hops)-1] {
+		via = append(via, a.nodeNameLocked(id))
+	}
+	return fmt.Sprintf("via %s, %d hops: %s", strings.Join(via, ", "), len(hops), strings.Join(links, "; "))
+}
+
+// linkText is one mesh hop: its signal and, as the routing algorithm
+// measures it, its throughput (BATMAN_V) or delivery (BATMAN_IV).
+func linkText(n platform.Neighbor) string {
+	if n.TQ == 0 && n.Throughput > 0 {
+		return fmt.Sprintf("%d dBm, about %.0f Mbit/s", n.Signal, n.Throughput)
+	}
+	return fmt.Sprintf("%d dBm, %d%% delivery", n.Signal, n.TQ*100/255)
 }
 
 // ---------------------------------------------------------------- device tokens

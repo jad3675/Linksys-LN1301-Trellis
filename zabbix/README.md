@@ -82,7 +82,7 @@ raises an informational problem you close by hand.
 | Node | not part of a network; configuration failed or stuck verifying; lost contact with the primary; too few mesh neighbours; high CPU; firmware changed (info) |
 | Radios | interface down; channel over `{$TRELLIS.AIRTIME.OTHER.MAX}`% busy with other traffic for 30 minutes |
 | Clients (primary) | `{$TRELLIS.STICKY.MAX}` or more sticky clients for an hour (info) |
-| Mesh links | quality below `{$TRELLIS.MESH.TQ.MIN}` (0-255, default 150), signal below `{$TRELLIS.MESH.SIGNAL.MIN}`, link lost. Quality and signal recover only once they clear the threshold by 10/255 and 3 dB for 5 minutes, so a link sitting on the threshold raises one problem, not one an hour |
+| Mesh links | quality below `{$TRELLIS.MESH.TQ.MIN}` (0-255, default 150), signal below `{$TRELLIS.MESH.SIGNAL.MIN}`, link lost. Quality and signal alert only while the node routes over the link (**Carries routes**; nodes before 0.10.2 don't report it and count as routing over every link), and recover once they clear the threshold by 10/255 and 3 dB for 5 minutes or no route uses the link any more |
 | Network | node offline, node behind on configuration, node on different firmware than the primary (info), primary changed (info), no current network view from the polled node |
 | Watched devices | gone missing, weak signal, keeps dropping off (see below) |
 | Traps | node down/up, backhaul degraded/recovered, primary changed, test; radar detected, radio changes applied (info) and configuration restored (warning), from 0.8.0; firmware fell back (high), from 0.9.0; mesh routing switched (info) and switched back (warning), from 0.10.0 |

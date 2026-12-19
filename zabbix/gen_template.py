@@ -252,6 +252,14 @@ radio = lld('Radio discovery', 'trellis.radio.discovery', 'trellis.radio.walk',
     'Client access points and the mesh interface, by name.')
 
 TQ_MIN = '{$TRELLIS.MESH.TQ.MIN}'
+# Whether this node routes over the link; nodes before 0.10.2 do not say,
+# and their links count as routed, as before.
+ROUTED = f'last({ref("trellis.link.routed[{#SNMPINDEX}]")})'
+routed_item = proto('link', 'Mesh link {#PEERNAME} ({#PEERMAC}): Carries routes', 'trellis.link.routed[{#SNMPINDEX}]', 'trellis.link.walk', '1.3.1.13',
+                    valuemap='SNMPv2-TC::TruthValue', component='wireless', extra_tags={'peer': '{#PEERNAME}'}, pre_extra=heartbeat('1h'),
+                    desc='MIB: TRELLIS-MIB\nWhether any of this node\'s best routes go through the neighbour. Link alerts apply only while it does. Treated as true on nodes that do not report it.')
+routed_item['preprocessing'][0].update({'error_handler': 'CUSTOM_VALUE', 'error_handler_params': '1'})
+
 link = lld('Mesh link discovery', 'trellis.link.discovery', 'trellis.link.walk',
     [('{#PEERMAC}', '1.3.1.2', '2'), ('{#PEERNAME}', '1.3.1.3', '0'), ('{#PEERID}', '1.3.1.4', '0')],
     [
@@ -259,13 +267,13 @@ link = lld('Mesh link discovery', 'trellis.link.discovery', 'trellis.link.walk',
               pre_extra=[{'type': 'MULTIPLIER', 'parameters': ['0.392156863']}], component='wireless', extra_tags={'peer': '{#PEERNAME}'},
               desc='batman-adv transmit quality towards the neighbour, as a percentage of 255.',
               triggers=[
-                  {'uuid': uid('tproto', 'link-tq'), 'expression': f'max({ref("trellis.link.tq[{#SNMPINDEX}]")},5m)*2.55<{TQ_MIN}',
+                  {'uuid': uid('tproto', 'link-tq'), 'expression': f'max({ref("trellis.link.tq[{#SNMPINDEX}]")},5m)*2.55<{TQ_MIN} and {ROUTED}=1',
                    'recovery_mode': 'RECOVERY_EXPRESSION',
-                   'recovery_expression': f'min({ref("trellis.link.tq[{#SNMPINDEX}]")},5m)*2.55>={TQ_MIN}+10',
+                   'recovery_expression': f'min({ref("trellis.link.tq[{#SNMPINDEX}]")},5m)*2.55>={TQ_MIN}+10 or {ROUTED}=2',
                    'name': 'Trellis: Mesh link to {#PEERNAME} is degraded',
                    'event_name': 'Trellis: Mesh link to {#PEERNAME} is degraded (quality below ' + TQ_MIN + '/255 for 5m)',
                    'opdata': 'Quality: {ITEM.LASTVALUE1}', 'priority': 'WARNING',
-                   'description': 'Packet loss on the mesh hop is high. Move the nodes closer or remove obstacles. Recovers once quality stays 10/255 above the threshold for 5 minutes, so a link sitting on the threshold does not flap. BATMAN_IV only.',
+                   'description': 'Packet loss on the mesh hop is high. Move the nodes closer or remove obstacles. Only while this node routes over the link. Recovers once quality stays 10/255 above the threshold for 5 minutes (so a link sitting on the threshold does not flap) or no route uses the link any more. BATMAN_IV only.',
                    'tags': tags(scope='performance')},
                   {'uuid': uid('tproto', 'link-lost'), 'expression': f'nodata({ref("trellis.link.lastseen[{#SNMPINDEX}]")},5m)=1',
                    'name': 'Trellis: Mesh link to {#PEERNAME} lost', 'priority': 'AVERAGE', 'manual_close': 'YES',
@@ -275,13 +283,14 @@ link = lld('Mesh link discovery', 'trellis.link.discovery', 'trellis.link.walk',
         proto('link', 'Mesh link {#PEERNAME} ({#PEERMAC}): Signal', 'trellis.link.signal[{#SNMPINDEX}]', 'trellis.link.walk', '1.3.1.6', value_type='FLOAT', units='dBm',
               component='wireless', extra_tags={'peer': '{#PEERNAME}'}, pre_extra=NO_ZERO_SIGNAL,
               desc='MIB: TRELLIS-MIB\nSignal of the neighbour as this node hears it. Readings of 0 (no data yet) are discarded.',
-              triggers=[{'uuid': uid('tproto', 'link-signal'), 'expression': f'max({ref("trellis.link.signal[{#SNMPINDEX}]")},5m)<{{$TRELLIS.MESH.SIGNAL.MIN}}',
+              triggers=[{'uuid': uid('tproto', 'link-signal'), 'expression': f'max({ref("trellis.link.signal[{#SNMPINDEX}]")},5m)<{{$TRELLIS.MESH.SIGNAL.MIN}} and {ROUTED}=1',
                          'recovery_mode': 'RECOVERY_EXPRESSION',
-                         'recovery_expression': f'min({ref("trellis.link.signal[{#SNMPINDEX}]")},5m)>={{$TRELLIS.MESH.SIGNAL.MIN}}+3',
-                         'description': 'Recovers once the signal stays 3 dB above the threshold for 5 minutes, so a link sitting on the threshold does not flap.',
+                         'recovery_expression': f'min({ref("trellis.link.signal[{#SNMPINDEX}]")},5m)>={{$TRELLIS.MESH.SIGNAL.MIN}}+3 or {ROUTED}=2',
+                         'description': 'Only while this node routes over the link: a weak link the mesh routes around hurts nobody. Recovers once the signal stays 3 dB above the threshold for 5 minutes (so a link sitting on the threshold does not flap) or no route uses the link any more.',
                          'name': 'Trellis: Mesh link to {#PEERNAME} has weak signal',
                          'event_name': 'Trellis: Mesh link to {#PEERNAME} has weak signal (below {$TRELLIS.MESH.SIGNAL.MIN} dBm for 5m)',
                          'opdata': 'Signal: {ITEM.LASTVALUE1}', 'priority': 'INFO', 'tags': tags(scope='performance')}]),
+        routed_item,
         proto('link', 'Mesh link {#PEERNAME} ({#PEERMAC}): TX rate', 'trellis.link.txrate[{#SNMPINDEX}]', 'trellis.link.walk', '1.3.1.7', units='bps',
               pre_extra=[{'type': 'MULTIPLIER', 'parameters': ['1000']}], component='wireless', extra_tags={'peer': '{#PEERNAME}'}),
         proto('link', 'Mesh link {#PEERNAME} ({#PEERMAC}): RX rate', 'trellis.link.rxrate[{#SNMPINDEX}]', 'trellis.link.walk', '1.3.1.8', units='bps',

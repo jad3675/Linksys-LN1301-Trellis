@@ -378,6 +378,7 @@ function nodeCard(n) {
     h('div', { class: 'small' },
       h('span', { class: 'bar', style: `width:${Math.max(4, Math.round(linkScore(x) * 60))}px;background:${linkColor(x)}` }), ' ',
       x.name || x.mac, linkQualText(x) ? ` · ${linkQualText(x)}` : '',
+      x.unused ? h('span', { class: 'muted', title: 'None of this node\'s routes go through this neighbour' }, ' · no route') : null,
       h('div', { class: 'muted' }, [x.signal ? `${x.signal} dBm` : '', linkRateText(x)].filter(Boolean).join(' · '))));
   const ifaces = (st.ifaces || []).filter((i) => i.channel).map((i) => `${i.ifname}: ch ${i.channel}/${i.width}`);
   const clients = liveClients(st.clients);
@@ -1058,6 +1059,8 @@ function linkPairs(v) {
     signal: Math.min(...p.dirs.map((d) => d.signal || 0)),
     rate: Math.min(...p.dirs.map((d) => d.tx_rate || Infinity)),
     idle: p.dirs.every((d) => d.idle),
+    // No route goes over it in either direction: the mesh routes around it.
+    unused: p.dirs.every((d) => d.unused),
   }));
 }
 
@@ -1103,6 +1106,10 @@ function topology(v) {
     const A = pos[p.a], Bp = pos[p.b];
     if (!A || !Bp) continue;
     const width = p.rate === Infinity ? 2 : Math.max(2, Math.min(7, p.rate / 200));
+    if (p.unused) {
+      g.append(s('line', { x1: A.x, y1: A.y, x2: Bp.x, y2: Bp.y, stroke: pairHex(p), 'stroke-width': 1.5, 'stroke-dasharray': '3 5', 'stroke-opacity': 0.5 }));
+      continue;
+    }
     g.append(s('line', { x1: A.x, y1: A.y, x2: Bp.x, y2: Bp.y, stroke: pairHex(p), 'stroke-width': width, 'stroke-linecap': 'round', 'stroke-opacity': p.idle ? 0.55 : 1 }));
   }
   // Labels slide along their link to the first spot that covers no node,
@@ -1124,6 +1131,7 @@ function topology(v) {
   for (const p of pairs) {
     const A = pos[p.a], Bp = pos[p.b];
     if (!A || !Bp) continue;
+    if (p.unused) continue; // no label: it carries nothing
     const [U, D] = A.y <= Bp.y ? [A, Bp] : [Bp, A];
     const q = linkQualText(p) || '?';
     const full = [q + (p.signal ? ` · ${p.signal} dBm` : '')];
@@ -1156,7 +1164,7 @@ function topology(v) {
     g.append(grp);
   }
   return h('div', { class: 'panel topo' }, h('h3', {}, 'Topology'), g,
-    h('p', { class: 'muted small' }, 'Circles show clients per node (Wi-Fi and wired). Lines are mesh links (colour by quality: delivery under BATMAN_IV, estimated throughput under BATMAN_V; thickness by the PHY rate while carrying traffic, faded when idle); dashed lines are wired uplinks. Click a node for details.'));
+    h('p', { class: 'muted small' }, 'Circles show clients per node (Wi-Fi and wired). Lines are mesh links (colour by quality: delivery under BATMAN_IV, estimated throughput under BATMAN_V; thickness by the PHY rate while carrying traffic, faded when idle; dotted when no route uses them); dashed lines are wired uplinks. Click a node for details.'));
 }
 
 function tqHex(tq) {
@@ -1203,7 +1211,9 @@ function overviewTab() {
   const online = v.nodes.filter((n) => n.online).length;
   const allClients = v.nodes.flatMap((n) => (n.online ? liveClients(st(n).clients) : []));
   const pairs = linkPairs(v);
-  const worst = pairs.slice().sort((a, b) => a.score - b.score)[0];
+  // The weakest link traffic actually uses; links no route uses don't count.
+  const used = pairs.filter((p) => !p.unused);
+  const worst = (used.length ? used : pairs).slice().sort((a, b) => a.score - b.score)[0];
   const day = (state.events || []).filter((e) => Date.now() - new Date(e.at) < 86400000);
   const tile = (lbl, big, sub) => h('div', { class: 'tile' }, h('div', { class: 'lbl' }, lbl), h('div', { class: 'big' }, big), sub ? h('div', { class: 'small muted' }, sub) : null);
   const sel = v.nodes.find((n) => n.id === state.selNode);

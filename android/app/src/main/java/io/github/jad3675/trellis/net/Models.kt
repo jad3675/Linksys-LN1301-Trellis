@@ -266,6 +266,8 @@ data class NeighborView(
     val iface: String = "",
     /** BATMAN_V's link estimate in Mbit/s; 0 under BATMAN_IV, which has [tq] instead. */
     val throughput: Double = 0.0,
+    /** None of this node's routes go through the neighbour: the mesh routes around it. */
+    val unused: Boolean = false,
 )
 
 // Go embeds config.Node in NodeView, so roster fields arrive flattened.

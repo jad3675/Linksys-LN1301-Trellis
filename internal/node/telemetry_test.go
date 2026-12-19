@@ -2,6 +2,7 @@ package node
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -196,5 +197,65 @@ func TestMedianNonZero(t *testing.T) {
 		if got := medianNonZero(c.in); got != c.want {
 			t.Errorf("median(%v) = %d, want %d", c.in, got, c.want)
 		}
+	}
+}
+
+// A weak link that no route uses raises no alert; once routes use it, it
+// does; once they stop, its alert clears.
+func TestBackhaulOnlyRoutedLinks(t *testing.T) {
+	tm := fastTimings()
+	tm.Persist = 300 * time.Millisecond
+	tm.RouteGrace = 600 * time.Millisecond
+	b := newBus()
+	p := startWith(t, b, "", tm)
+	m := startWith(t, b, "", tm)
+	const pMesh, mMesh, other = "02:00:00:00:00:01", "02:00:00:00:00:02", "02:00:00:00:00:09"
+	set := func(sig int, routed bool) {
+		// Both nodes report routes (to a third node, through it), so a
+		// neighbour without Routed is known to be unused.
+		routes := []platform.Route{{Orig: other, Via: other}}
+		p.sys.setStatus(&platform.Status{MeshMACs: []string{pMesh}, Routes: routes,
+			Neighbors: []platform.Neighbor{{MAC: mMesh, Throughput: 400, Signal: -60, Routed: routed}}})
+		m.sys.setStatus(&platform.Status{MeshMACs: []string{mMesh}, Routes: routes,
+			Neighbors: []platform.Neighbor{{MAC: pMesh, Throughput: 15, Signal: sig, Routed: routed}}})
+	}
+	set(-60, false)
+	setupPrimary(t, p)
+	if _, err := p.ButtonPressed(); err != nil {
+		t.Fatal(err)
+	}
+	waitEvent(t, p, EvNodeJoined, 5*time.Second)
+
+	set(-89, false)
+	time.Sleep(2 * time.Second)
+	for drained := false; !drained; {
+		select {
+		case ev := <-p.events:
+			if ev.Kind == EvBackhaulDegraded {
+				t.Fatalf("alert for a link no route uses: %+v", ev)
+			}
+		default:
+			drained = true
+		}
+	}
+	v, err := p.Wifi()
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, in := range v.Insights {
+		found = found || strings.Contains(in.Title, "weak mesh link carries no traffic")
+	}
+	if !found {
+		t.Fatalf("no insight for the idle weak link: %+v", v.Insights)
+	}
+
+	set(-89, true) // now a route goes over it
+	waitEvent(t, p, EvBackhaulDegraded, 5*time.Second)
+
+	set(-89, false) // and stops: the alert clears after the grace time
+	ev := waitEvent(t, p, EvBackhaulRecovered, 5*time.Second)
+	if !strings.Contains(ev.Detail, "no route uses this link") {
+		t.Fatalf("recovered %+v", ev)
 	}
 }

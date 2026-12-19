@@ -121,6 +121,7 @@ func TestBuild(t *testing.T) {
 	dv := testData()
 	dv.Local.Report.Status.Routing = "BATMAN_V"
 	dv.Local.Report.Status.Neighbors = []platform.Neighbor{{MAC: "02:00:00:00:00:02", Signal: -69, Throughput: 548.4}}
+	dv.Local.Report.Status.Routes = []platform.Route{{Orig: "02:00:00:00:00:07", Via: "02:00:00:00:00:07"}}
 	vv := Build(dv)
 	if v := find(t, vv, r+".1.1.16.0"); v.Value != "2" {
 		t.Errorf("routing scalar under BATMAN_V: %+v", v)
@@ -130,6 +131,12 @@ func TestBuild(t *testing.T) {
 	}
 	if o, _ := ParseOID(r + ".1.3.1.5.2.0.0.0.0.2"); func() bool { _, ok := lookup(vv, o, false); return ok }() {
 		t.Error("TQ served under BATMAN_V")
+	}
+	if v := find(t, vv, r+".1.3.1.13.2.0.0.0.0.2"); v.Value != "2" {
+		t.Errorf("routed column for a link no route uses: %+v", v)
+	}
+	if o, _ := ParseOID(r + ".1.3.1.13.2.0.0.0.0.2"); func() bool { _, ok := lookup(vs, o, false); return ok }() {
+		t.Error("routed column served without route reports")
 	}
 	// A member without a copy of the network view serves no network tables.
 	d := testData()

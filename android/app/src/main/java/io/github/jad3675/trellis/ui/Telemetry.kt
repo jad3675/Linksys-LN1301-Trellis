@@ -109,7 +109,8 @@ fun OverviewTab(view: DashboardView, events: List<Event>?, vm: AppViewModel, wif
     val online = view.nodes.count { it.online }
     val clients = view.nodes.filter { it.online }.flatMap { n -> n.report?.status?.clients.orEmpty() }
     val live = clients.filter { !it.idle }
-    val worst = linkPairs(view).minByOrNull { it.score }
+    // The weakest link traffic actually uses; links no route uses don't count.
+    val worst = linkPairs(view).let { all -> all.filterNot { it.unused }.ifEmpty { all } }.minByOrNull { it.score }
     fun name(id: String) = view.nodes.find { it.id == id }?.name ?: id.take(8)
     val day = events.orEmpty().filter { runCatching { Duration.between(Instant.parse(it.at), Instant.now()).toHours() < 24 }.getOrDefault(false) }
 
@@ -126,7 +127,7 @@ fun OverviewTab(view: DashboardView, events: List<Event>?, vm: AppViewModel, wif
         Section("Topology") {
             TopologyMap(view, selected) { selected = it }
             Text(
-                "Numbers are clients per node. Lines are mesh links, coloured by quality, thicker for faster PHY rates while carrying traffic and faded when idle; " +
+                "Numbers are clients per node. Lines are mesh links, coloured by quality, thicker for faster PHY rates while carrying traffic, faded when idle and dotted when no route uses them; " +
                     "dashed lines are wired uplinks. Tap a node.",
                 style = MaterialTheme.typography.bodySmall,
             )

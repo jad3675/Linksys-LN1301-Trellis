@@ -31,6 +31,9 @@ type Neighbor struct {
 	// Throughput is BATMAN_V's estimate of the link in Mbit/s (its routing
 	// metric). Zero under BATMAN_IV, which measures delivery (TQ) instead.
 	Throughput float64 `json:"throughput,omitempty"`
+	// Routed is set when this neighbour is the next hop of one of this
+	// node's best routes. Meaningful only when the status has Routes.
+	Routed bool `json:"routed,omitempty"`
 }
 
 // Route is batman-adv's chosen next hop towards another node.
@@ -408,6 +411,9 @@ func parseBatman(neighJSON, origJSON string, ns ...Neighbor) ([]Neighbor, []Rout
 					continue
 				}
 				routes = append(routes, Route{Orig: o.OrigAddress, Via: o.NeighAddress, TQ: o.TQ, Throughput: float64(o.Throughput) / 1000})
+				if i, ok := idx[o.NeighAddress]; ok {
+					ns[i].Routed = true
+				}
 				// A direct neighbour's own originator entry routed via itself
 				// carries the link quality to it.
 				if i, ok := idx[o.NeighAddress]; ok && o.OrigAddress == o.NeighAddress && o.TQ > 0 {

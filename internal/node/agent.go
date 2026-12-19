@@ -93,6 +93,7 @@ type Timings struct {
 	SchedulePoll  time.Duration // how often a scheduled rollout checks the clock
 	RoutingGrace  time.Duration // routing switch: slack after hold and verify (0: 2 minutes)
 	HealAfter     time.Duration // member: try the other routing algorithm after this long cut off (0: 5 minutes)
+	RouteGrace    time.Duration // a link unused by any route this long raises no backhaul alert (0: 10 minutes)
 }
 
 // DefaultTimings are production values.
@@ -119,6 +120,7 @@ func DefaultTimings() Timings {
 		SchedulePoll:  15 * time.Second,
 		RoutingGrace:  2 * time.Minute,
 		HealAfter:     5 * time.Minute,
+		RouteGrace:    10 * time.Minute,
 	}
 }
 

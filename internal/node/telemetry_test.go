@@ -211,9 +211,14 @@ func TestBackhaulOnlyRoutedLinks(t *testing.T) {
 	m := startWith(t, b, "", tm)
 	const pMesh, mMesh, other = "02:00:00:00:00:01", "02:00:00:00:00:02", "02:00:00:00:00:09"
 	set := func(sig int, routed bool) {
-		// Both nodes report routes (to a third node, through it), so a
-		// neighbour without Routed is known to be unused.
+		// Both nodes report routes, so whether one goes over the link is
+		// known. Like a node before 0.10.2, they never set Neighbor.Routed:
+		// the primary works it out from the routes.
 		routes := []platform.Route{{Orig: other, Via: other}}
+		if routed {
+			routes = append(routes, platform.Route{Orig: "02:00:00:00:00:0f", Via: mMesh}, platform.Route{Orig: "02:00:00:00:00:0e", Via: pMesh})
+		}
+		routed = false
 		p.sys.setStatus(&platform.Status{MeshMACs: []string{pMesh}, Routes: routes,
 			Neighbors: []platform.Neighbor{{MAC: mMesh, Throughput: 400, Signal: -60, Routed: routed}}})
 		m.sys.setStatus(&platform.Status{MeshMACs: []string{mMesh}, Routes: routes,

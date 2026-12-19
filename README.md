@@ -407,8 +407,9 @@ graphs and over SNMP.
 pulls from and pushes to the second for 8 seconds each way, on four
 streams over the nodes' own TLS connection, while timing small requests
 alongside. The result is throughput both ways, latency idle and under load,
-and how the two were connected at the time (a direct mesh link with its
-signal and delivery rate, through other nodes, or both wired). **Test every
+and the route batman-adv was using at the time: a direct mesh link, or
+the nodes it went through, with each hop's signal and delivery rate
+(BATMAN_IV) or estimated throughput (BATMAN_V). **Test every
 node to …** runs each node against the primary in turn. Wi-Fi clients on a
 node share what its path to the wired node can carry, so this is the
 ceiling for everyone on it.

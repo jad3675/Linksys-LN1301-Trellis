@@ -651,8 +651,11 @@ every 200 ms on a separate connection; does the same pushing. Throughput is
 bytes over elapsed time; loaded latency is the median after the first half
 second. Payload is a fixed 1 MB random buffer, so nothing compresses it.
 One test at a time per node. The primary keeps the last 30 results with
-the path at the time (direct mesh link with its signal and TQ, through
-other nodes, or both wired).
+the path at the time, followed through each node's reported best next hop
+towards the other (the route, not just whether the two hear each other: a
+weak direct link can be unused), with each hop's signal and TQ or
+throughput. Nodes that report no routes fall back to the neighbour table,
+then to "both wired" or "through other nodes".
 
 **From a device.** Every node's plain-HTTP port (the one that otherwise
 redirects to HTTPS) serves `/speedtest` (a self-contained page),

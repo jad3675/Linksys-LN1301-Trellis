@@ -494,7 +494,7 @@ func (a *Agent) View() (*View, error) {
 						MAC: nb.MAC, Node: macNode[m], Name: macName[m], TQ: nb.TQ,
 						Signal: nb.Signal, TxRate: nb.TxRate, RxRate: nb.RxRate, Iface: nb.Iface,
 						Idle: nb.Idle, RateAge: nb.RateAge, Throughput: nb.Throughput,
-						Unused: len(r.Status.Routes) > 0 && !nb.Routed,
+						Unused: len(r.Status.Routes) > 0 && !routesVia(r.Status, nb.MAC),
 					})
 				}
 			}

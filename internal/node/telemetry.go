@@ -104,6 +104,18 @@ const (
 	tqRecoverMargin     = 10 // of 255
 )
 
+// routesVia reports whether any of the node's best routes go through the
+// neighbour. Worked out from the routes rather than Neighbor.Routed, which
+// nodes before 0.10.2 do not set.
+func routesVia(st *platform.Status, mac string) bool {
+	for _, r := range st.Routes {
+		if strings.EqualFold(r.Via, mac) {
+			return true
+		}
+	}
+	return false
+}
+
 // medianNonZero is the median of the non-zero values, 0 if none.
 func medianNonZero(xs []int) int {
 	var v []int
@@ -427,8 +439,8 @@ func (a *Agent) healthOnce(now time.Time) {
 				h.samples = map[string][]linkSample{}
 			}
 			h.nodes = [2]string{id, peer}
-			// Older nodes report no routes: count their links as used.
-			if len(st.Routes) == 0 || nb.Routed {
+			// Nodes before 0.10.0 report no routes: count their links as used.
+			if len(st.Routes) == 0 || routesVia(st, nb.MAC) {
 				h.usedAt = now
 			}
 			ss := append(h.samples[id], linkSample{at: now, signal: nb.Signal, tq: nb.TQ})

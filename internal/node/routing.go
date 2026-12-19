@@ -284,6 +284,27 @@ func (a *Agent) routingInsightsLocked(now time.Time, statuses map[string]*platfo
 	}
 }
 
+// idleLinkInsightsLocked lists weak mesh links that no route uses. They
+// raise no alerts, but they are worth knowing about when placing nodes.
+func (a *Agent) idleLinkInsightsLocked(add func(level, title, detail, action string)) {
+	var list []string
+	for _, h := range a.tel.links {
+		if h.idle != "" {
+			list = append(list, fmt.Sprintf("%s to %s (%s)", a.nodeNameLocked(h.nodes[0]), a.nodeNameLocked(h.nodes[1]), h.idle))
+		}
+	}
+	if len(list) == 0 {
+		return
+	}
+	sort.Strings(list)
+	title := "1 weak mesh link carries no traffic"
+	if len(list) > 1 {
+		title = fmt.Sprintf("%d weak mesh links carry no traffic", len(list))
+	}
+	add("info", title, strings.Join(list, "; ")+
+		". The mesh routes around them, so they raise no alerts. They only matter if a stronger link fails.", "")
+}
+
 // routingOverrideLocked is what the renderer should use instead of the
 // document's algorithm, if anything.
 func (a *Agent) routingOverrideLocked() string {

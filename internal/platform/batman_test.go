@@ -13,7 +13,7 @@ func TestParseBatmanIV(t *testing.T) {
 	          {"hard_ifindex":11,"hard_ifname":"tr-mesh","orig_address":"02:00:00:00:00:04","neigh_address":"02:00:00:00:00:02","last_seen_msecs":330,"tq":200,"best":true}]`
 	ns, _ := parseBatman(neigh, "")
 	ns, routes := parseBatman("", orig, ns...)
-	if len(ns) != 2 || ns[0].TQ != 251 || ns[1].TQ != 176 || ns[0].Throughput != 0 {
+	if len(ns) != 2 || ns[0].TQ != 251 || ns[1].TQ != 176 || ns[0].Throughput != 0 || !ns[0].Routed || !ns[1].Routed {
 		t.Fatalf("neighbours %+v", ns)
 	}
 	if len(routes) != 3 || routes[2].Orig != "02:00:00:00:00:04" || routes[2].Via != "02:00:00:00:00:02" || routes[2].TQ != 200 {
@@ -29,7 +29,8 @@ func TestParseBatmanV(t *testing.T) {
 	          {"hard_ifindex":11,"hard_ifname":"tr-mesh","orig_address":"02:00:00:00:00:03","neigh_address":"02:00:00:00:00:03","last_seen_msecs":10,"throughput":30600}]`
 	ns, _ := parseBatman(neigh, "")
 	ns, routes := parseBatman("", orig, ns...)
-	if len(ns) != 2 || ns[0].Throughput != 800.7 || ns[1].Throughput != 30.6 || ns[0].TQ != 0 || ns[1].TQ != 0 {
+	// The weak direct link to ...03 is heard but carries no route.
+	if len(ns) != 2 || ns[0].Throughput != 800.7 || ns[1].Throughput != 30.6 || ns[0].TQ != 0 || ns[1].TQ != 0 || !ns[0].Routed || ns[1].Routed {
 		t.Fatalf("neighbours %+v", ns)
 	}
 	if len(routes) != 1 || routes[0].Via != "02:00:00:00:00:02" || routes[0].Throughput != 372 || routes[0].TQ != 0 {

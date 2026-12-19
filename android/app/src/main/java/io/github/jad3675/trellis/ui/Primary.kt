@@ -251,6 +251,7 @@ private fun NodeCard(
                     )
                     Text(
                         "  ${nb.name.ifBlank { nb.mac }}" + (if (qual.isNotBlank()) " · $qual" else "") + (if (nb.signal != 0) " · ${nb.signal} dBm" else "") +
+                            (if (nb.unused) " · no route" else "") +
                             linkRateText(nb.txRate, nb.idle, nb.rateAge).let { if (it.isNotBlank()) " · $it" else "" },
                         style = MaterialTheme.typography.bodySmall,
                     )

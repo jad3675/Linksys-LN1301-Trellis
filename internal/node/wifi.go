@@ -1447,6 +1447,7 @@ func (a *Agent) insightsLocked(now time.Time, statuses map[string]*platform.Stat
 	}
 	a.dropInsightsLocked(now, add)
 	a.routingInsightsLocked(now, statuses, add)
+	a.idleLinkInsightsLocked(add)
 	if !c.Roaming {
 		add("warn", "Fast roaming is off", "802.11k/v/r lets clients move between nodes smoothly; neighbour lists and steering need it.", "settings")
 	}

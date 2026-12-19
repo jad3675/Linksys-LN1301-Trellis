@@ -29,6 +29,8 @@ import kotlin.math.roundToInt
 data class LinkPair(
     val a: String, val b: String, val tq: Int, val signal: Int, val rate: Double?, val idle: Boolean = false,
     val throughput: Double = 0.0,
+    /** No route goes over it in either direction. */
+    val unused: Boolean = false,
 ) {
     val score get() = linkScore(tq, throughput)
     val quality get() = linkQual(tq, throughput).ifBlank { "?" }
@@ -44,7 +46,7 @@ fun linkPairs(v: DashboardView): List<LinkPair> {
     return dirs.map { (k, d) ->
         LinkPair(k.first, k.second, d.filter { it.tq > 0 }.minOfOrNull { it.tq } ?: 0, d.minOf { it.signal },
             d.filter { it.txRate > 0 }.minOfOrNull { it.txRate }, d.all { it.idle },
-            d.filter { it.throughput > 0 }.minOfOrNull { it.throughput } ?: 0.0)
+            d.filter { it.throughput > 0 }.minOfOrNull { it.throughput } ?: 0.0, d.all { it.unused })
     }
 }
 
@@ -127,6 +129,11 @@ fun TopologyMap(v: DashboardView, selected: String?, onSelect: (String?) -> Unit
         for (p in pairs) {
             val a = pos[p.a] ?: continue
             val b = pos[p.b] ?: continue
+            if (p.unused) { // the mesh routes around it: faint and dotted
+                drawLine(linkColor(p.tq, p.throughput, status).copy(alpha = 0.5f), Offset(a.x, a.y), Offset(b.x, b.y), 1.5.dp.toPx(),
+                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(4f, 8f)))
+                continue
+            }
             val width = ((p.rate ?: 400.0) / 200).toFloat().coerceIn(2f, 7f).dp.toPx()
             drawLine(linkColor(p.tq, p.throughput, status).copy(alpha = if (p.idle) 0.55f else 1f), Offset(a.x, a.y), Offset(b.x, b.y), width)
         }
@@ -145,6 +152,7 @@ fun TopologyMap(v: DashboardView, selected: String?, onSelect: (String?) -> Unit
         for (p in pairs) {
             val a = pos[p.a] ?: continue
             val b = pos[p.b] ?: continue
+            if (p.unused) continue // no label: it carries nothing
             val (u, d) = if (a.y <= b.y) a to b else b to a
             val style = TextStyle(fontSize = 9.sp, color = muted)
             val full = listOfNotNull(

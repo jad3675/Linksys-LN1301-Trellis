@@ -247,6 +247,9 @@ func Build(d *Data) []Var {
 			if nb.Throughput > 0 {
 				col(12, tGauge, kbps(nb.Throughput))
 			}
+			if len(st.Routes) > 0 { // unknown on nodes that report no routes
+				col(13, tInteger, truth(nb.Routed))
+			}
 		}
 		// Clients.
 		for _, c := range st.Clients {

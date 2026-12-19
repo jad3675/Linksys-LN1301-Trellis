@@ -387,7 +387,8 @@
      "tq": 160,
      "signal": -78,
      "tx_rate": 288.2,
-     "iface": "tr-mesh"
+     "iface": "tr-mesh",
+     "unused": true
     }
    ]
   },
@@ -478,7 +479,8 @@
      "tq": 150,
      "signal": -79,
      "tx_rate": 260,
-     "iface": "tr-mesh"
+     "iface": "tr-mesh",
+     "unused": true
     }
    ]
   }

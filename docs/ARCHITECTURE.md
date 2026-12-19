@@ -505,7 +505,7 @@ The primary evaluates health every 10 seconds and records events:
 | Event | When |
 |---|---|
 | `node_down` / `node_up` | a member stops or resumes reporting (90 s) |
-| `backhaul_degraded` / `_recovered` | a node pair's worse direction, judged on the median of its readings over 90 s, stays below the TQ or signal threshold for 90 s, or clears it by 10/255 TQ and 3 dB for 90 s (between the two, the link keeps its state) |
+| `backhaul_degraded` / `_recovered` | a node pair's worse direction, judged on the median of its readings over 90 s, stays below the TQ or signal threshold for 90 s, or clears it by 10/255 TQ and 3 dB for 90 s (between the two, the link keeps its state). Only for links some route has used in the last 10 minutes (`Neighbor.Routed`: the neighbour is the next hop of one of the node's best routes; nodes that report no routes count as using all their links); a link nothing routes over counts as recovered |
 | `node_joined`, `node_removed`, `primary_changed` | roster and role changes |
 | `survey_done`, `channel_plan_applied`, `backhaul_channel_changed` | radio management |
 | `radar_detected` | a DFS radio was moved off its channel |

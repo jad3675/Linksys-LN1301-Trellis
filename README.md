@@ -458,7 +458,10 @@ backhaul degraded, primary changed, failed upgrades, radar, applied radio
 plans, configuration restores and mesh routing switches. A link sitting on
 the signal or TQ threshold alerts once: it must clear the threshold by 3 dB
 (or 10/255 TQ) to count as recovered, judged on the median of its readings
-over 90 seconds. **Send test** checks a target before or
+over 90 seconds. Only links that carry traffic alert: a weak link no route
+has used for 10 minutes raises nothing (an alert already raised clears),
+since the mesh routes around it. Such links are listed under Insights,
+drawn dotted in the topology and marked "no route" on the node cards. **Send test** checks a target before or
 after saving.
 
 The primary sends alerts, and after a failover the new primary does. A

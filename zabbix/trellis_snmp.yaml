@@ -752,14 +752,14 @@ zabbix_export:
           value: '{#PEERNAME}'
         trigger_prototypes:
         - uuid: c2c7d196118a47119686751c17a7803c
-          expression: max(/Trellis mesh node by SNMP/trellis.link.tq[{#SNMPINDEX}],5m)*2.55<{$TRELLIS.MESH.TQ.MIN}
+          expression: max(/Trellis mesh node by SNMP/trellis.link.tq[{#SNMPINDEX}],5m)*2.55<{$TRELLIS.MESH.TQ.MIN} and last(/Trellis mesh node by SNMP/trellis.link.routed[{#SNMPINDEX}])=1
           recovery_mode: RECOVERY_EXPRESSION
-          recovery_expression: min(/Trellis mesh node by SNMP/trellis.link.tq[{#SNMPINDEX}],5m)*2.55>={$TRELLIS.MESH.TQ.MIN}+10
+          recovery_expression: min(/Trellis mesh node by SNMP/trellis.link.tq[{#SNMPINDEX}],5m)*2.55>={$TRELLIS.MESH.TQ.MIN}+10 or last(/Trellis mesh node by SNMP/trellis.link.routed[{#SNMPINDEX}])=2
           name: 'Trellis: Mesh link to {#PEERNAME} is degraded'
           event_name: 'Trellis: Mesh link to {#PEERNAME} is degraded (quality below {$TRELLIS.MESH.TQ.MIN}/255 for 5m)'
           opdata: 'Quality: {ITEM.LASTVALUE1}'
           priority: WARNING
-          description: Packet loss on the mesh hop is high. Move the nodes closer or remove obstacles. Recovers once quality stays 10/255 above the threshold for 5 minutes, so a link sitting on the threshold does not flap. BATMAN_IV only.
+          description: Packet loss on the mesh hop is high. Move the nodes closer or remove obstacles. Only while this node routes over the link. Recovers once quality stays 10/255 above the threshold for 5 minutes (so a link sitting on the threshold does not flap) or no route uses the link any more. BATMAN_IV only.
           tags:
           - tag: scope
             value: performance
@@ -801,10 +801,10 @@ zabbix_export:
           value: '{#PEERNAME}'
         trigger_prototypes:
         - uuid: a5feb597c4ef45ea8d7a8796ef871716
-          expression: max(/Trellis mesh node by SNMP/trellis.link.signal[{#SNMPINDEX}],5m)<{$TRELLIS.MESH.SIGNAL.MIN}
+          expression: max(/Trellis mesh node by SNMP/trellis.link.signal[{#SNMPINDEX}],5m)<{$TRELLIS.MESH.SIGNAL.MIN} and last(/Trellis mesh node by SNMP/trellis.link.routed[{#SNMPINDEX}])=1
           recovery_mode: RECOVERY_EXPRESSION
-          recovery_expression: min(/Trellis mesh node by SNMP/trellis.link.signal[{#SNMPINDEX}],5m)>={$TRELLIS.MESH.SIGNAL.MIN}+3
-          description: Recovers once the signal stays 3 dB above the threshold for 5 minutes, so a link sitting on the threshold does not flap.
+          recovery_expression: min(/Trellis mesh node by SNMP/trellis.link.signal[{#SNMPINDEX}],5m)>={$TRELLIS.MESH.SIGNAL.MIN}+3 or last(/Trellis mesh node by SNMP/trellis.link.routed[{#SNMPINDEX}])=2
+          description: 'Only while this node routes over the link: a weak link the mesh routes around hurts nobody. Recovers once the signal stays 3 dB above the threshold for 5 minutes (so a link sitting on the threshold does not flap) or no route uses the link any more.'
           name: 'Trellis: Mesh link to {#PEERNAME} has weak signal'
           event_name: 'Trellis: Mesh link to {#PEERNAME} has weak signal (below {$TRELLIS.MESH.SIGNAL.MIN} dBm for 5m)'
           opdata: 'Signal: {ITEM.LASTVALUE1}'
@@ -812,6 +812,33 @@ zabbix_export:
           tags:
           - tag: scope
             value: performance
+      - uuid: 5ad66e9c4368429f8f53c562e8460151
+        name: 'Mesh link {#PEERNAME} ({#PEERMAC}): Carries routes'
+        type: DEPENDENT
+        key: trellis.link.routed[{#SNMPINDEX}]
+        delay: '0'
+        description: |-
+          MIB: TRELLIS-MIB
+          Whether any of this node's best routes go through the neighbour. Link alerts apply only while it does. Treated as true on nodes that do not report it.
+        valuemap:
+          name: SNMPv2-TC::TruthValue
+        preprocessing:
+        - type: SNMP_WALK_VALUE
+          parameters:
+          - 1.3.6.1.4.1.8072.9999.9999.4747.1.3.1.13.{#SNMPINDEX}
+          - '0'
+          error_handler: CUSTOM_VALUE
+          error_handler_params: '1'
+        - type: DISCARD_UNCHANGED_HEARTBEAT
+          parameters:
+          - 1h
+        master_item:
+          key: trellis.link.walk
+        tags:
+        - tag: component
+          value: wireless
+        - tag: peer
+          value: '{#PEERNAME}'
       - uuid: 262eaae26da949fbb3c842ec395f92c1
         name: 'Mesh link {#PEERNAME} ({#PEERMAC}): TX rate'
         type: DEPENDENT

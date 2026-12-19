@@ -82,6 +82,12 @@ type linkHealth struct {
 	// peer). Judged by their median, so one stray reading neither raises
 	// nor clears an alert.
 	samples map[string][]linkSample
+	// usedAt is when a route last went over the link, in either
+	// direction. A weak link nothing routes over hurts nobody: it raises
+	// no alert, and one raised earlier clears.
+	usedAt time.Time
+	nodes  [2]string
+	idle   string // why it would be degraded, while unused
 }
 
 type linkSample struct {
@@ -420,6 +426,11 @@ func (a *Agent) healthOnce(now time.Time) {
 			if h.samples == nil {
 				h.samples = map[string][]linkSample{}
 			}
+			h.nodes = [2]string{id, peer}
+			// Older nodes report no routes: count their links as used.
+			if len(st.Routes) == 0 || nb.Routed {
+				h.usedAt = now
+			}
 			ss := append(h.samples[id], linkSample{at: now, signal: nb.Signal, tq: nb.TQ})
 			for len(ss) > 1 && now.Sub(ss[0].at) > persist {
 				ss = ss[1:]
@@ -462,8 +473,23 @@ func (a *Agent) healthOnce(now time.Time) {
 			}
 		}
 	}
+	grace := a.t.RouteGrace
+	if grace == 0 {
+		grace = 10 * time.Minute
+	}
 	for k, o := range cur {
 		h := a.tel.links[k]
+		h.idle = ""
+		if now.Sub(h.usedAt) >= grace {
+			if o.bad {
+				h.idle = o.detail
+			}
+			o.bad, o.good = false, true
+			o.detail = "no route uses this link"
+			if h.idle != "" {
+				o.detail += " (" + h.idle + ")"
+			}
+		}
 		want := h.bad // in the band: hold
 		if o.bad {
 			want = true

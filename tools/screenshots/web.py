@@ -145,6 +145,39 @@ def serve():
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     return f"http://127.0.0.1:{srv.server_address[1]}"
 
+
+# Tools: a finished trace and ping, and a locate, in the recent runs.
+def hop(ttl, addr, name, loss, avg, best, worst, note=""):
+    d = {"ttl": ttl, "sent": 5, "recv": round(5 * (100 - loss) / 100), "loss": loss, "note": note}
+    if addr: d.update(addr=addr, name=name, last=avg, avg=avg, best=best, worst=worst)
+    return d
+trace_hops = [hop(1, "192.168.88.1", "router.lan", 0, 0.9, 0.6, 1.4), hop(2, "100.64.0.1", "", 0, 8.2, 7.1, 11.0),
+    hop(3, "203.0.113.9", "cr1.example.net", 40, 9.6, 8.8, 12.3), hop(4, None, None, 100, 0, 0, 0),
+    hop(5, "198.51.100.14", "edge2.example.net", 0, 12.4, 11.9, 14.8), hop(6, "1.1.1.1", "one.one.one.one", 0, 12.1, 11.6, 13.0)]
+def _tl(x):
+    host = ((x["name"] + " (" + x["addr"] + ")") if x.get("name") else x["addr"]) if x.get("addr") else "???"
+    line = "%3d. %-40s %5.1f%% %5d" % (x["ttl"], host, x["loss"], x["sent"])
+    return line + (" %8.1f %8.1f %8.1f %8.1f" % (x["last"], x["avg"], x["best"], x["worst"]) if x.get("addr") else "")
+trace_lines = ["Tracing one.one.one.one (1.1.1.1), 30 hops max, 5 rounds", "",
+    "%3s  %-40s %6s %5s %8s %8s %8s %8s" % ("", "Host", "Loss%", "Sent", "Last", "Avg", "Best", "Worst")] + [_tl(x) for x in trace_hops]
+def tjob(i, tool, target, node, mins, **kw):
+    d = {"id": "j%d" % i, "node": ids[node], "node_name": node, "request": {"node": ids[node], "tool": tool, "target": target},
+         "started": iso(now - dt.timedelta(minutes=mins)), "ended": iso(now - dt.timedelta(minutes=mins) + dt.timedelta(seconds=9)), "done": True, "lines": []}
+    d.update(kw); return d
+tool_jobs = [
+    tjob(1, "trace", "one.one.one.one", "Bedroom", 1, hops=trace_hops, lines=trace_lines),
+    tjob(2, "ping", "192.168.88.1", "Bedroom", 4, ping={"address": "192.168.88.1", "sent": 20, "recv": 19, "loss": 5, "min": 3.1, "avg": 6.8, "max": 41.2, "jitter": 4.4},
+         lines=["PING 192.168.88.1: 56 data bytes"] + ["64 bytes from 192.168.88.1: icmp_seq=%d ttl=64 time=%.1f ms" % (i, [4.1, 3.6, 5.2, 41.2, 6.0, 3.1][i % 6]) for i in range(1, 12)] + ["request timeout for icmp_seq=12"] +
+               ["64 bytes from 192.168.88.1: icmp_seq=%d ttl=64 time=%.1f ms" % (i, [4.4, 3.9, 5.0][i % 3]) for i in range(13, 21)] +
+               ["", "--- 192.168.88.1 ---", "20 packets transmitted, 19 received, 5% packet loss", "round-trip min/avg/max/jitter = 3.10/6.80/41.20/4.40 ms"]),
+    tjob(3, "dns", "example.com", "Main", 9, dns={"server": "192.168.88.1:53", "query": "example.com.", "type": "A", "rcode": "NOERROR", "ms": 14.2,
+         "answers": [{"name": "example.com.", "type": "A", "ttl": 1773, "data": "93.184.215.14"}]}, lines=[]),
+    tjob(4, "locate", "macbook", "Main", 12, lines=["macbook (8c:00:00:00:00:03) 192.168.88.61: on Main, 5 GHz, -47 dBm"]),
+    tjob(5, "port", "nas.lan", "Office", 15, port={"addr": "192.168.88.40:445", "open": True, "ms": 2.3}),
+]
+tools_view = {"runs": tool_jobs, "dns_types": ["A", "AAAA", "CNAME", "MX", "NS", "PTR", "SOA", "SRV", "TXT"], "dns_server": "192.168.88.1",
+              "limits": {"max_count": 100, "min_interval": 0.2, "max_interval": 5, "max_size": 1472, "max_rounds": 20}}
+
 async def run(base, shot, action, width=1180, dark=False, element=None, routing_view=None):
     async with async_playwright() as p:
         kw = {"executable_path": os.environ["CHROME"]} if os.environ.get("CHROME") else {}
@@ -160,6 +193,11 @@ async def run(base, shot, action, width=1180, dark=False, element=None, routing_
                 return await r.fulfill(body=b"\0" * (4 << 20))
             if path.startswith("speedtest/up"):
                 return await r.fulfill(json={"bytes": 4 << 20})
+            if path.startswith("api/tools/"):
+                jid = path.split("/")[2]
+                return await r.fulfill(json=next((j for j in tool_jobs if j["id"] == jid), {}))
+            if path.startswith("api/tools"):
+                return await r.fulfill(json=tools_view)
             for pre, val in [("api/mesh/routing", routing_view or routing), ("api/alerts", alerts), ("api/history", history), ("api/info", info), ("api/view", view), ("api/wifi", wifi), ("api/clients/", detail), ("api/clients", clients),
                              ("api/devices/", devdetail), ("api/devices", devices), ("api/speedtest/device", devspeed), ("api/speedtest", speed),
                              ("api/metrics", metrics), ("api/events", {"events": [{"at": iso(now), "kind": "survey_done", "detail": "2 radios to move"}]})]:
@@ -209,6 +247,12 @@ async def speedpage(pg):
         document.getElementById('prog').style.width = '100%';
         set('status', 'Done. Download 612, upload 298 Mbit/s with Main.'); document.getElementById('go').textContent = 'Run again'; }""")
     await pg.wait_for_timeout(400)
+async def toolstrace(pg):
+    await pg.click("button[data-tab=tools]"); await pg.wait_for_timeout(600)
+    await pg.click("#tool-runs tr >> nth=0"); await pg.wait_for_timeout(500)
+async def toolsping(pg):
+    await pg.click("button[data-tab=tools]"); await pg.wait_for_timeout(600)
+    await pg.click("#tool-runs tr >> nth=1"); await pg.wait_for_timeout(500)
 async def settings(pg):
     await pg.click("button[data-tab=settings]"); await pg.wait_for_timeout(900)
 
@@ -227,7 +271,8 @@ def main():
     for shot, act, w, dark in [("radio.png", radio, 1180, False), ("client.png", client, 1180, False), ("graphs.png", graphs, 1180, False),
                                ("overview.png", overview, 1180, False), ("radio-dark.png", radio, 420, True),
                                ("alerts.png", alertstab, 1180, False), ("alertedit.png", alertedit, 1180, False), ("settings.png", settings, 1180, False),
-                               ("nodes.png", nodes, 1180, False), ("devtest.png", devtest, 1180, False), ("speedpage.png", speedpage, 420, False)]:
+                               ("nodes.png", nodes, 1180, False), ("devtest.png", devtest, 1180, False), ("speedpage.png", speedpage, 420, False),
+                               ("toolstrace.png", toolstrace, 1180, False), ("toolsping.png", toolsping, 1180, False)]:
         asyncio.run(run(base, shot, act, w, dark))
     asyncio.run(run(base, "routing.png", radio, 1180, False, "#mesh-routing"))
     asyncio.run(run(base, "routing-trial.png", radio, 1180, False, "#mesh-routing", routing_trial))
@@ -250,6 +295,8 @@ def main():
     save("alerts.png", "web-alerts.png", (0, 0, 1180, 760))
     save("alertedit.png", "web-alert-edit.png", (0, 0, 1180, 900))
     hs = Image.open(TMP / "settings.png").size[1]
+    save("toolstrace.png", "web-tools-trace.png", (0, 0, 1180, 900))
+    save("toolsping.png", "web-tools-ping.png", (0, 0, 1180, 760))
     save("settings.png", "web-history.png", (0, max(0, hs - 760), 1180, hs))
     for f in TMP.iterdir():
         f.unlink()

@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/jad3675/Linksys-LN1301-Trellis/internal/config"
+	"github.com/jad3675/Linksys-LN1301-Trellis/internal/diag"
 	"github.com/jad3675/Linksys-LN1301-Trellis/internal/discovery"
 	"github.com/jad3675/Linksys-LN1301-Trellis/internal/identity"
 	"github.com/jad3675/Linksys-LN1301-Trellis/internal/platform"
@@ -238,7 +239,10 @@ type Agent struct {
 	slots    slotState
 	devs     devState
 	speed    speedState
-	netView  netViewState
+	tools    toolState
+	// toolRunner runs batctl for the mesh tools; tests replace it.
+	toolRunner diag.LineRunner
+	netView    netViewState
 	// recovering is set while the primary fetches a newer configuration
 	// from a member after its own firmware fell back.
 	recovering bool

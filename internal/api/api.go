@@ -83,6 +83,10 @@ func (s *Server) routes(local bool) http.Handler {
 	mux.HandleFunc("GET /api/speedtest", s.auth(s.linkResults))
 	mux.HandleFunc("POST /api/speedtest", s.auth(s.linkTest))
 	mux.HandleFunc("POST /api/speedtest/device", s.auth(s.deviceSpeed))
+	mux.HandleFunc("GET /api/tools", s.auth(s.toolsView))
+	mux.HandleFunc("POST /api/tools", s.auth(s.toolRun))
+	mux.HandleFunc("GET /api/tools/{id}", s.auth(s.toolJob))
+	mux.HandleFunc("POST /api/tools/{id}/stop", s.auth(s.toolStop))
 	mux.HandleFunc("GET /api/devices/{mac}", s.auth(s.device))
 	mux.HandleFunc("POST /api/password", s.auth(s.password))
 	mux.HandleFunc("POST /api/promote", s.auth(s.promote))
@@ -237,10 +241,10 @@ func errCode(err error) int {
 	switch {
 	case errors.Is(err, node.ErrNotPrimary), errors.Is(err, node.ErrNotSeeking), errors.Is(err, node.ErrNotMember),
 		errors.Is(err, node.ErrSurveyRunning), errors.Is(err, node.ErrNoPlan), errors.Is(err, node.ErrNoAdvice), errors.Is(err, node.ErrNoChange), errors.Is(err, node.ErrSwitching),
-		errors.Is(err, node.ErrSlotRunning), errors.Is(err, node.ErrSlotUnknown), errors.Is(err, node.ErrSpeedBusy):
+		errors.Is(err, node.ErrSlotRunning), errors.Is(err, node.ErrSlotUnknown), errors.Is(err, node.ErrSpeedBusy), errors.Is(err, node.ErrToolBusy):
 		return http.StatusConflict
 	case errors.Is(err, node.ErrNoSuchNode), errors.Is(err, node.ErrNoHistory), errors.Is(err, node.ErrNoClient), errors.Is(err, node.ErrNoVersion),
-		errors.Is(err, node.ErrNoSlots), errors.Is(err, node.ErrNoSuchSlot), errors.Is(err, node.ErrNoDevice):
+		errors.Is(err, node.ErrNoSlots), errors.Is(err, node.ErrNoSuchSlot), errors.Is(err, node.ErrNoDevice), errors.Is(err, node.ErrNoJob):
 		return http.StatusNotFound
 	case errors.Is(err, node.ErrUnreachable):
 		return http.StatusBadGateway

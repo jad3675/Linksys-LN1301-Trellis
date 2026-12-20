@@ -139,6 +139,7 @@ fun PrimaryScreen(view: DashboardView, state: UiState, vm: AppViewModel, snackba
                 Tab.Settings -> SettingsTab(view, vm, state.history)
                 Tab.Snmp -> SnmpTab(view, state.trapTest, vm)
                 Tab.Firmware -> FirmwareTab(view, state, vm)
+                Tab.Tools -> ToolsTab(view, state.tools, state.toolJob, vm)
                 Tab.Diagnostics -> DiagnosticsTab(view, state.diag, vm::saveDiag)
                 Tab.Account -> AccountTab(vm, state.theme)
             }

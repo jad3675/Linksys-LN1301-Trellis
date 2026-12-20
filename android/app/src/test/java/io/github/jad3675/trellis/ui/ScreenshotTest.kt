@@ -229,6 +229,16 @@ class ScreenshotTest {
         rule.onRoot().captureRoboImage("build/outputs/roborazzi/28-recently-seen.png")
     }
 
+    private fun toolsView() = TrellisJson.decodeFromString(io.github.jad3675.trellis.net.ToolsView.serializer(), res("tools.json"))
+    @Test fun toolsTrace() {
+        val tv = toolsView()
+        primary(Tab.Tools, "30-tools-trace", view2(), UiState(tab = Tab.Tools, tools = tv, toolJob = tv.runs[0]))
+    }
+    @Test fun toolsPingDark() {
+        val tv = toolsView()
+        primary(Tab.Tools, "d30-tools-ping", view2(), UiState(tab = Tab.Tools, tools = tv, toolJob = tv.runs[1]), dark = true)
+    }
+
     @Test fun diagnostics() = primary(Tab.Diagnostics, "15-diagnostics", view2(), UiState(tab = Tab.Diagnostics, diag = DIAG_ALL))
     @Test fun diagnosticsDark() = primary(Tab.Diagnostics, "d15-diagnostics", view2(), UiState(tab = Tab.Diagnostics), dark = true)
     @Test fun accountDark() = primary(Tab.Account, "d14-account", view2(), UiState(tab = Tab.Account, theme = ThemeMode.Dark), dark = true)

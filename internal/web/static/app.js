@@ -358,7 +358,7 @@ function renderPrimary() {
   const banner = v.staging ? h('p', { class: 'notice' }, 'Backhaul change in progress: members switch first, then this node.') : null;
   const tabs = {
     overview: overviewTab, nodes: nodesTab, clients: clientsTab, radio: radioTab, graphs: graphsTab, events: eventsTab, alerts: alertsTab,
-    wifi: wifiTab, settings: settingsTab, snmp: snmpTab, firmware: firmwareTab, account: accountTab,
+    wifi: wifiTab, settings: settingsTab, snmp: snmpTab, firmware: firmwareTab, account: accountTab, tools: toolsTab,
   };
   setMain(banner, (tabs[state.tab] || overviewTab)());
 }
@@ -735,12 +735,266 @@ function accountTab() {
 }
 
 
+// ------------------------------------------------------------------ tools
+
+// Troubleshooting tools, run on any node. The form keeps its values in
+// state.toolForm; while a run is going only the output area is redrawn, so
+// typing in the form is never interrupted.
+const TOOLS = [
+  ['ping', 'Ping'], ['trace', 'Trace'], ['dns', 'DNS lookup'], ['port', 'Port check'],
+  ['mesh_ping', 'Mesh ping'], ['mesh_trace', 'Mesh trace'], ['locate', 'Find device'],
+];
+const TOOL_HELP = {
+  ping: 'ICMP echo from the chosen node. Loss, round-trip times and jitter (the average change between consecutive replies). "Don\'t fragment" with a large size finds the path MTU.',
+  trace: 'Each hop to the target with its loss and latency, mtr-style: every round probes all hops again and the table fills in. Hops that show loss but pass traffic further on are usually routers that answer probes slowly, not a problem.',
+  dns: 'Asks a DNS server directly, so you see exactly what it answers and how long it takes. Leave the server empty to use the one the node itself uses (normally your router).',
+  port: 'Opens a TCP connection to the target and closes it again: shows whether something listens there and how long the handshake takes.',
+  mesh_ping: 'Pings another node over the mesh itself (batman-adv), beneath IP: shows whether the mesh path works even when addresses or routing do not.',
+  mesh_trace: 'The nodes a mesh packet passes through to reach another node, with the time to each.',
+  locate: 'Which node a device is on now, and how (radio and signal, or Ethernet port), by IP address, MAC address or name. Devices not connected now show where they were last seen.',
+};
+
+async function loadTools() {
+  try { state.tools = await api('GET', '/api/tools'); } catch (e) { toast(e.message); return; }
+  const running = (state.tools.runs || []).find((r) => !r.done);
+  if (running && !state.toolJob) { state.toolJob = running; pollTool(running.id); }
+  if (state.tab === 'tools') renderPrimary();
+}
+
+function stopToolPoll() { clearTimeout(state.toolTimer); state.toolTimer = null; }
+
+async function pollTool(id) {
+  stopToolPoll();
+  let j;
+  try { j = await api('GET', `/api/tools/${id}`); } catch (e) { toast(e.message); return; }
+  if (!state.toolJob || state.toolJob.id !== id) return; // another run was picked meanwhile
+  state.toolJob = j;
+  if (state.tab !== 'tools') return;
+  drawToolOutput();
+  if (!j.done) state.toolTimer = setTimeout(() => pollTool(id), 700);
+  else { await loadToolsQuiet(); drawToolOutput(); }
+}
+
+async function loadToolsQuiet() {
+  try { state.tools = await api('GET', '/api/tools'); } catch (_) { /* keep the old list */ }
+}
+
+function toolForm() {
+  if (!state.toolForm) state.toolForm = { tool: 'ping', node: '', target: '', count: 10, interval: 1, size: 56, df: false, rounds: 5, type: 'A', server: '', port: 443 };
+  return state.toolForm;
+}
+
+function toolsTab() {
+  const v = state.view;
+  const tv = state.tools;
+  const f = toolForm();
+  const primary = v.nodes.find((n) => n.primary) || v.nodes[0];
+  if (!f.node) f.node = primary.id;
+  const lim = (tv && tv.limits) || { max_count: 100, min_interval: 0.2, max_interval: 5, max_size: 1472, max_rounds: 20 };
+  const set = (k, num) => (e) => { f[k] = num ? Number(e.target.value) : e.target.value; };
+  const num = (k, label, min, max, step) => h('div', {}, h('label', {}, label),
+    h('input', { type: 'number', min, max, step: step || 1, value: f[k], oninput: set(k, true) }));
+  const mesh = f.tool === 'mesh_ping' || f.tool === 'mesh_trace';
+  const others = v.nodes.filter((n) => n.id !== f.node);
+  if (mesh && !others.some((n) => n.id === f.target)) f.target = (others[0] || {}).id || '';
+
+  const nodeSel = h('select', { disabled: f.tool === 'locate', onchange: (e) => { f.node = e.target.value; renderPrimary(); } },
+    v.nodes.map((n) => h('option', { value: n.id, selected: n.id === f.node, disabled: !n.online }, n.name + (n.online ? '' : ' (offline)'))));
+  let target;
+  if (mesh) {
+    target = h('select', { onchange: set('target') }, others.map((n) => h('option', { value: n.id, selected: n.id === f.target }, n.name)));
+  } else {
+    const ph = { ping: 'host name or IP address', trace: 'host name or IP address', dns: 'name, or an IP address for PTR', port: 'host name or IP address', locate: 'IP address, MAC address or name' }[f.tool];
+    target = h('input', { type: 'text', value: f.target, placeholder: ph, autocapitalize: 'off', spellcheck: 'false',
+      oninput: set('target'), onkeydown: (e) => { if (e.key === 'Enter') runTool(); } });
+  }
+  let opts = [];
+  if (f.tool === 'ping') {
+    opts = [num('count', 'Count', 1, lim.max_count), num('interval', 'Interval (s)', lim.min_interval, lim.max_interval, 0.1),
+      num('size', 'Payload (bytes)', 0, lim.max_size),
+      h('div', {}, h('label', {}, '\u00a0'), h('label', { class: 'inline' }, h('input', { type: 'checkbox', checked: f.df, onchange: (e) => { f.df = e.target.checked; } }), 'Don\'t fragment'))];
+  } else if (f.tool === 'trace') {
+    opts = [num('rounds', 'Rounds', 1, lim.max_rounds)];
+  } else if (f.tool === 'dns') {
+    opts = [h('div', {}, h('label', {}, 'Type'), h('select', { onchange: set('type') },
+      ((tv && tv.dns_types) || ['A', 'AAAA']).map((t) => h('option', { value: t, selected: t === f.type }, t)))),
+    h('div', {}, h('label', {}, 'Server'), h('input', { type: 'text', value: f.server, placeholder: (tv && tv.dns_server) ? `the node's own (${tv.dns_server} on this one)` : 'the node\'s own', oninput: set('server') }))];
+  } else if (f.tool === 'port') {
+    opts = [num('port', 'Port', 1, 65535)];
+  } else if (f.tool === 'mesh_ping') {
+    opts = [num('count', 'Count', 1, lim.max_count)];
+  }
+  const busy = state.toolJob && !state.toolJob.done;
+  return h('div', {},
+    h('div', { class: 'panel' },
+      h('div', { class: 'seg tools' }, TOOLS.map(([k, label]) => h('button', { class: f.tool === k ? 'on' : '', onclick: () => { if (f.tool !== k) { if (mesh || k.startsWith('mesh')) f.target = ''; f.tool = k; renderPrimary(); } } }, label))),
+      h('p', { class: 'muted small' }, TOOL_HELP[f.tool]),
+      h('div', { class: 'row' },
+        h('div', {}, h('label', {}, f.tool === 'locate' ? 'Searches every node' : 'Run on'), nodeSel),
+        h('div', { class: 'grow' }, h('label', {}, mesh ? 'To node' : 'Target'), target)),
+      opts.length ? h('div', { class: 'row' }, opts) : null,
+      h('div', { class: 'btns' },
+        h('button', { class: 'primary', disabled: busy, onclick: runTool }, 'Run'),
+        busy ? h('button', { onclick: stopTool }, 'Stop') : null)),
+    h('div', { id: 'tool-out' }, toolOutput()),
+    h('div', { id: 'tool-runs' }, toolRuns()));
+}
+
+async function runTool() {
+  const f = toolForm();
+  const req = { node: f.tool === 'locate' ? '' : f.node, tool: f.tool, target: String(f.target || '').trim() };
+  if (!req.target) { toast(f.tool === 'locate' ? 'Enter an IP address, MAC address or name' : 'Enter a target'); return; }
+  if (f.tool === 'ping') Object.assign(req, { count: f.count, interval: f.interval, size: f.size, df: f.df });
+  if (f.tool === 'trace') req.rounds = f.rounds;
+  if (f.tool === 'dns') Object.assign(req, { type: f.type, server: f.server.trim() });
+  if (f.tool === 'port') req.port = f.port;
+  if (f.tool === 'mesh_ping') req.count = f.count;
+  let j;
+  try { j = await api('POST', '/api/tools', req); } catch (e) { toast(e.message); return; }
+  state.toolJob = j;
+  renderPrimary();
+  if (!j.done) pollTool(j.id);
+  else { await loadToolsQuiet(); drawToolOutput(); }
+}
+
+async function stopTool() {
+  const j = state.toolJob;
+  if (!j) return;
+  try { await api('POST', `/api/tools/${j.id}/stop`); } catch (e) { toast(e.message); }
+}
+
+function drawToolOutput() {
+  const out = $('#tool-out'), runs = $('#tool-runs');
+  if (!out) return;
+  out.replaceChildren(...[toolOutput()].filter(Boolean));
+  runs.replaceChildren(...[toolRuns()].filter(Boolean));
+  // The Run and Stop buttons follow the run.
+  const busy = state.toolJob && !state.toolJob.done;
+  const btns = document.querySelector('#main .panel .btns');
+  if (btns) {
+    btns.replaceChildren(...[h('button', { class: 'primary', disabled: busy, onclick: runTool }, 'Run'), busy ? h('button', { onclick: stopTool }, 'Stop') : null].filter(Boolean));
+  }
+}
+
+const TOOL_NAMES = Object.fromEntries(TOOLS);
+
+function toolTitle(j) {
+  const r = j.request;
+  let what = r.target;
+  if (r.tool === 'mesh_ping' || r.tool === 'mesh_trace') {
+    const n = state.view.nodes.find((x) => x.id === r.target);
+    what = n ? n.name : r.target;
+  }
+  return r.tool === 'locate' ? `${TOOL_NAMES.locate}: ${what}` : `${TOOL_NAMES[r.tool] || r.tool} ${what} from ${j.node_name || j.node}`;
+}
+
+function toolOutput() {
+  const j = state.toolJob;
+  if (!j) return null;
+  const sum = [];
+  const ms = (v) => { v = v || 0; return v >= 100 ? v.toFixed(0) : v >= 10 ? v.toFixed(1) : v.toFixed(2); };
+  if (j.ping && j.ping.sent) {
+    const p = j.ping;
+    sum.push(h('div', { class: 'tiles' },
+      tile('Loss', `${p.loss.toFixed(p.loss % 1 ? 1 : 0)}%`, `${p.recv} of ${p.sent} back`),
+      p.recv ? tile('Average', `${ms(p.avg)} ms`, `${ms(p.min)} to ${ms(p.max)} ms`) : null,
+      p.recv > 1 ? tile('Jitter', `${ms(p.jitter)} ms`, 'between replies') : null));
+  }
+  if (j.hops && j.hops.length) {
+    sum.push(h('div', { class: 'scroll' }, h('table', { class: 'data' },
+      h('thead', {}, h('tr', {}, ['#', 'Host', 'Loss', 'Sent', 'Last', 'Avg', 'Best', 'Worst'].map((t) => h('th', {}, t)))),
+      h('tbody', {}, j.hops.map((x) => h('tr', {},
+        h('td', {}, String(x.ttl)),
+        h('td', { class: 'wrap' }, x.addr ? [x.name ? `${x.name} ` : '', h('span', { class: x.name ? 'muted small' : '' }, x.name ? `(${x.addr})` : x.addr)] : h('span', { class: 'muted' }, 'no answer'), x.note ? h('span', { class: 'muted small' }, ` · ${x.note}`) : null),
+        h('td', { class: x.loss >= 50 ? 'error' : '' }, `${x.loss.toFixed(0)}%`),
+        h('td', {}, String(x.sent)),
+        x.recv ? [h('td', {}, ms(x.last)), h('td', {}, ms(x.avg)), h('td', {}, ms(x.best)), h('td', {}, ms(x.worst))] : h('td', { colspan: 4, class: 'muted' }, '—')))))));
+  }
+  if (j.dns) {
+    const d = j.dns;
+    const rows = [...(d.answers || []).map((a) => ['answer', a]), ...(d.authority || []).map((a) => ['authority', a])];
+    sum.push(h('div', { class: 'tiles' },
+      tile('Result', d.rcode || '—', `${(d.answers || []).length} answer${(d.answers || []).length === 1 ? '' : 's'}${d.authoritative ? ' · authoritative' : ''}`),
+      tile('Time', `${ms(d.ms)} ms`, `from ${d.server}${d.tcp ? ' over TCP' : ''}`)));
+    if (rows.length) {
+      sum.push(h('div', { class: 'scroll' }, h('table', { class: 'data' },
+        h('thead', {}, h('tr', {}, ['Name', 'Type', 'TTL', 'Data', ''].map((t) => h('th', {}, t)))),
+        h('tbody', {}, rows.map(([sec, a]) => h('tr', {}, h('td', {}, a.name), h('td', {}, a.type), h('td', {}, String(a.ttl)), h('td', { class: 'wrap mono' }, a.data), h('td', { class: 'muted small' }, sec === 'authority' ? 'authority' : '')))))));
+    }
+  }
+  if (j.port) {
+    const p = j.port;
+    sum.push(h('div', { class: 'tiles' },
+      tile('Port', p.open ? 'Open' : 'Closed', p.open ? p.addr : `${p.addr}: ${p.error || 'no answer'}`),
+      p.open ? tile('Connect', `${ms(p.ms)} ms`, 'TCP handshake') : null));
+  }
+  if (j.locate && j.locate.length) {
+    sum.push(h('div', { class: 'scroll' }, h('table', { class: 'data' },
+      h('thead', {}, h('tr', {}, ['Device', 'IP', 'Node', 'How', ''].map((t) => h('th', {}, t)))),
+      h('tbody', {}, j.locate.map((x) => h('tr', {},
+        h('td', {}, x.hostname || '', h('div', { class: 'small muted mono' }, x.mac)),
+        h('td', {}, x.ip || ''),
+        h('td', {}, x.node_name || '—'),
+        h('td', {}, x.connected ? [x.via || '', x.signal ? h('span', { class: 'muted small' }, ` · ${x.signal} dBm`) : null] : h('span', { class: 'muted' }, 'not connected')),
+        h('td', { class: 'small muted' }, x.connected ? 'now' : `last seen ${new Date(x.last_seen).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}`)))))));
+  }
+  const status = j.done ? (j.error ? h('span', { class: 'badge bad' }, 'failed') : h('span', { class: 'badge ok' }, 'done')) : h('span', { class: 'badge accent' }, 'running');
+  const lines = j.lines || [];
+  return h('div', { class: 'panel' },
+    h('div', { class: 'heading' }, h('h3', {}, toolTitle(j), status)),
+    j.error ? h('p', { class: 'error' }, j.error) : null,
+    sum,
+    j.request.tool === 'locate' ? (j.locate && j.locate.length ? null : h('p', { class: 'muted' }, lines.join(' '))) : h('pre', { class: 'copy tool-out' }, lines.join('\n') || (j.done ? '' : 'Starting…')));
+}
+
+function tile(label, big, sub) {
+  return h('div', { class: 'tile' }, h('div', { class: 'lbl' }, label), h('div', { class: 'big' }, big), sub ? h('div', { class: 'small muted' }, sub) : null);
+}
+
+function toolRuns() {
+  const runs = ((state.tools && state.tools.runs) || []).filter((r) => !state.toolJob || r.id !== state.toolJob.id);
+  if (!runs.length) return null;
+  const pick = async (r) => {
+    stopToolPoll();
+    state.toolJob = r;
+    try { state.toolJob = await api('GET', `/api/tools/${r.id}`); } catch (e) { toast(e.message); return; }
+    // Its settings go back into the form, so running it again is one click.
+    const q = state.toolJob.request, f = toolForm();
+    Object.assign(f, { tool: q.tool, target: q.target, node: q.node || f.node });
+    for (const k of ['count', 'interval', 'size', 'rounds', 'port']) if (q[k]) f[k] = q[k];
+    if (q.tool === 'ping') f.df = !!q.df;
+    if (q.tool === 'dns') { f.type = q.type || 'A'; f.server = q.server || ''; }
+    renderPrimary();
+    if (!state.toolJob.done) pollTool(r.id);
+  };
+  return h('div', { class: 'panel' },
+    h('h3', {}, 'Recent runs'),
+    h('p', { class: 'muted small' }, 'The last 20 runs, kept by the primary until it restarts. Click one to see its output.'),
+    h('div', { class: 'scroll' }, h('table', { class: 'data' },
+      h('tbody', {}, runs.map((r) => h('tr', { class: 'click', onclick: () => pick(r) },
+        h('td', { class: 'small muted nowrap' }, new Date(r.started).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', second: '2-digit' })),
+        h('td', { class: 'wrap' }, toolTitle(r)),
+        h('td', { class: 'small' }, runSummary(r))))))));
+}
+
+function runSummary(r) {
+  if (!r.done) return 'running';
+  if (r.error) return h('span', { class: 'error' }, r.error);
+  if (r.ping && r.ping.sent) return `${r.ping.loss.toFixed(0)}% loss${r.ping.recv ? `, ${(r.ping.avg || 0).toFixed(1)} ms avg` : ''}`;
+  if (r.dns) return `${r.dns.rcode}, ${(r.dns.answers || []).length} answers, ${(r.dns.ms || 0).toFixed(1)} ms`;
+  if (r.port) return r.port.open ? `open, ${(r.port.ms || 0).toFixed(1)} ms` : 'closed';
+  if (r.request.tool === 'locate') return (r.lines || [])[0] || '';
+  return '';
+}
+
 // ------------------------------------------------------------------ helpers
 
 function openTab(t) {
   state.tab = t;
   state.dirty = false;
+  if (t !== 'tools') stopToolPoll();
   renderPrimary();
+  if (t === 'tools') loadTools();
   // Load the tab's data now rather than at the next tick.
   if (t === 'clients' || t === 'graphs' || t === 'events' || t === 'overview' || t === 'firmware' || t === 'radio' || t === 'alerts' || t === 'settings' || t === 'nodes') {
     (async () => {

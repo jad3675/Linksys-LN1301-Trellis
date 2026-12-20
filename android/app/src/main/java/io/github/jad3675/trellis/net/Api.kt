@@ -144,6 +144,10 @@ class TrellisApi(host: String, isTrusted: (String) -> Boolean) {
     suspend fun testLink(from: String, to: String): LinkResult =
         call("POST", "/api/speedtest", enc(LinkTestRequest.serializer(), LinkTestRequest(from, to)), LinkResult.serializer())!!
     suspend fun deviceSpeed(): DeviceSpeed = call("POST", "/api/speedtest/device", null, DeviceSpeed.serializer())!!
+    suspend fun tools(): ToolsView = call("GET", "/api/tools", null, ToolsView.serializer())!!
+    suspend fun runTool(r: ToolRequest): ToolJob = call("POST", "/api/tools", enc(ToolRequest.serializer(), r), ToolJob.serializer())!!
+    suspend fun tool(id: String): ToolJob = call("GET", "/api/tools/$id", null, ToolJob.serializer())!!
+    suspend fun stopTool(id: String) { send("POST", "/api/tools/$id/stop", null) }
     suspend fun device(mac: String): DeviceDetail = call("GET", "/api/devices/$mac", null, DeviceDetail.serializer())!!
     suspend fun wifi(): WifiView = call("GET", "/api/wifi", null, WifiView.serializer())!!
     suspend fun saveWifi(s: WifiSettingsRequest): WifiView = call("PUT", "/api/wifi", enc(WifiSettingsRequest.serializer(), s), WifiView.serializer())!!

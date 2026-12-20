@@ -14,8 +14,8 @@ android {
         applicationId = "io.github.jad3675.trellis"
         minSdk = 26
         targetSdk = 35
-        versionCode = 18
-        versionName = "0.10.2"
+        versionCode = 19
+        versionName = "0.11.0"
     }
 
     signingConfigs {

@@ -195,4 +195,22 @@ class ModelsTest {
         assertTrue(p[1].reason.contains("-76"))
         assertEquals(17.0, w.nodes[1].radios.first { it.band == "2g" }.txPower, 0.01)
     }
+
+    @Test
+    fun toolsFixture() {
+        val v = TrellisJson.decodeFromString(ToolsView.serializer(), res("tools.json"))
+        assertEquals(4, v.runs.size)
+        val trace = v.runs[0]
+        assertEquals("trace", trace.request.tool)
+        assertEquals("garage", trace.nodeName)
+        assertEquals(6, trace.hops.size)
+        assertEquals("", trace.hops[3].addr)
+        assertEquals(100.0, trace.hops[3].loss, 0.0)
+        assertEquals(19, v.runs[1].ping!!.recv)
+        assertEquals("NOERROR", v.runs[2].dns!!.rcode)
+        assertEquals(1472, v.limits.maxSize)
+        // Requests go out with every option; zero means "the default" to the daemon.
+        val body = TrellisJson.encodeToString(ToolRequest.serializer(), ToolRequest(tool = "port", target = "nas.lan", port = 445))
+        assertTrue(body.contains("\"port\":445") && body.contains("\"tool\":\"port\""))
+    }
 }

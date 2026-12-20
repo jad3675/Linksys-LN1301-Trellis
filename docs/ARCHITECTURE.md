@@ -668,6 +668,48 @@ backhaul key (which every node holds), valid 15 minutes on that node only.
 IP (learned from ARP/DHCP), the node it is associated with, and hands out
 a token for every node. At most six bulk streams per node run at once.
 
+## Troubleshooting tools
+
+`internal/diag` implements the tools in Go, without a shell or external
+programs, except batctl for the mesh tools (run with fixed arguments
+through os/exec, no shell):
+
+- **Ping** and **trace** use raw ICMP sockets (`golang.org/x/net/icmp`,
+  `ipv4`, `ipv6`; the daemon runs as root) with a random identifier per
+  run, so replies to other programs are ignored. "Don't fragment" sets
+  `IP_MTU_DISCOVER`/`IPV6_DONTFRAG`; a datagram too big for the route
+  fails at the sender, and a "fragmentation needed" reply carries the MTU
+  of the hop that refused it. Trace sends one probe per TTL each round,
+  15 ms apart, with the TTL folded into the sequence number so time
+  exceeded replies (which quote the probe) match the hop; once the target
+  answers, hops beyond it are no longer probed. Reverse names are looked up
+  in the background with a cache.
+- **DNS** builds and parses messages with `golang.org/x/net/dns/dnsmessage`
+  (recursion desired, EDNS0 for 1232 bytes), over UDP and again over TCP if
+  the answer is truncated. The default server is the node's own upstream
+  from `resolv.conf.auto`.
+- **Port** is a TCP connect with a 5 s timeout.
+
+Targets must be an IP address or a host name (letters, digits, hyphens
+and dots; underscores too for DNS names), checked before anything resolves.
+Limits: ping 1 to 100 packets, 0.2 to 5 s apart, payload up to 1472 bytes;
+trace up to 20 rounds and 30 hops; mesh ping up to 100. A run stops after
+90 s, or after a ping's own length plus 15 s.
+
+`POST /api/tools` on the primary validates the request and either starts
+the run itself or sends `POST /v1/tools/start` to the node, which checks
+it again (the primary is not trusted to have) and refuses unless asked by
+its current primary. The primary then follows the member's run with
+`GET /v1/tools/job?id=` every 500 ms and keeps a copy, which the UI polls
+through `GET /api/tools/{id}`; `POST /api/tools/{id}/stop` cancels it
+(relayed as `POST /v1/tools/stop`). One run per node at a time (409
+otherwise); the primary keeps the last 20 runs with up to 400 lines each.
+For mesh tools the primary looks up the target node's mesh address (the
+first of its reported mesh MACs) and sends a map of mesh addresses to node
+names with the request, so the output says which node is which. Find
+device runs on the primary alone: the clients every online node reports
+(Wi-Fi and wired), then the device history.
+
 ## Device history
 
 The primary keeps two weeks per Wi-Fi device (`internal/devhist`), fed from

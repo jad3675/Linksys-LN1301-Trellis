@@ -23,6 +23,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CellTower
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.MonitorHeart
+import androidx.compose.material.icons.filled.NetworkCheck
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SystemUpdate
@@ -365,6 +366,7 @@ fun MoreTab(vm: AppViewModel) {
         Triple(Tab.Settings, Icons.Filled.Settings, "Network, radios, mesh backhaul, SSH"),
         Triple(Tab.Snmp, Icons.Filled.MonitorHeart, "Polling, traps, MIB"),
         Triple(Tab.Firmware, Icons.Filled.SystemUpdate, "Upgrade every node from the primary"),
+        Triple(Tab.Tools, Icons.Filled.NetworkCheck, "Ping, trace, DNS, port check, find a device"),
         Triple(Tab.Diagnostics, Icons.Filled.BugReport, "Download logs for offline troubleshooting"),
         Triple(Tab.Account, Icons.Filled.AccountCircle, "Admin password, theme, this phone"),
     )

@@ -38,6 +38,10 @@ network. It's a single Go daemon plus a few small scripts. Everything else
   two nodes over the mesh, and from any phone or laptop to the node it's
   on, so you can tell a weak Wi-Fi link from a weak mesh hop from a slow
   internet line. See [Speed tests](#speed-tests).
+- **Troubleshooting tools.** Ping, mtr-style trace, DNS lookup and TCP
+  port check from any node, mesh ping and trace between nodes, and "which
+  node is this device on" by IP, MAC or name, with live output in the web
+  UI and the app. See [Tools](#tools).
 - **Device history.** Two weeks per device: where it was each hour and how
   well it heard the network, every connect, drop, roam and steering
   request, in about a hundred kilobytes. See [Device history](#device-history).
@@ -429,6 +433,34 @@ only good on the node it was issued for. One device at a time per node.
 
 ![Mesh speed results between nodes](docs/screenshots/web-mesh-speed.png)
 
+## Tools
+
+**Tools** (app: **More → Tools**) runs a check from whichever node you
+pick, so you can see the network the way a device in that room does:
+
+| Tool | What it tells you |
+|---|---|
+| Ping | Loss, minimum/average/maximum round trip and jitter (the average change between consecutive replies). Count, interval, payload size and "don't fragment" are adjustable; a large size with don't fragment finds the path MTU. |
+| Trace | Every hop to the target with its loss and latency, mtr-style: each round probes all hops again and the table fills in as it goes. Loss at one middle hop that doesn't carry on to the hops after it is a router that answers probes slowly, not a problem. |
+| DNS lookup | Asks a server directly (the node's own, normally your router, unless you name one) for A, AAAA, CNAME, MX, NS, PTR, SOA, SRV or TXT, with the answer code and time. A truncated answer is asked again over TCP. Enter an IP address with PTR for a reverse lookup. |
+| Port check | Whether something accepts a TCP connection on a host and port, and how long the handshake took. |
+| Mesh ping, mesh trace | Between two nodes over batman-adv itself, beneath IP: whether the mesh path works even when addresses or routing don't, and which nodes a packet passes through. Mesh addresses are shown with node names. |
+| Find device | Which node a device is on now, on which band and at what signal, or on which Ethernet port, by IP address, MAC address or (part of) its name. Devices not connected now show where they were last seen in the past two weeks. |
+
+Output appears as it comes, and a run can be stopped. The tools are
+built into the daemon (no shell, nothing installed): targets must be an IP
+address or a host name, a ping is at most 100 packets no closer than
+0.2 s apart and 1472 bytes, a trace at most 20 rounds and 30 hops, and
+every run stops after 90 seconds (a longer ping once its packets have
+been sent). One run per node at a time. The primary
+keeps the last 20 runs, with their output, until it restarts; picking one
+puts its settings back in the form. Runs on a member are relayed over the
+nodes' own TLS connection, and a member checks the request itself rather
+than trusting the primary did. Nodes on firmware before 0.11.0 don't have
+the tools; upgrade them first.
+
+![A trace from a node](docs/screenshots/web-tools-trace.png)
+
 ## Device history
 
 Every device's page in **Clients** shows its last two weeks: per hour,
@@ -573,6 +605,7 @@ mock API data in a headless browser.
 | ![Mesh speed](docs/screenshots/web-mesh-speed.png) | ![Device history](docs/screenshots/web-device-history.png) |
 | ![Test this device](docs/screenshots/web-device-test.png) | ![The test page on a phone](docs/screenshots/web-speedtest-page.png) |
 | ![Mesh routing](docs/screenshots/web-routing.png) | ![Mesh routing switch in progress](docs/screenshots/web-routing-switching.png) |
+| ![Tools: trace](docs/screenshots/web-tools-trace.png) | ![Tools: ping](docs/screenshots/web-tools-ping.png) |
 
 **Android app**
 
@@ -583,6 +616,7 @@ mock API data in a headless browser.
 | ![Graphs](docs/screenshots/app-graphs.png) | ![Scheduled firmware rollout](docs/screenshots/app-firmware-scheduled.png) | ![Diagnostics](docs/screenshots/app-diagnostics.png) | ![More](docs/screenshots/app-more.png) |
 | ![Alerts](docs/screenshots/app-alerts.png) | ![Configuration history](docs/screenshots/app-history.png) | ![Restore preview](docs/screenshots/app-restore.png) | ![Firmware slots](docs/screenshots/app-slots.png) |
 | ![Mesh speed](docs/screenshots/app-mesh-speed.png) | ![Device history](docs/screenshots/app-device-history.png) | ![Recently seen](docs/screenshots/app-recently-seen.png) | ![Mesh routing](docs/screenshots/app-routing.png) |
+| ![Tools: trace](docs/screenshots/app-tools-trace.png) | ![Tools: ping, dark](docs/screenshots/app-tools-ping-dark.png) | | |
 
 ## License
 

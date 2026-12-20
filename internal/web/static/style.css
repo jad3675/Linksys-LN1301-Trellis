@@ -135,3 +135,7 @@ svg.sigchart { max-width: 100%; height: auto; display: block; }
 td.wrap { white-space: normal; min-width: 260px; }
 td.nowrap { white-space: nowrap; }
 tr.hl td { background: color-mix(in srgb, var(--accent, #2f6fde) 8%, transparent); }
+/* tools */
+.seg.tools { flex-wrap: wrap; margin-bottom: .2rem; }
+.row > .grow { flex: 3 1 260px; }
+pre.tool-out { max-height: 26rem; overflow: auto; white-space: pre; margin: .6rem 0 0; }

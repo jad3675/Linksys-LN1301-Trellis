@@ -895,3 +895,117 @@ data class AlertsView(
 
 @Serializable
 data class AlertsSave(val targets: List<AlertTarget>)
+
+// ------------------------------------------------------------------ tools
+
+/** A troubleshooting run to start: [tool] on [node] (empty: the primary). */
+@Serializable
+data class ToolRequest(
+    val node: String = "",
+    val tool: String = "",
+    val target: String = "",
+    val count: Int = 0,
+    val interval: Double = 0.0,
+    val size: Int = 0,
+    val df: Boolean = false,
+    val rounds: Int = 0,
+    val type: String = "",
+    val server: String = "",
+    val port: Int = 0,
+)
+
+@Serializable
+data class PingStats(
+    val address: String = "",
+    val sent: Int = 0,
+    val recv: Int = 0,
+    val loss: Double = 0.0,
+    val min: Double = 0.0,
+    val avg: Double = 0.0,
+    val max: Double = 0.0,
+    val jitter: Double = 0.0,
+)
+
+/** One hop of a trace, mtr-style. An empty [addr] means nothing answered. */
+@Serializable
+data class Hop(
+    val ttl: Int = 0,
+    val addr: String = "",
+    val name: String = "",
+    val sent: Int = 0,
+    val recv: Int = 0,
+    val loss: Double = 0.0,
+    val last: Double = 0.0,
+    val best: Double = 0.0,
+    val avg: Double = 0.0,
+    val worst: Double = 0.0,
+    val note: String = "",
+)
+
+@Serializable
+data class DnsRecord(val name: String = "", val type: String = "", val ttl: Long = 0, val data: String = "")
+
+@Serializable
+data class DnsResult(
+    val server: String = "",
+    val query: String = "",
+    val type: String = "",
+    val rcode: String = "",
+    val ms: Double = 0.0,
+    val tcp: Boolean = false,
+    val authoritative: Boolean = false,
+    val answers: List<DnsRecord> = emptyList(),
+    val authority: List<DnsRecord> = emptyList(),
+)
+
+@Serializable
+data class PortResult(val addr: String = "", val open: Boolean = false, val ms: Double = 0.0, val error: String = "")
+
+@Serializable
+data class LocateHit(
+    val mac: String = "",
+    val ip: String = "",
+    val hostname: String = "",
+    val node: String = "",
+    @SerialName("node_name") val nodeName: String = "",
+    val connected: Boolean = false,
+    val via: String = "",
+    val signal: Int = 0,
+    @SerialName("last_seen") val lastSeen: String = "",
+)
+
+/** A run and its output so far. */
+@Serializable
+data class ToolJob(
+    val id: String = "",
+    val node: String = "",
+    @SerialName("node_name") val nodeName: String = "",
+    val request: ToolRequest = ToolRequest(),
+    val started: String = "",
+    val ended: String = "",
+    val done: Boolean = false,
+    val error: String = "",
+    val lines: List<String> = emptyList(),
+    val ping: PingStats? = null,
+    val hops: List<Hop> = emptyList(),
+    val dns: DnsResult? = null,
+    val port: PortResult? = null,
+    val locate: List<LocateHit> = emptyList(),
+)
+
+@Serializable
+data class ToolLimits(
+    @SerialName("max_count") val maxCount: Int = 100,
+    @SerialName("min_interval") val minInterval: Double = 0.2,
+    @SerialName("max_interval") val maxInterval: Double = 5.0,
+    @SerialName("max_size") val maxSize: Int = 1472,
+    @SerialName("max_rounds") val maxRounds: Int = 20,
+)
+
+@Serializable
+data class ToolsView(
+    val runs: List<ToolJob> = emptyList(),
+    @SerialName("dns_types") val dnsTypes: List<String> = emptyList(),
+    val limits: ToolLimits = ToolLimits(),
+    @SerialName("dns_server") val dnsServer: String = "",
+)

@@ -56,7 +56,7 @@ sealed interface Screen {
 enum class Tab(val label: String, val inMore: Boolean = false) {
     Overview("Overview"), Clients("Clients"), Nodes("Nodes"), Graphs("Graphs"), More("More"),
     Events("Events", true), Radios("Radios", true), Alerts("Alerts", true), Wifi("Wi-Fi", true), Settings("Settings", true), Snmp("SNMP", true),
-    Firmware("Firmware", true), Diagnostics("Diagnostics", true), Account("Account", true),
+    Firmware("Firmware", true), Tools("Tools", true), Diagnostics("Diagnostics", true), Account("Account", true),
 }
 
 data class Upload(val name: String, val sent: Long, val total: Long, val error: String? = null)
@@ -104,6 +104,9 @@ data class UiState(
     /** Configuration history (Settings) and alert targets. */
     val history: List<io.github.jad3675.trellis.net.HistEntry>? = null,
     val alerts: io.github.jad3675.trellis.net.AlertsView? = null,
+    /** Troubleshooting tools: recent runs, and the run on screen. */
+    val tools: io.github.jad3675.trellis.net.ToolsView? = null,
+    val toolJob: io.github.jad3675.trellis.net.ToolJob? = null,
     /** A restore or import waiting for the admin to confirm its changes. */
     val pendingRestore: PendingRestore? = null,
 )
@@ -120,6 +123,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val store = Store(app)
     private var api: TrellisApi? = null
     private var poller: Job? = null
+    private var toolPoller: Job? = null
 
     private val wifi = app.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
     private val multicastLock = wifi.createMulticastLock("trellis-discovery").apply { setReferenceCounted(false) }
@@ -213,6 +217,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 _state.update { it.copy(wifi = w, routing = r ?: it.routing) }
             }
             Tab.Settings -> { val h = a.history(); _state.update { it.copy(history = h.versions) } }
+            Tab.Tools -> {
+                val v = a.tools()
+                _state.update { it.copy(tools = v) }
+                // Back on the page with a run still going: follow it.
+                if (_state.value.toolJob == null) v.runs.firstOrNull { !it.done }?.let { j -> _state.update { it.copy(toolJob = j) }; followTool(j.id) }
+            }
             Tab.Alerts -> { val al = a.alerts(); _state.update { it.copy(alerts = al) } }
             Tab.Firmware -> { val f = a.firmware(); _state.update { it.copy(firmware = f, primaryAway = selfInstalling(f)) } }
             Tab.Graphs -> {
@@ -488,6 +498,58 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 _state.update { it.copy(speed = r?.results ?: it.speed, speedLeft = it.speedLeft - 1) }
             }
             _state.update { it.copy(speedLeft = 0) }
+        }
+    }
+
+    // ------------------------------------------------------------ tools
+
+    fun runTool(r: io.github.jad3675.trellis.net.ToolRequest) {
+        viewModelScope.launch {
+            val a = api ?: return@launch
+            runCatching { a.runTool(r) }
+                .onSuccess { j ->
+                    _state.update { it.copy(toolJob = j) }
+                    if (j.done) runCatching { a.tools() }.onSuccess { v -> _state.update { it.copy(tools = v) } } else followTool(j.id)
+                }
+                .onFailure { say(errorText(it)) }
+        }
+    }
+
+    /** Shows an earlier run, following it if it is still going. */
+    fun showTool(id: String) {
+        viewModelScope.launch {
+            val a = api ?: return@launch
+            runCatching { a.tool(id) }
+                .onSuccess { j -> _state.update { it.copy(toolJob = j) }; if (!j.done) followTool(j.id) }
+                .onFailure { say(errorText(it)) }
+        }
+    }
+
+    fun stopTool() {
+        val id = _state.value.toolJob?.id ?: return
+        viewModelScope.launch { runCatching { api?.stopTool(id) }.onFailure { say(errorText(it)) } }
+    }
+
+    /** Polls a run about twice a second while the Tools page is open and the run goes on. */
+    private fun followTool(id: String) {
+        toolPoller?.cancel()
+        toolPoller = viewModelScope.launch {
+            var fails = 0
+            while (isActive) {
+                delay(700)
+                if (_state.value.tab != Tab.Tools || _state.value.toolJob?.id != id) return@launch
+                val a = api ?: return@launch
+                val j = runCatching { a.tool(id) }.getOrElse {
+                    if (++fails >= 5) { say(errorText(it)); return@launch }
+                    null
+                } ?: continue
+                fails = 0
+                _state.update { if (it.toolJob?.id == id) it.copy(toolJob = j) else it }
+                if (j.done) {
+                    runCatching { a.tools() }.onSuccess { v -> _state.update { it.copy(tools = v) } }
+                    return@launch
+                }
+            }
         }
     }
 

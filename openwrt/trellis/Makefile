@@ -7,7 +7,7 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=trellis
-PKG_VERSION:=0.11.0
+PKG_VERSION:=0.11.1
 PKG_RELEASE:=1
 
 PKG_LICENSE:=MIT
@@ -64,6 +64,8 @@ define Package/trellis/install
 	$(call GoPackage/Package/Install/Bin,$(1))
 	$(INSTALL_DIR) $(1)/etc/init.d $(1)/etc/uci-defaults $(1)/etc/rc.wps $(1)/lib/upgrade/keep.d
 	$(INSTALL_DIR) $(1)/usr/libexec $(1)/usr/share/snmp/mibs
+	$(INSTALL_DIR) $(1)/etc/hotplug.d/ntp
+	$(INSTALL_DATA) ./files/trellis.ntp-hotplug $(1)/etc/hotplug.d/ntp/50-trellis
 	$(INSTALL_BIN) ./files/trellis-snmp $(1)/usr/libexec/trellis-snmp
 	$(INSTALL_BIN) ./files/trellis-slot $(1)/usr/libexec/trellis-slot
 	$(INSTALL_DATA) $(PKG_BUILD_DIR)/mibs/TRELLIS-MIB.txt $(1)/usr/share/snmp/mibs/

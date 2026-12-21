@@ -1135,7 +1135,7 @@ function niceStep(range) {
 }
 
 // lineChart draws series sharing one time axis. Gaps (null) break lines.
-function lineChart({ title, start, step, series, fmt, min, max, clamp }) {
+function lineChart({ title, start, step, series, fmt, min, max, clamp, marks }) {
   const W = 600, H = 190, L = 58, R = 10, T = 10, B = 22;
   const n = series.length ? series[0].pts.length : 0;
   let lo = Infinity, hi = -Infinity, any = false;
@@ -1163,6 +1163,14 @@ function lineChart({ title, start, step, series, fmt, min, max, clamp }) {
     const d = new Date(t * 1000);
     g.append(s('text', { class: 'axis', x: x(i), y: H - 6, 'text-anchor': 'middle' },
       `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`));
+  }
+  // Marks: moments worth seeing against the lines (a routing switch).
+  for (const mk of marks || []) {
+    const i = (mk.t - start) / step;
+    if (!Number.isFinite(i) || i < 0 || i > n - 1) continue;
+    const ln = s('line', { class: 'mark', x1: x(i), x2: x(i), y1: T, y2: H - B });
+    ln.append(s('title', {}, mk.label));
+    g.append(ln, s('text', { class: 'mark', x: x(i) + 3, y: T + 9 }, mk.short || mk.label));
   }
   series.forEach((sr, k) => {
     let d = '', pen = false;
@@ -1211,8 +1219,12 @@ function sumSeries(list) {
 }
 
 // chartsFor turns a /api/metrics answer into the standard set of charts.
-function chartsFor(m, macNames) {
+function chartsFor(m, macNames, marks) {
   const S = m.series || {};
+  // Only charts with something to draw: a window with no TQ (BATMAN_V
+  // throughout) gets no TQ chart rather than an empty box.
+  const some = (list) => list.some((sr) => sr.pts && sr.pts.some((v) => v !== null));
+  const push = (opts) => { if (some(opts.series)) out.push(lineChart(opts)); };
   const pick = (re) => Object.keys(S).filter((k) => re.test(k)).sort();
   const base = { start: m.start, step: m.step };
   const out = [];
@@ -1231,7 +1243,7 @@ function chartsFor(m, macNames) {
   const bh = [];
   if (S['mesh.tx']) bh.push({ name: 'Mesh out', pts: S['mesh.tx'] }, { name: 'Mesh in', pts: S['mesh.rx'] });
   if (S['wired.tx']) bh.push({ name: 'Wired out', pts: S['wired.tx'] }, { name: 'Wired in', pts: S['wired.rx'] });
-  if (bh.length) out.push(lineChart({ ...base, title: 'Backhaul and wired', fmt: fmtBps, min: 0, series: bh }));
+  if (bh.length) out.push(lineChart({ ...base, marks, title: 'Backhaul and wired', fmt: fmtBps, min: 0, series: bh }));
   const air = pick(/^air\..*\.busy$/);
   if (air.length) {
     const label = (k) => (k.split('.')[1] === 'mesh' ? 'Backhaul' : bandName(k.split('.')[1]));
@@ -1247,18 +1259,22 @@ function chartsFor(m, macNames) {
   const links = [...new Set(pick(/^link\./).map((k) => k.split('.')[1]))].sort();
   const lname = (mac) => macNames[mac] || mac;
   if (links.length) {
+    // Link quality is what the routing algorithm measures: estimated
+    // throughput under BATMAN_V, TQ (delivery rate) under BATMAN_IV. A
+    // window that spans a switch shows both, each where it has data, with
+    // the switch marked; the current algorithm's chart comes first.
     const pct = (pts) => pts.map((v) => (v === null ? null : v / 255 * 100));
-    out.push(lineChart({ ...base, title: 'Mesh link quality (TQ)', fmt: (v) => `${Math.round(v)}%`, min: 0, max: 100, clamp: true,
-      series: links.filter((l) => S[`link.${l}.tq`]).map((l) => ({ name: lname(l), pts: pct(S[`link.${l}.tq`]) })) }));
-    const tput = links.filter((l) => S[`link.${l}.tput`]);
-    if (tput.length) {
-      out.push(lineChart({ ...base, title: 'Mesh link throughput (BATMAN_V estimate)', fmt: (v) => `${Math.round(v)} Mb/s`, min: 0,
-        series: tput.map((l) => ({ name: lname(l), pts: S[`link.${l}.tput`] })) }));
-    }
-    out.push(lineChart({ ...base, title: 'Mesh link signal', fmt: (v) => `${Math.round(v)} dBm`,
-      series: links.filter((l) => S[`link.${l}.signal`]).map((l) => ({ name: lname(l), pts: S[`link.${l}.signal`] })) }));
-    out.push(lineChart({ ...base, title: 'Mesh link PHY rate (while carrying traffic)', fmt: (v) => `${Math.round(v)} Mb/s`, min: 0,
-      series: links.filter((l) => S[`link.${l}.rate`]).map((l) => ({ name: lname(l), pts: S[`link.${l}.rate`] })) }));
+    const mk = { ...base, marks };
+    const tq = { ...mk, title: 'Mesh link quality: TQ (BATMAN_IV)', fmt: (v) => `${Math.round(v)}%`, min: 0, max: 100, clamp: true,
+      series: links.filter((l) => S[`link.${l}.tq`]).map((l) => ({ name: lname(l), pts: pct(S[`link.${l}.tq`]) })) };
+    const tput = { ...mk, title: 'Mesh link quality: estimated throughput (BATMAN_V)', fmt: (v) => `${Math.round(v)} Mb/s`, min: 0,
+      series: links.filter((l) => S[`link.${l}.tput`]).map((l) => ({ name: lname(l), pts: S[`link.${l}.tput`] })) };
+    const v = state.view && state.view.cluster && state.view.cluster.backhaul && state.view.cluster.backhaul.routing === 'batman_v';
+    for (const c of v ? [tput, tq] : [tq, tput]) push(c);
+    push({ ...mk, title: 'Mesh link signal', fmt: (v) => `${Math.round(v)} dBm`,
+      series: links.filter((l) => S[`link.${l}.signal`]).map((l) => ({ name: lname(l), pts: S[`link.${l}.signal`] })) });
+    push({ ...mk, title: 'Mesh link PHY rate (while carrying traffic)', fmt: (v) => `${Math.round(v)} Mb/s`, min: 0,
+      series: links.filter((l) => S[`link.${l}.rate`]).map((l) => ({ name: lname(l), pts: S[`link.${l}.rate`] })) });
   }
   if (!out.length) return h('p', { class: 'muted' }, 'No history yet. Samples are taken every 10 seconds.');
   return h('div', { class: 'charts' }, out);
@@ -1276,11 +1292,23 @@ async function loadMetrics() {
   const g = state.graph;
   if (!g.node && state.view) g.node = state.view.self;
   const key = `${g.node}|${g.range}`;
-  try {
-    state.metrics[key] = await api('GET', `/api/metrics?node=${encodeURIComponent(g.node)}&range=${g.range}`);
-  } catch (e) {
-    state.metrics[key] = { error: e.message };
-  }
+  // Events too, for the routing switches marked on the mesh charts.
+  const [m, ev] = await Promise.allSettled([
+    api('GET', `/api/metrics?node=${encodeURIComponent(g.node)}&range=${g.range}`),
+    api('GET', '/api/events'),
+  ]);
+  state.metrics[key] = m.status === 'fulfilled' ? m.value : { error: m.reason.message };
+  if (ev.status === 'fulfilled') state.events = ev.value.events;
+}
+
+// routingMarks: the routing switches in the event list, for the charts.
+function routingMarks() {
+  const names = { batman_v: 'BATMAN_V', batman_iv: 'BATMAN_IV' };
+  return (state.events || []).filter((e) => e.kind === 'routing_changed' || e.kind === 'routing_rolled_back').map((e) => {
+    const to = Object.keys(names).find((k) => (e.detail || '').toLowerCase().includes(k)) ;
+    const short = e.kind === 'routing_rolled_back' ? 'rolled back' : (to ? `to ${names[to]}` : 'routing');
+    return { t: new Date(e.at).getTime() / 1000, short, label: `${e.kind === 'routing_rolled_back' ? 'Routing switched back' : 'Routing switched'}: ${e.detail || ''}`.trim() };
+  });
 }
 
 // ------------------------------------------------------------------ overview
@@ -1607,7 +1635,7 @@ function graphsTab() {
   let body;
   if (!m) body = h('p', { class: 'muted' }, 'Loading…');
   else if (m.error) body = h('p', { class: 'error' }, m.error);
-  else body = chartsFor(m, macNamesFromView());
+  else body = chartsFor(m, macNamesFromView(), routingMarks());
   return h('div', {},
     h('div', { class: 'toolbar' }, nodeSel, rng,
       h('span', { class: 'muted small' }, g.range === '1h' ? '10-second samples' : '1-minute averages')),
@@ -1904,7 +1932,13 @@ function clockNote(f) {
   const skew = Math.abs(node - new Date()) / 1000;
   const parts = [`This node's clock: ${node.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`];
   if (skew > 120) parts.push(`, ${fmtDur(Math.round(skew))} off from this device's clock`);
-  if (!f.clock_synced) parts.push('; not yet confirmed by NTP');
+  if (f.clock_synced) {
+    parts.push(`, confirmed by NTP ${fmtDur(Math.max(0, Math.round((node - new Date(f.clock_checked_at)) / 1000)))} ago`);
+  } else if (f.clock_checked_at) {
+    parts.push(`; NTP has not confirmed it since ${new Date(f.clock_checked_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}, so scheduled surveys wait`);
+  } else {
+    parts.push('; not yet confirmed by NTP, so scheduled surveys wait');
+  }
   return h('p', { class: (skew > 120 || !f.clock_synced) ? 'notice small' : 'muted small' }, parts.join(''), '.');
 }
 

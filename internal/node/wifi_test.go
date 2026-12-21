@@ -419,3 +419,39 @@ func TestMeshShareOfBackhaulAirtime(t *testing.T) {
 		t.Fatal("estimated without the neighbour's transmit time")
 	}
 }
+
+// The nightly survey waits for ntpd to vouch for the clock: without a
+// battery-backed clock, the time after a power cut can be hours off.
+func TestNightlySurveyWaitsForNTP(t *testing.T) {
+	b := newBus()
+	p := start(t, b, "")
+	setupPrimary(t, p)
+	now := time.Now().UTC()
+	if _, err := p.Mutate(func(c *config.Cluster) error {
+		c.Wifi.SurveyAt = now.Format("15:04")
+		c.Wifi.TZ = "UTC"
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	p.sys.mu.Lock()
+	p.sys.unsynced = true
+	p.sys.mu.Unlock()
+	p.mu.Lock()
+	p.surveyStepLocked(now, map[string]*platform.Status{})
+	started := p.wf.saved.Nightly != ""
+	p.mu.Unlock()
+	if started {
+		t.Fatal("nightly survey started on an unconfirmed clock")
+	}
+	p.sys.mu.Lock()
+	p.sys.unsynced = false
+	p.sys.mu.Unlock()
+	p.mu.Lock()
+	p.surveyStepLocked(now, map[string]*platform.Status{})
+	started = p.wf.saved.Nightly == now.Format("2006-01-02")
+	p.mu.Unlock()
+	if !started {
+		t.Fatal("nightly survey did not start once ntpd confirmed the clock")
+	}
+}

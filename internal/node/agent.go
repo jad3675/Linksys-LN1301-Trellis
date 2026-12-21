@@ -46,8 +46,8 @@ type System interface {
 	FirmwareCheck(path string) (*platform.FirmwareInfo, error)
 	Flash(path string) error
 	Diag(ctx context.Context) []platform.DiagFile
-	// ClockSynced reports whether the kernel considers the clock set by NTP.
-	ClockSynced() bool
+	// Clock reports what ntpd last said about the clock.
+	Clock() platform.ClockState
 
 	// Radio management.
 	SetNeighbors(ifname string, list []platform.NREntry) error

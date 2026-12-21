@@ -122,7 +122,7 @@ speed={"results":[
   {"at":iso(now-dt.timedelta(minutes=6)),"from":ids["Office"],"to":ids["Main"],"from_name":"Office","to_name":"Main","down_mbps":905.0,"up_mbps":889.4,"idle_ms":0.6,"down_ms":1.4,"up_ms":1.5,"path":"both wired"}]}
 devspeed={"node":ids["Main"],"mac":"b6:00:00:00:00:01","band":"5g","signal":-55,"port":80,"mesh":speed["results"][1],
   "nodes":[{"id":ids[n],"name":n,"ip":"192.168.88.%d"%(20+names.index(n)),"token":"x"} for n in ["Main","Upstairs","Bedroom"]]}
-metrics={"start":iso(now-dt.timedelta(hours=1)),"step":10,"series":{"air.2g.busy":[8+(i%7) for i in range(360)],"air.5g.busy":[4+(i%3) for i in range(360)],"air.mesh.busy":[15+(i%9) for i in range(360)],"air.2g.other":[5+(i%4) for i in range(360)],"air.5g.other":[2]*360,"air.mesh.other":[7+(i%5) for i in range(360)]}}
+metrics={"start":int((now-dt.timedelta(hours=1)).timestamp()),"step":10,"series":{"air.2g.busy":[8+(i%7) for i in range(360)],"air.5g.busy":[4+(i%3) for i in range(360)],"air.mesh.busy":[15+(i%9) for i in range(360)],"air.2g.other":[5+(i%4) for i in range(360)],"air.5g.other":[2]*360,"air.mesh.other":[7+(i%5) for i in range(360)]}}
 # Mesh routing: still on BATMAN_IV, with the preview of a switch. Attic-like
 # Bedroom reaches Main over a weak direct link today.
 routing={"routing":"batman_iv","nodes":[{"id":ids[n],"name":n,"online":True,"running":"BATMAN_IV"} for n in sorted(names)],
@@ -178,7 +178,24 @@ tool_jobs = [
 tools_view = {"runs": tool_jobs, "dns_types": ["A", "AAAA", "CNAME", "MX", "NS", "PTR", "SOA", "SRV", "TXT"], "dns_server": "192.168.88.1",
               "limits": {"max_count": 100, "min_interval": 0.2, "max_interval": 5, "max_size": 1472, "max_rounds": 20}}
 
-async def run(base, shot, action, width=1180, dark=False, element=None, routing_view=None):
+# Mesh link charts across a switch to BATMAN_V 25 minutes into the hour:
+# TQ before it, estimated throughput after, the switch marked.
+import copy, math
+mesh_links = [("02:00:00:00:0a:01", "DiningRoom", 236, 610), ("02:00:00:00:0a:02", "LivingRoom", 221, 520), ("02:00:00:00:0a:03", "Office", 198, 365)]
+SW = 150
+mesh_metrics = {"start": metrics["start"], "step": 10, "series": {}}
+for k, (mac, _, tq, tp) in enumerate(mesh_links):
+    mesh_metrics["series"][f"link.{mac}.tq"] = [tq + 8 * math.sin(i / 9 + k) if i < SW else None for i in range(360)]
+    mesh_metrics["series"][f"link.{mac}.tput"] = [None if i < SW else tp + 40 * math.sin(i / 13 + k) for i in range(360)]
+    mesh_metrics["series"][f"link.{mac}.signal"] = [-58 - 7 * k + 2 * math.sin(i / 17 + k) for i in range(360)]
+mesh_view = copy.deepcopy(view)
+mesh_view["cluster"]["backhaul"] = {"routing": "batman_v"}
+for n in mesh_view["nodes"]:
+    if n["id"] == ids["Main"]:
+        n["neighbors"] = [{"mac": mac, "name": name} for mac, name, _, _ in mesh_links]
+mesh_events = {"events": [{"at": iso(now - dt.timedelta(seconds=10 * (360 - SW))), "kind": "routing_changed", "node": ids["Main"], "node_name": "Main", "detail": "All 7 nodes run BATMAN_V."}]}
+
+async def run(base, shot, action, width=1180, dark=False, element=None, routing_view=None, over=None):
     async with async_playwright() as p:
         kw = {"executable_path": os.environ["CHROME"]} if os.environ.get("CHROME") else {}
         b = await p.chromium.launch(**kw)
@@ -193,6 +210,9 @@ async def run(base, shot, action, width=1180, dark=False, element=None, routing_
                 return await r.fulfill(body=b"\0" * (4 << 20))
             if path.startswith("speedtest/up"):
                 return await r.fulfill(json={"bytes": 4 << 20})
+            for pre, val in (over or {}).items():
+                if path.startswith(pre):
+                    return await r.fulfill(json=val)
             if path.startswith("api/tools/"):
                 jid = path.split("/")[2]
                 return await r.fulfill(json=next((j for j in tool_jobs if j["id"] == jid), {}))
@@ -275,6 +295,7 @@ def main():
                                ("toolstrace.png", toolstrace, 1180, False), ("toolsping.png", toolsping, 1180, False)]:
         asyncio.run(run(base, shot, act, w, dark))
     asyncio.run(run(base, "routing.png", radio, 1180, False, "#mesh-routing"))
+    asyncio.run(run(base, "graphs-mesh.png", graphs, 1180, False, over={"api/metrics": mesh_metrics, "api/events": mesh_events, "api/view": mesh_view}))
     asyncio.run(run(base, "routing-trial.png", radio, 1180, False, "#mesh-routing", routing_trial))
     h = Image.open(TMP / "radio.png").size[1]
     save("radio.png", "web-radios.png", (0, 0, 1180, 2050))
@@ -288,6 +309,7 @@ def main():
     save("devtest.png", "web-device-test.png", (0, 60, 1180, 400))
     save("speedpage.png", "web-speedtest-page.png", width=420)
     save("graphs.png", "web-airtime.png")
+    save("graphs-mesh.png", "web-graphs-mesh.png")
     save("routing.png", "web-routing.png")
     save("routing-trial.png", "web-routing-switching.png")
     save("overview.png", "web-overview-insights.png", (0, 0, 1180, 505))

@@ -8,6 +8,8 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onRoot
 import androidx.test.core.app.ApplicationProvider
 import com.github.takahirom.roborazzi.captureRoboImage
+import androidx.compose.ui.test.onNodeWithText
+import org.junit.Assert.assertEquals
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.padding
@@ -201,6 +203,43 @@ class ScreenshotTest {
             }
         }
         rule.onRoot().captureRoboImage("build/outputs/roborazzi/29-routing.png")
+    }
+    // Mesh link charts across a switch to BATMAN_V: TQ before, estimated
+    // throughput after, the switch marked, the current algorithm first.
+    @Test fun meshChartsAcrossSwitch() {
+        val sw = 150
+        val links = listOf(Triple("02:00:00:00:0a:01", 236.0, 610.0), Triple("02:00:00:00:0a:02", 221.0, 520.0), Triple("02:00:00:00:0a:03", 198.0, 365.0))
+        val series = mutableMapOf<String, List<Double?>>()
+        links.forEachIndexed { k, (mac, tq, tp) ->
+            series["link.$mac.tq"] = List(360) { i -> if (i < sw) tq + 8 * kotlin.math.sin(i / 9.0 + k) else null }
+            series["link.$mac.tput"] = List(360) { i -> if (i < sw) null else tp + 40 * kotlin.math.sin(i / 13.0 + k) }
+        }
+        val start = 1_797_854_880L
+        val m = io.github.jad3675.trellis.net.Metrics(step = 10, start = start, series = series)
+        val names = mapOf("02:00:00:00:0a:01" to "dining", "02:00:00:00:0a:02" to "living", "02:00:00:00:0a:03" to "office")
+        val marks = routingMarks(listOf(io.github.jad3675.trellis.net.Event(at = java.time.Instant.ofEpochSecond(start + sw * 10L).toString(),
+            kind = "routing_changed", detail = "All 7 nodes run BATMAN_V.")))
+        assertEquals(listOf("to BATMAN_V"), marks.map { it.short })
+        rule.setContent {
+            TrellisTheme(false) {
+                androidx.compose.material3.Surface {
+                    androidx.compose.foundation.layout.Column(Modifier.verticalScroll(rememberScrollState()).padding(12.dp)) {
+                        MetricsCharts(m, names, routingV = true, marks = marks)
+                    }
+                }
+            }
+        }
+        rule.onNodeWithText("Mesh link quality: estimated throughput (BATMAN_V)").assertExists()
+        rule.onNodeWithText("Mesh link quality: TQ (BATMAN_IV)").assertExists()
+        rule.onRoot().captureRoboImage("build/outputs/roborazzi/31-mesh-charts.png")
+    }
+    // A window entirely under BATMAN_V has no TQ chart at all.
+    @Test fun noEmptyTqChart() {
+        val m = io.github.jad3675.trellis.net.Metrics(step = 10, start = 1_797_854_880L,
+            series = mapOf("link.02:00:00:00:0a:01.tput" to List(60) { 500.0 }, "link.02:00:00:00:0a:01.signal" to List(60) { -60.0 }))
+        rule.setContent { TrellisTheme(false) { androidx.compose.material3.Surface { androidx.compose.foundation.layout.Column { MetricsCharts(m, emptyMap(), routingV = true) } } } }
+        rule.onNodeWithText("Mesh link quality: estimated throughput (BATMAN_V)").assertExists()
+        rule.onNodeWithText("Mesh link quality: TQ (BATMAN_IV)").assertDoesNotExist()
     }
     @Test fun deviceHistory() {
         val d = TrellisJson.decodeFromString(ClientDetail.serializer(), res("client_rich.json"))

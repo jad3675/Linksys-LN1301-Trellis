@@ -1,0 +1,20 @@
+#!/bin/sh
+# Records what ntpd last said about the clock, for Trellis. ntpd runs its
+# event script on a step, a stratum change, losing all servers ("unsync")
+# and every 11 minutes or so ("periodic"); OpenWrt's ntpd-hotplug passes
+# each one here with ntpd's environment (stratum, offset, ...).
+# Line written: <event> <stratum> <uptime seconds>.
+# TRELLIS_ROOT is for tests only.
+
+case "$ACTION" in
+step | stratum | periodic | unsync) ;;
+*) exit 0 ;;
+esac
+
+root="${TRELLIS_ROOT:-}"
+s="${stratum:-16}"
+[ "$ACTION" = unsync ] && s=16
+case "$s" in '' | *[!0-9]*) s=16 ;; esac
+read -r up _ < "$root/proc/uptime" || exit 0
+f="$root/var/run/trellis-ntp"
+printf '%s %s %s\n' "$ACTION" "$s" "${up%%.*}" > "$f.tmp" && mv "$f.tmp" "$f"

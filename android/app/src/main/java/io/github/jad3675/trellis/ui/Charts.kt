@@ -144,6 +144,7 @@ fun LineChart(
     min: Double? = null,
     max: Double? = null,
     clamp: Boolean = false,
+    marks: List<ChartMark> = emptyList(),
 ) {
     val n = series.maxOfOrNull { it.pts.size } ?: 0
     var lo = Double.POSITIVE_INFINITY
@@ -163,6 +164,7 @@ fun LineChart(
     val measurer = rememberTextMeasurer()
     val axisColor = MaterialTheme.colorScheme.onSurfaceVariant
     val gridColor = MaterialTheme.colorScheme.outlineVariant
+    val markColor = Warn
     val axisStyle = TextStyle(fontSize = 9.sp, color = axisColor)
     var sel by remember(start, n) { mutableStateOf<Int?>(null) }
 
@@ -203,6 +205,14 @@ fun LineChart(
                 val lab = measurer.measure(clock(tt, hhmm), axisStyle)
                 drawText(lab, topLeft = Offset(x(i) - lab.size.width / 2, size.height - lab.size.height))
                 tt += every
+            }
+            for (mk in marks) {
+                val fi = (mk.t - start).toDouble() / step
+                if (fi < 0 || fi > n - 1) continue
+                val mx = l + if (n > 1) (w * fi / (n - 1)).toFloat() else 0f
+                drawLine(markColor, Offset(mx, t), Offset(mx, t + h), 1.5f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 6f)))
+                val lab = measurer.measure(mk.short, TextStyle(fontSize = 9.sp, color = markColor))
+                drawText(lab, topLeft = Offset(mx + 3.dp.toPx(), t))
             }
             series.forEachIndexed { k, s ->
                 val path = Path()
@@ -245,7 +255,7 @@ private fun sum(list: List<List<Double?>>): List<Double?> {
 
 /** The standard chart set for a node's history; mirrors the web UI. */
 @Composable
-fun MetricsCharts(m: Metrics, macNames: Map<String, String>) {
+fun MetricsCharts(m: Metrics, macNames: Map<String, String>, routingV: Boolean = false, marks: List<ChartMark> = emptyList()) {
     val s = m.series
     fun pick(re: Regex) = s.keys.filter { re.matches(it) }.sorted()
     var any = false
@@ -266,7 +276,7 @@ fun MetricsCharts(m: Metrics, macNames: Map<String, String>) {
     val bh = mutableListOf<Series>()
     s["mesh.tx"]?.let { bh += Series("Mesh out", it) }; s["mesh.rx"]?.let { bh += Series("Mesh in", it) }
     s["wired.tx"]?.let { bh += Series("Wired out", it) }; s["wired.rx"]?.let { bh += Series("Wired in", it) }
-    if (bh.isNotEmpty()) { any = true; LineChart("Backhaul and wired", m.start, m.step, bh, ::fmtBps, min = 0.0) }
+    if (bh.isNotEmpty()) { any = true; LineChart("Backhaul and wired", m.start, m.step, bh, ::fmtBps, min = 0.0, marks = marks) }
     if (s["cpu"] != null || s["mem"] != null) {
         any = true
         LineChart("CPU and memory", m.start, m.step,
@@ -277,15 +287,21 @@ fun MetricsCharts(m: Metrics, macNames: Map<String, String>) {
     if (links.isNotEmpty()) {
         any = true
         fun name(mac: String) = macNames[mac] ?: mac
-        LineChart("Mesh link quality (TQ)", m.start, m.step,
-            links.mapNotNull { l -> s["link.$l.tq"]?.let { pts -> Series(name(l), pts.map { v -> v?.let { it / 255 * 100 } }) } },
-            { "${it.roundToInt()}%" }, min = 0.0, max = 100.0, clamp = true)
+        // Only charts with something to draw: BATMAN_V reports no TQ, so a
+        // window entirely under V has no TQ chart rather than an empty one.
+        fun has(list: List<Series>) = list.any { sr -> sr.pts.any { it != null } }
+        // Link quality is what the routing algorithm measures; the current
+        // algorithm's chart comes first, and a window spanning a switch
+        // shows both, each where it has data.
+        val tq = links.mapNotNull { l -> s["link.$l.tq"]?.let { pts -> Series(name(l), pts.map { v -> v?.let { it / 255 * 100 } }) } }
         val tput = links.mapNotNull { l -> s["link.$l.tput"]?.let { Series(name(l), it) } }
-        if (tput.isNotEmpty()) LineChart("Mesh link throughput (BATMAN_V estimate)", m.start, m.step, tput, { "${it.roundToInt()} Mb/s" }, min = 0.0)
-        LineChart("Mesh link signal", m.start, m.step,
-            links.mapNotNull { l -> s["link.$l.signal"]?.let { Series(name(l), it) } }, { "${it.roundToInt()} dBm" })
-        LineChart("Mesh link PHY rate (while carrying traffic)", m.start, m.step,
-            links.mapNotNull { l -> s["link.$l.rate"]?.let { Series(name(l), it) } }, { "${it.roundToInt()} Mb/s" }, min = 0.0)
+        @Composable fun tqChart() { if (has(tq)) LineChart("Mesh link quality: TQ (BATMAN_IV)", m.start, m.step, tq, { "${it.roundToInt()}%" }, min = 0.0, max = 100.0, clamp = true, marks = marks) }
+        @Composable fun tputChart() { if (has(tput)) LineChart("Mesh link quality: estimated throughput (BATMAN_V)", m.start, m.step, tput, { "${it.roundToInt()} Mb/s" }, min = 0.0, marks = marks) }
+        if (routingV) { tputChart(); tqChart() } else { tqChart(); tputChart() }
+        val sig = links.mapNotNull { l -> s["link.$l.signal"]?.let { Series(name(l), it) } }
+        if (has(sig)) LineChart("Mesh link signal", m.start, m.step, sig, { "${it.roundToInt()} dBm" }, marks = marks)
+        val rate = links.mapNotNull { l -> s["link.$l.rate"]?.let { Series(name(l), it) } }
+        if (has(rate)) LineChart("Mesh link PHY rate (while carrying traffic)", m.start, m.step, rate, { "${it.roundToInt()} Mb/s" }, min = 0.0, marks = marks)
     }
     if (!any) Text("No history yet. Samples are taken every 10 seconds.", modifier = Modifier.padding(8.dp))
 }
@@ -303,3 +319,20 @@ fun linkRateText(rate: Double, idle: Boolean, age: Long): String {
         else -> "idle · $r"
     }
 }
+
+/** A moment marked on a chart: a routing switch. [t] is Unix seconds. */
+data class ChartMark(val t: Long, val short: String, val label: String = short)
+
+/** Routing switches from the event list, for the mesh charts. */
+fun routingMarks(events: List<io.github.jad3675.trellis.net.Event>?): List<ChartMark> =
+    events.orEmpty().filter { it.kind == "routing_changed" || it.kind == "routing_rolled_back" }.mapNotNull { e ->
+        val at = parseInstant(e.at) ?: return@mapNotNull null
+        val d = e.detail.lowercase()
+        val short = when {
+            e.kind == "routing_rolled_back" -> "rolled back"
+            "batman_v" in d -> "to BATMAN_V"
+            "batman_iv" in d -> "to BATMAN_IV"
+            else -> "routing"
+        }
+        ChartMark(at.epochSecond, short, e.detail)
+    }

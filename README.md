@@ -244,7 +244,8 @@ upgrades from 0.9.0 on.
 rollout at a set time, such as 3:00 overnight, up to 7 days ahead. From a
 shell: `trellis upgrade FILE --in 7h` or `--at 2026-12-17T03:00:00-05:00`.
 The Firmware page shows the schedule, a countdown and the primary's own
-clock (with a warning if NTP hasn't confirmed it); **Cancel schedule**
+clock and when NTP last confirmed it (with a warning if it hasn't in the
+last 30 minutes); **Cancel schedule**
 drops it. The schedule is kept in RAM alongside the image, so if the primary
 reboots first, nothing happens. If the clock is more than an hour past the
 set time when the primary checks it (the clock jumped, or the service was
@@ -278,6 +279,8 @@ radios for a few seconds (clients may notice a short pause) and records
 the networks around it and how busy each channel is. With **Include the
 backhaul radio** it scans the mesh radio too, which drops that node's mesh
 links for a few seconds. A survey can also run every night at a set time.
+The nodes have no battery-backed clock, so the nightly survey waits until
+ntpd has confirmed the time; the Firmware page shows when it last did.
 
 **Channel plan.** After a survey Trellis proposes a channel for every
 client radio. It weighs the networks each node hears, the measured busy
@@ -403,7 +406,13 @@ changes the algorithm is watched in the same way too.
 
 Under BATMAN_V there is no TQ (delivery) figure. Mesh links show the
 estimated throughput instead, in the topology, on the node cards, in the
-graphs and over SNMP.
+graphs and over SNMP. **Graphs** shows link quality as the algorithm
+measures it, the current one first: estimated throughput under BATMAN_V,
+TQ under BATMAN_IV. A window that spans a switch shows both, each where it
+has data, with the switch marked on the mesh charts (while the primary
+still has the event; its event list starts over when it restarts).
+
+![Mesh link charts across a switch to BATMAN_V](docs/screenshots/web-graphs-mesh.png)
 
 ## Speed tests
 
@@ -616,7 +625,7 @@ mock API data in a headless browser.
 | ![Graphs](docs/screenshots/app-graphs.png) | ![Scheduled firmware rollout](docs/screenshots/app-firmware-scheduled.png) | ![Diagnostics](docs/screenshots/app-diagnostics.png) | ![More](docs/screenshots/app-more.png) |
 | ![Alerts](docs/screenshots/app-alerts.png) | ![Configuration history](docs/screenshots/app-history.png) | ![Restore preview](docs/screenshots/app-restore.png) | ![Firmware slots](docs/screenshots/app-slots.png) |
 | ![Mesh speed](docs/screenshots/app-mesh-speed.png) | ![Device history](docs/screenshots/app-device-history.png) | ![Recently seen](docs/screenshots/app-recently-seen.png) | ![Mesh routing](docs/screenshots/app-routing.png) |
-| ![Tools: trace](docs/screenshots/app-tools-trace.png) | ![Tools: ping, dark](docs/screenshots/app-tools-ping-dark.png) | | |
+| ![Tools: trace](docs/screenshots/app-tools-trace.png) | ![Tools: ping, dark](docs/screenshots/app-tools-ping-dark.png) | ![Mesh charts across a routing switch](docs/screenshots/app-mesh-charts.png) | |
 
 ## License
 

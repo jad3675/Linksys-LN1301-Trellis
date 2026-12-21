@@ -532,7 +532,7 @@ func (a *Agent) surveyStepLocked(now time.Time, statuses map[string]*platform.St
 	w := &a.wf
 	c := a.st.Cluster
 	// Nightly start.
-	if at := c.Wifi.SurveyAt; at != "" && !c.Wifi.HandsOff && w.survey == nil && a.sys.ClockSynced() {
+	if at := c.Wifi.SurveyAt; at != "" && !c.Wifi.HandsOff && w.survey == nil && a.sys.Clock().Synced {
 		loc := c.Wifi.Location()
 		local := now.In(loc)
 		hh, _ := strconv.Atoi(at[:2])

@@ -47,7 +47,7 @@ func (sys) FirmwareCheck(string) (*platform.FirmwareInfo, error) {
 	return &platform.FirmwareInfo{Valid: true, Trellis: "9.9.9-r1"}, nil
 }
 func (sys) Flash(string) error                                   { return nil }
-func (sys) ClockSynced() bool                                    { return true }
+func (sys) Clock() platform.ClockState                           { return platform.ClockState{Synced: true, At: time.Now()} }
 func (sys) SetNeighbors(string, []platform.NREntry) error        { return nil }
 func (sys) BSSTransition(string, string, []string) error         { return nil }
 func (sys) BeaconRequest(string, string, int, int, string) error { return nil }

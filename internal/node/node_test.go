@@ -85,6 +85,8 @@ type fakeSys struct {
 	slot     int
 	env      map[string]string
 	confirms int
+
+	unsynced bool // ntpd has not vouched for the clock
 }
 
 func (f *fakeSys) wcall(format string, a ...any) error {
@@ -185,7 +187,14 @@ func (f *fakeSys) FirmwareCheck(path string) (*platform.FirmwareInfo, error) {
 	return fi, nil
 }
 
-func (f *fakeSys) ClockSynced() bool { return true }
+func (f *fakeSys) Clock() platform.ClockState {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.unsynced {
+		return platform.ClockState{}
+	}
+	return platform.ClockState{Synced: true, Stratum: 2, Event: "periodic", At: time.Now().Add(-time.Minute)}
+}
 
 func (f *fakeSys) Diag(context.Context) []platform.DiagFile {
 	return []platform.DiagFile{{Name: "logs/logread.txt", Data: []byte("fake log\n")}}

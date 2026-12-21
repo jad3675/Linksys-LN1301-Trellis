@@ -25,6 +25,8 @@ data class Backhaul(
     val key: String = "",
     val channel: Int = 149,
     val width: Int = 80,
+    /** "" (BATMAN_IV) or "batman_v". */
+    val routing: String = "",
 )
 
 @Serializable
@@ -438,6 +440,8 @@ data class UpgradeStatus(
     /** The primary's clock, and whether NTP has confirmed it. */
     val now: String = "",
     @SerialName("clock_synced") val clockSynced: Boolean = true,
+    /** When ntpd last reported on the clock; empty if it has not since boot. */
+    @SerialName("clock_checked_at") val clockCheckedAt: String = "",
 )
 
 @Serializable

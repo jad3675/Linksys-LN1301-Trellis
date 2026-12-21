@@ -291,7 +291,14 @@ private fun ClockNote(f: UpgradeStatus) {
     val text = buildString {
         append("This node's clock: ").append(node.atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("HH:mm")))
         if (skew > 120) append(", ${fmtDur(skew)} off from this phone")
-        if (!f.clockSynced) append("; not yet confirmed by NTP")
+        val checked = parseInstant(f.clockCheckedAt)
+        when {
+            f.clockSynced && checked != null ->
+                append(", confirmed by NTP ${fmtDur(maxOf(0L, java.time.Duration.between(checked, node).seconds))} ago")
+            checked != null ->
+                append("; NTP has not confirmed it since ${checked.atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("HH:mm"))}, so scheduled surveys wait")
+            !f.clockSynced -> append("; not yet confirmed by NTP, so scheduled surveys wait")
+        }
         append('.')
     }
     Text(text, style = MaterialTheme.typography.bodySmall, color = if (skew > 120 || !f.clockSynced) Warn else MaterialTheme.colorScheme.onSurfaceVariant)

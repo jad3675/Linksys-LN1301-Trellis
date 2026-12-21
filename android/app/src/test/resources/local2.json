@@ -6,7 +6,7 @@
  "version": 14,
  "primary": "f803b6da0499eb2aeb11f6e89a0cf376",
  "primary_name": "office",
- "primary_url": "https://192.168.1.58/",
+ "primary_url": "https://10.9.0.58/",
  "report": {
   "role": "member",
   "applied_version": 14,
@@ -23,7 +23,7 @@
    "mem_total": 536870912,
    "mem_avail": 346030080,
    "ipv4": [
-    "192.168.1.66"
+    "10.9.0.66"
    ],
    "wired": [
     "lan2"
@@ -76,7 +76,7 @@
      "rx_bps": 0,
      "connected": 7100,
      "inactive": 0,
-     "ip": "192.168.1.53",
+     "ip": "10.9.0.53",
      "hostname": "pihole",
      "wired": true,
      "speed": 100

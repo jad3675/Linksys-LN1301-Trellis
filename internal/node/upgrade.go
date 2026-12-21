@@ -140,6 +140,9 @@ type UpgradeStatus struct {
 	// next to a schedule, and warn when NTP has not set it.
 	Now         time.Time `json:"now"`
 	ClockSynced bool      `json:"clock_synced"`
+	// ClockCheckedAt is when ntpd last reported on the clock; nil if it
+	// has not since boot.
+	ClockCheckedAt *time.Time `json:"clock_checked_at,omitempty"`
 }
 
 type fwState struct {
@@ -256,7 +259,11 @@ func (a *Agent) UpgradeStatus() UpgradeStatus {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	us := UpgradeStatus{Image: a.fw.image, Running: a.fw.running, Cancelled: a.fw.cancelled, Started: a.fw.started, Nodes: []NodeUpgrade{}, Self: a.id.ID,
-		Now: time.Now().UTC().Round(time.Second), ClockSynced: a.sys.ClockSynced()}
+		Now: time.Now().UTC().Round(time.Second)}
+	if c := a.sys.Clock(); !c.At.IsZero() {
+		at := c.At.UTC()
+		us.ClockSynced, us.ClockCheckedAt = c.Synced, &at
+	}
 	if !a.fw.schedAt.IsZero() {
 		at := a.fw.schedAt
 		us.ScheduledAt, us.ScheduledSelf = &at, a.fw.schedSelf

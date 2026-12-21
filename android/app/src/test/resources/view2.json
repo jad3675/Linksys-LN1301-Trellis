@@ -58,7 +58,7 @@
    "user": "zabbix",
    "v2c": true,
    "sources": [
-    "192.168.1.10"
+    "10.9.0.10"
    ],
    "traps": [
     {
@@ -96,7 +96,7 @@
      "mem_total": 536870912,
      "mem_avail": 314572800,
      "ipv4": [
-      "192.168.1.58"
+      "10.9.0.58"
      ],
      "wired": [
       "wan",
@@ -140,7 +140,7 @@
        "rx_bps": 1100000,
        "connected": 5400,
        "inactive": 0,
-       "ip": "192.168.1.45",
+       "ip": "10.9.0.45",
        "hostname": "johns-pixel"
       },
       {
@@ -157,7 +157,7 @@
        "rx_bps": 3400000,
        "connected": 14400,
        "inactive": 0,
-       "ip": "192.168.1.61",
+       "ip": "10.9.0.61",
        "hostname": "MacBook-Pro"
       },
       {
@@ -174,7 +174,7 @@
        "rx_bps": 2200,
        "connected": 86000,
        "inactive": 0,
-       "ip": "192.168.1.80",
+       "ip": "10.9.0.80",
        "hostname": "ecobee"
       },
       {
@@ -186,7 +186,7 @@
        "rx_bps": 0,
        "connected": 250000,
        "inactive": 0,
-       "ip": "192.168.1.20",
+       "ip": "10.9.0.20",
        "hostname": "synology-nas",
        "wired": true,
        "speed": 1000
@@ -200,7 +200,7 @@
        "rx_bps": 0,
        "connected": 90000,
        "inactive": 10800000,
-       "ip": "192.168.1.31",
+       "ip": "10.9.0.31",
        "hostname": "brother-printer",
        "wired": true,
        "speed": 1000,
@@ -293,7 +293,7 @@
      "mem_total": 536870912,
      "mem_avail": 346030080,
      "ipv4": [
-      "192.168.1.66"
+      "10.9.0.66"
      ],
      "wired": [
       "lan2"
@@ -346,7 +346,7 @@
        "rx_bps": 0,
        "connected": 7100,
        "inactive": 0,
-       "ip": "192.168.1.53",
+       "ip": "10.9.0.53",
        "hostname": "pihole",
        "wired": true,
        "speed": 100
@@ -416,7 +416,7 @@
      "mem_total": 536870912,
      "mem_avail": 356515840,
      "ipv4": [
-      "192.168.1.67"
+      "10.9.0.67"
      ],
      "mesh_macs": [
       "02:00:00:bb:03:10"

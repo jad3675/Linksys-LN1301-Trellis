@@ -552,9 +552,24 @@ the wall clock every 15 s rather than arming a countdown, so a clock that
 NTP corrects after scheduling still fires at the intended time. A rollout
 more than an hour late is dropped with an `upgrade_unscheduled` event. The
 board has no RTC; scheduling is refused while the clock reads earlier than
-the release, and the Firmware page shows the primary's clock and whether
-the kernel reports it synchronised (`adjtimex`, `STA_UNSYNC`). The image
+the release, and the Firmware page shows the primary's clock and when ntpd
+last confirmed it. The image
 can't be replaced or discarded while a rollout is scheduled.
+
+### Clock
+
+Whether the clock is synchronised comes from ntpd, not the kernel.
+OpenWrt's ntpd (BusyBox) disciplines the clock through `adjtimex` but
+never sets the kernel's error estimate (`ADJ_MAXERROR`), and the kernel
+sets `STA_UNSYNC` again every second once that estimate exceeds its limit,
+which it does from boot; the flag is always set however well ntpd is
+doing. Instead ntpd's event script (`-S /usr/sbin/ntpd-hotplug`) reaches
+`/etc/hotplug.d/ntp/50-trellis`, which writes `/var/run/trellis-ntp`: the
+event (`step`, `stratum`, `periodic` about every 11 minutes, `unsync`),
+ntpd's stratum and the uptime it happened at (uptime, because a step
+moves the wall clock). The clock counts as synchronised after a step, or
+while the last event has a stratum below 16, for 30 minutes after that
+event. The nightly survey waits for it; the Firmware page shows it.
 
 A plain OpenWrt image for the board passes `sysupgrade -T`, and a node
 flashed with it leaves the network. So the build marks its images:

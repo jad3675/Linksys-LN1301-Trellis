@@ -103,7 +103,7 @@ Station 11:22:33:44:55:66 (on phy0-ap0)
 	if len(s) != 2 {
 		t.Fatalf("got %d", len(s))
 	}
-	a, b := s[1], s[0]
+	a, b := s[0], s[1] // sorted by address
 	if a.MAC != "02:00:00:aa:01:16" || a.Signal != -69 || a.TxRate != 864.6 || a.RxRate != 720.6 || a.RxBytes != 1000 || a.TxBytes != 2000 || a.Connected != 3600 || a.Inactive != 20 || !a.Authorized {
 		t.Fatalf("a: %+v", a)
 	}

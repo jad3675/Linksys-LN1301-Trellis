@@ -331,7 +331,7 @@ fun GraphsTab(view: DashboardView, state: UiState, vm: AppViewModel) {
         when {
             state.metricsKey != "$node|${state.graphRange}" -> Text("Loading…")
             state.metricsError != null -> Text(state.metricsError, color = Bad)
-            m != null -> MetricsCharts(m, macNames)
+            m != null -> MetricsCharts(m, macNames, view.cluster.backhaul.routing == "batman_v", routingMarks(state.events))
         }
         Text("Each node keeps its history in memory; it starts over when the node restarts.", style = MaterialTheme.typography.bodySmall)
     }

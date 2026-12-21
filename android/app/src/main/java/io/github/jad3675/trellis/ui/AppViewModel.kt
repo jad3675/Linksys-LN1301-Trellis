@@ -229,6 +229,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 val st = _state.value
                 val node = st.graphNode.ifBlank { (st.screen as? Screen.Primary)?.view?.self.orEmpty() }
                 val key = "$node|${st.graphRange}"
+                // Events too, for the routing switches marked on the mesh charts.
+                runCatching { a.events() }.onSuccess { e -> _state.update { it.copy(events = e) } }
                 try {
                     val m = a.metrics(node, st.graphRange)
                     _state.update { it.copy(metrics = m, metricsKey = key, metricsError = null, graphNode = node) }

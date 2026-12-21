@@ -124,7 +124,7 @@ dual-band devices the mesh shares the 5 GHz radio with clients.
 ## Quick start
 
 1. Build the image (`scripts/build-image.sh`) or download it from the
-   releases page. You need `openwrt-25.12.6-trellis-qualcommax-ipq807x-linksys_mx4300-squashfs-factory.bin`.
+   releases page. You need `openwrt-25.12.7-trellis-qualcommax-ipq807x-linksys_mx4300-squashfs-factory.bin`.
 2. Flash every node. See [docs/FLASHING.md](docs/FLASHING.md).
 3. Plug the first node into your LAN. It gets an address from your router
    (look for hostname `trellis-xxxxxxxx` in the DHCP leases). Browse to
@@ -587,7 +587,7 @@ go test ./...                     # unit and multi-node integration tests
 scripts/build-image.sh            # SDK + ImageBuilder in ~/.cache/trellis-build, output in dist/
 ```
 
-The build downloads the OpenWrt 25.12.6 SDK and ImageBuilder (checked
+The build downloads the OpenWrt 25.12.7 SDK and ImageBuilder (checked
 against the release's sha256sums), builds the `trellis` package with the
 SDK's Go toolchain, then builds factory and sysupgrade images with these
 changes from stock: `trellis`, `kmod-batman-adv`, `batctl-default`, the

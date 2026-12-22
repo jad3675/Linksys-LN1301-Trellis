@@ -655,6 +655,9 @@ function wifiTab() {
 
 // ------------------------------------------------------------------ settings
 
+// 802.11b compatibility choices for the 2.4 GHz radios ('' is the default).
+const LEGACY_2G = [['', 'On: 5.5 and 11 Mbps (default)'], ['full', 'On: all rates, beacons at 1 Mbps'], ['off', 'Off: OFDM only']];
+
 function settingsTab() {
   const c = state.view.cluster;
   const mark = () => { state.dirty = true; };
@@ -666,6 +669,7 @@ function settingsTab() {
     roaming: h('input', { type: 'checkbox', checked: c.roaming, onchange: mark }),
     ch2: inp(c.radios.channel_2g), w2: sel(c.radios.width_2g, [20, 40]),
     ch5: inp(c.radios.channel_5g), w5: sel(c.radios.width_5g, [20, 40, 80, 160]),
+    b11: h('select', { onchange: mark }, ...LEGACY_2G.map(([v, label]) => h('option', { value: v, selected: (c.radios.legacy_2g || '') === v }, label))),
     bch: inp(String(c.backhaul.channel)), bw: sel(c.backhaul.width, [20, 40, 80, 160]),
     rotate: h('input', { type: 'checkbox', onchange: mark }),
     keys: h('textarea', { oninput: mark }, (c.ssh_keys || []).join('\n')),
@@ -681,7 +685,10 @@ function settingsTab() {
       h('h3', {}, 'Client radios (defaults; nodes can override)'),
       h('div', { class: 'row' },
         h('div', {}, h('label', {}, '2.4 GHz channel'), f.ch2), h('div', {}, h('label', {}, '2.4 GHz width'), f.w2),
-        h('div', {}, h('label', {}, '5 GHz channel'), f.ch5), h('div', {}, h('label', {}, '5 GHz width'), f.w5))),
+        h('div', {}, h('label', {}, '5 GHz channel'), f.ch5), h('div', {}, h('label', {}, '5 GHz width'), f.w5)),
+      h('div', { class: 'row' }, h('div', {}, h('label', {}, '802.11b compatibility (2.4 GHz)'), f.b11)),
+      h('p', { class: 'muted small' }, 'Some devices only listen for 802.11b beacons and cannot see the network without them: pet trackers that detect home by Wi-Fi (Tractive, for one) and some older IoT gadgets. ' +
+        '5.5 and 11 Mbps makes the network visible to them at little cost. 1 Mbps reaches a little farther, but every beacon then takes about six times the airtime. Off is OpenWrt\'s default: OFDM rates only.')),
     h('div', { class: 'panel' },
       h('h3', {}, 'Mesh backhaul'),
       h('p', { class: 'muted small' }, 'All nodes must share this channel. Changing it is staged (members first, primary last) but still causes a short outage for mesh-only nodes. Prefer channels 149 to 165 in the US: no radar detection, full power.'),
@@ -700,7 +707,7 @@ function settingsTab() {
           err.textContent = '';
           const body = {
             name: f.name.value, country: f.country.value, roaming: f.roaming.checked,
-            radios: { channel_2g: f.ch2.value.trim(), channel_5g: f.ch5.value.trim(), width_2g: +f.w2.value, width_5g: +f.w5.value },
+            radios: { channel_2g: f.ch2.value.trim(), channel_5g: f.ch5.value.trim(), width_2g: +f.w2.value, width_5g: +f.w5.value, legacy_2g: f.b11.value },
             backhaul: { channel: parseInt(f.bch.value, 10), width: +f.bw.value, rotate_key: f.rotate.checked },
             ssh_keys: f.keys.value.split('\n'),
           };

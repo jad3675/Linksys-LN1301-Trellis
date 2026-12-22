@@ -320,6 +320,7 @@ def main():
     save("toolstrace.png", "web-tools-trace.png", (0, 0, 1180, 900))
     save("toolsping.png", "web-tools-ping.png", (0, 0, 1180, 760))
     save("settings.png", "web-history.png", (0, max(0, hs - 760), 1180, hs))
+    save("settings.png", "web-settings.png", (0, 0, 1180, 760))
     for f in TMP.iterdir():
         f.unlink()
     TMP.rmdir()

@@ -35,6 +35,8 @@ data class RadioDefaults(
     @SerialName("channel_5g") val channel5g: String = "auto",
     @SerialName("width_2g") val width2g: Int = 20,
     @SerialName("width_5g") val width5g: Int = 80,
+    /** 802.11b on 2.4 GHz: "" (5.5/11 Mbps, the default), "full" or "off". */
+    @SerialName("legacy_2g") val legacy2g: String = "",
 )
 
 @Serializable

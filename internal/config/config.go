@@ -102,7 +102,26 @@ type RadioDefaults struct {
 	Channel5G string `json:"channel_5g"`
 	Width2G   int    `json:"width_2g"`
 	Width5G   int    `json:"width_5g"`
+	// Legacy2G is which 802.11b rates the 2.4 GHz radios offer. Some
+	// devices only listen for 802.11b (DSSS/CCK) beacons: Tractive's pet
+	// trackers, for one, look for the home network that way. Empty is
+	// Legacy11bCCK.
+	Legacy2G string `json:"legacy_2g,omitempty"`
 }
+
+// 802.11b compatibility on 2.4 GHz.
+const (
+	// Legacy11bCCK offers 5.5 and 11 Mbps and sends beacons at 5.5:
+	// visible to 802.11b-only receivers at about a sixth of the airtime
+	// of 1 Mbps beacons. The default.
+	Legacy11bCCK = ""
+	// Legacy11bFull offers every 802.11b rate; beacons go at 1 Mbps, the
+	// longest reach and the most airtime.
+	Legacy11bFull = "full"
+	// Legacy11bOff offers OFDM rates only (OpenWrt's default); beacons go
+	// at 6 Mbps and 802.11b-only devices cannot see the network.
+	Legacy11bOff = "off"
+)
 
 // Node is a roster entry. ID is the hash of the node's public key; it is the
 // only identity that matters for authentication.
@@ -407,6 +426,11 @@ func (c *Cluster) Validate() error {
 	}
 	if err := validWidth(Band5G, c.Radios.Width5G); err != nil {
 		add("5 GHz default: %v", err)
+	}
+	switch c.Radios.Legacy2G {
+	case Legacy11bCCK, Legacy11bFull, Legacy11bOff:
+	default:
+		add("802.11b compatibility must be %q, %q or empty", Legacy11bFull, Legacy11bOff)
 	}
 
 	// SSIDs.

@@ -448,3 +448,46 @@ func TestRoutingAlgo(t *testing.T) {
 	mustHave(t, render("", config.RoutingV), "set network.bat0.routing_algo='BATMAN_V'")
 	mustHave(t, render(config.RoutingV, config.RoutingIV), "set network.bat0.routing_algo='BATMAN_IV'")
 }
+
+// 802.11b compatibility: 2.4 GHz radios get the rates the setting picks
+// (5.5/11 Mbps CCK by default, for devices that only see 802.11b beacons);
+// 5 GHz radios never offer 802.11b rates.
+func TestLegacyRates(t *testing.T) {
+	render := func(mode string) string {
+		in := input(t)
+		in.Cluster = doc(t)
+		in.Cluster.Radios.Legacy2G = mode
+		in.SelfID = self
+		in.Hostname = "office"
+		out, err := Render(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out.Script
+	}
+	for _, c := range []struct{ mode, legacy, density string }{
+		{config.Legacy11bCCK, "1", "1"},
+		{config.Legacy11bFull, "1", "0"},
+		{config.Legacy11bOff, "0", "0"},
+	} {
+		s := render(c.mode)
+		mustHave(t, s, "set wireless.radio1.legacy_rates='"+c.legacy+"'", "set wireless.radio1.cell_density='"+c.density+"'")
+		for _, r := range []string{"radio0", "radio2"} {
+			mustHave(t, s, "set wireless."+r+".legacy_rates='0'", "set wireless."+r+".cell_density='0'")
+		}
+	}
+	// A node not yet in a cluster uses the default too.
+	sin := input(t)
+	sin.Seeking = true
+	sin.Hostname = "trellis-01234567"
+	seek, err := Render(sin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustHave(t, seek.Script, "set wireless.radio1.legacy_rates='1'", "set wireless.radio1.cell_density='1'")
+	bad := doc(t)
+	bad.Radios.Legacy2G = "1mbps"
+	if err := bad.Validate(); err == nil {
+		t.Fatal("unknown 802.11b mode accepted")
+	}
+}

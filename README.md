@@ -328,6 +328,24 @@ turns it off there while keeping 802.11k/v. A device that keeps dropping
 and reconnecting raises an insight, which points at this switch when the
 device doesn't use 802.11r on a network that offers it.
 
+**802.11b compatibility.** Some devices only listen for 802.11b beacons on
+2.4 GHz and can't see a network that doesn't send them: pet trackers that
+detect home by Wi-Fi (Tractive's Power Saving Zone, for one) and some
+older IoT gadgets. OpenWrt's default offers OFDM rates only, with beacons
+at 6 Mbps, which such a device cannot decode. **Settings → Client radios →
+802.11b compatibility** chooses:
+
+| Setting | 2.4 GHz rates | Beacons |
+|---|---|---|
+| On: 5.5 and 11 Mbps (default) | 5.5 and 11 Mbps CCK plus all OFDM rates | 5.5 Mbps |
+| On: all rates | 1 to 54 Mbps | 1 Mbps: the longest reach, about six times the airtime per beacon |
+| Off | OFDM only (6 to 54 Mbps) | 6 Mbps |
+
+5 GHz has no 802.11b and is unaffected. Clients that support OFDM keep
+using it whatever the setting; only beacons and the lowest rates change.
+
+![Settings: client radios and 802.11b compatibility](docs/screenshots/web-settings.png)
+
 **Client steering (802.11v).** Some clients stay connected to a distant node
 at a poor signal when a closer one is available. Trellis flags these as
 **sticky** and can ask them to move:

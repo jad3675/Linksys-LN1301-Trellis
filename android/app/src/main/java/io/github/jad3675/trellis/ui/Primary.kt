@@ -424,6 +424,7 @@ private fun SettingsTab(view: DashboardView, vm: AppViewModel, history: List<io.
     var w2 by remember(c.version) { mutableStateOf(c.radios.width2g.toString()) }
     var ch5 by remember(c.version) { mutableStateOf(c.radios.channel5g) }
     var w5 by remember(c.version) { mutableStateOf(c.radios.width5g.toString()) }
+    var b11 by remember(c.version) { mutableStateOf(c.radios.legacy2g) }
     var bch by remember(c.version) { mutableStateOf(c.backhaul.channel.toString()) }
     var bw by remember(c.version) { mutableStateOf(c.backhaul.width.toString()) }
     var rotate by remember(c.version) { mutableStateOf(false) }
@@ -431,10 +432,11 @@ private fun SettingsTab(view: DashboardView, vm: AppViewModel, history: List<io.
     var confirmBackhaul by remember { mutableStateOf(false) }
     val widths2 = listOf("20" to "20 MHz", "40" to "40 MHz")
     val widths5 = listOf("20" to "20 MHz", "40" to "40 MHz", "80" to "80 MHz", "160" to "160 MHz")
+    val legacy2g = listOf("" to "On: 5.5 and 11 Mbps (default)", "full" to "On: all rates, beacons at 1 Mbps", "off" to "Off: OFDM only")
 
     fun request() = SettingsRequest(
         name = name.trim(), country = country.trim().uppercase(), roaming = roaming,
-        radios = RadioDefaults(ch2.trim(), ch5.trim(), w2.toInt(), w5.toInt()),
+        radios = RadioDefaults(ch2.trim(), ch5.trim(), w2.toInt(), w5.toInt(), b11),
         backhaul = BackhaulSettings(bch.trim().toIntOrNull() ?: 0, bw.toInt(), rotate),
         sshKeys = keys.lines().map { it.trim() }.filter { it.isNotEmpty() },
     )
@@ -457,6 +459,13 @@ private fun SettingsTab(view: DashboardView, vm: AppViewModel, history: List<io.
                 Field("5 GHz channel", ch5, { ch5 = it }, modifier = Modifier.weight(1f))
                 Picker("Width", w5, widths5, { w5 = it }, modifier = Modifier.weight(1f))
             }
+            Picker("802.11b compatibility (2.4 GHz)", b11, legacy2g, { b11 = it }, modifier = Modifier.fillMaxWidth())
+            Text(
+                "Some devices only see 802.11b beacons: pet trackers that detect home by Wi-Fi (Tractive, for one) and some " +
+                    "older IoT gadgets. 5.5 and 11 Mbps makes the network visible to them at little cost; 1 Mbps reaches a little " +
+                    "farther but each beacon takes about six times the airtime.",
+                style = MaterialTheme.typography.bodySmall,
+            )
         }
         Section("Mesh backhaul") {
             Text(

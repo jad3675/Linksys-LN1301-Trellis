@@ -468,7 +468,19 @@ func (r *renderer) wireless(plan *radioPlan) error {
 			continue
 		}
 		b.SetBool("wireless", sec, "disabled", false)
-		b.Set("wireless", sec, "cell_density", "0")
+		// Rates: on 2.4 GHz, the 802.11b compatibility setting picks them
+		// through OpenWrt's legacy_rates and cell_density (see
+		// legacyRates); 5 GHz has no 802.11b and keeps the defaults.
+		legacy, density := "0", "0"
+		if rd.Band == config.Band2G {
+			mode := config.Legacy11bCCK // seeking: no cluster yet, the default
+			if in.Cluster != nil {
+				mode = in.Cluster.Radios.Legacy2G
+			}
+			legacy, density = legacyRates(mode)
+		}
+		b.Set("wireless", sec, "legacy_rates", legacy)
+		b.Set("wireless", sec, "cell_density", density)
 		if in.Seeking {
 			b.Set("wireless", sec, "channel", "auto")
 			b.Set("wireless", sec, "htmode", htmode(rd, 20))
@@ -596,4 +608,19 @@ func (r *renderer) system() {
 			b.Set("dropbear", s.Name, "RootPasswordAuth", "off")
 		}
 	}
+}
+
+// legacyRates maps the 802.11b compatibility setting to OpenWrt's radio
+// options. With legacy_rates off, OpenWrt offers only OFDM rates on 2.4
+// GHz and beacons at 6 Mbps. With it on, cell_density 0 leaves hostapd's
+// default rate list (1 to 54 Mbps, beacons at 1), and cell_density 1
+// offers 5.5 and 11 Mbps CCK plus OFDM, with 5.5 and 11 as basic rates.
+func legacyRates(mode string) (legacy, density string) {
+	switch mode {
+	case config.Legacy11bOff:
+		return "0", "0"
+	case config.Legacy11bFull:
+		return "1", "0"
+	}
+	return "1", "1"
 }

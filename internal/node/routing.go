@@ -256,7 +256,7 @@ func (a *Agent) routingHealStep(now time.Time, st *platform.Status) {
 	if next != doc {
 		h.override = next
 	}
-	a.logf("routing self-heal: %d mesh peer(s) but no batman neighbours, and no contact with the primary for %s; trying %s",
+	a.warnf("routing self-heal: %d mesh peer(s) but no batman neighbours, and no contact with the primary for %s; trying %s",
 		st.MeshPeers, now.Sub(since).Round(time.Second), algoName(next))
 	a.kickReconcile()
 }

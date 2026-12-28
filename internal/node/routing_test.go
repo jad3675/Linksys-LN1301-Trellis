@@ -215,7 +215,7 @@ func TestRoutingSelfHeal(t *testing.T) {
 
 // No peers at all, or batman neighbours present, is not a routing mismatch.
 func TestRoutingHealOnlyOnMismatch(t *testing.T) {
-	a := &Agent{t: routingTimings(), logf: func(string, ...any) {}, kick: make(chan struct{}, 1)}
+	a := &Agent{t: routingTimings(), logf: func(string, ...any) {}, warnf: func(string, ...any) {}, kick: make(chan struct{}, 1)}
 	doc := &config.Cluster{}
 	a.st = &State{Role: RoleMember, Cluster: doc}
 	now := time.Now()

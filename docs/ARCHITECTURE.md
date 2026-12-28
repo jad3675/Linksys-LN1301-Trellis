@@ -212,7 +212,10 @@ Every estimate of another node is a difference measured one way, added to
 the client's signal as its current node hears it. From a beacon report:
 the client's reading of the other node minus its reading of this one, so
 the engine asks for this node's channel too and uses a report only when it
-covers both. From probes: the other node hearing the client against this
+covers both. The request uses the least intrusive measurement the client
+advertises (passive, active, then beacon table), since hostapd refuses one
+it doesn't. A client that never answers is asked after 1, 2, 4... minutes,
+up to an hour; any report resets that. From probes: the other node hearing the client against this
 node hearing it. Comparing what a client hears of another node with what
 this node hears of the client would favour every other node by the
 difference in transmit power (several dB between a node and a phone).
@@ -505,7 +508,7 @@ The primary evaluates health every 10 seconds and records events:
 | Event | When |
 |---|---|
 | `node_down` / `node_up` | a member stops or resumes reporting (90 s) |
-| `backhaul_degraded` / `_recovered` | a node pair's worse direction, judged on the median of its readings over 90 s, stays below the TQ or signal threshold for 90 s, or clears it by 10/255 TQ and 3 dB for 90 s (between the two, the link keeps its state). Only for links some route has used in the last 10 minutes (the neighbour is the next hop of one of the node's best routes, worked out on the primary from the reported routes so nodes before 0.10.2 count too; nodes that report no routes count as using all their links); a link nothing routes over counts as recovered |
+| `backhaul_degraded` / `_recovered` | a node pair's worse direction, judged on the median of its readings over 90 s, stays below the TQ or signal threshold for 90 s, or clears it by 10/255 TQ and 3 dB for 90 s (between the two, the link keeps its state). Only for links some route has used steadily in the last 10 minutes: in most of the readings over a 90 s window, because batman-adv moves a route to a worse next hop for a moment when it misses several announcements in a row from the best one (the neighbour is the next hop of one of the node's best routes, worked out on the primary from the reported routes so nodes before 0.10.2 count too; nodes that report no routes count as using all their links); a link nothing routes over counts as recovered |
 | `node_joined`, `node_removed`, `primary_changed` | roster and role changes |
 | `survey_done`, `channel_plan_applied`, `backhaul_channel_changed` | radio management |
 | `radar_detected` | a DFS radio was moved off its channel |

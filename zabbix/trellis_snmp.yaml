@@ -752,14 +752,14 @@ zabbix_export:
           value: '{#PEERNAME}'
         trigger_prototypes:
         - uuid: c2c7d196118a47119686751c17a7803c
-          expression: max(/Trellis mesh node by SNMP/trellis.link.tq[{#SNMPINDEX}],5m)*2.55<{$TRELLIS.MESH.TQ.MIN} and last(/Trellis mesh node by SNMP/trellis.link.routed[{#SNMPINDEX}])=1
+          expression: max(/Trellis mesh node by SNMP/trellis.link.tq[{#SNMPINDEX}],5m)*2.55<{$TRELLIS.MESH.TQ.MIN} and max(/Trellis mesh node by SNMP/trellis.link.routed[{#SNMPINDEX}],5m)=1
           recovery_mode: RECOVERY_EXPRESSION
-          recovery_expression: min(/Trellis mesh node by SNMP/trellis.link.tq[{#SNMPINDEX}],5m)*2.55>={$TRELLIS.MESH.TQ.MIN}+10 or last(/Trellis mesh node by SNMP/trellis.link.routed[{#SNMPINDEX}])=2
+          recovery_expression: min(/Trellis mesh node by SNMP/trellis.link.tq[{#SNMPINDEX}],5m)*2.55>={$TRELLIS.MESH.TQ.MIN}+10 or min(/Trellis mesh node by SNMP/trellis.link.routed[{#SNMPINDEX}],5m)=2
           name: 'Trellis: Mesh link to {#PEERNAME} is degraded'
           event_name: 'Trellis: Mesh link to {#PEERNAME} is degraded (quality below {$TRELLIS.MESH.TQ.MIN}/255 for 5m)'
           opdata: 'Quality: {ITEM.LASTVALUE1}'
           priority: WARNING
-          description: Packet loss on the mesh hop is high. Move the nodes closer or remove obstacles. Only while this node routes over the link. Recovers once quality stays 10/255 above the threshold for 5 minutes (so a link sitting on the threshold does not flap) or no route uses the link any more. BATMAN_IV only.
+          description: Packet loss on the mesh hop is high. Move the nodes closer or remove obstacles. Only while this node has routed over the link for 5 minutes. Recovers once quality stays 10/255 above the threshold for 5 minutes (so a link sitting on the threshold does not flap) or no route has used the link for 5 minutes. BATMAN_IV only.
           tags:
           - tag: scope
             value: performance
@@ -801,10 +801,10 @@ zabbix_export:
           value: '{#PEERNAME}'
         trigger_prototypes:
         - uuid: a5feb597c4ef45ea8d7a8796ef871716
-          expression: max(/Trellis mesh node by SNMP/trellis.link.signal[{#SNMPINDEX}],5m)<{$TRELLIS.MESH.SIGNAL.MIN} and last(/Trellis mesh node by SNMP/trellis.link.routed[{#SNMPINDEX}])=1
+          expression: max(/Trellis mesh node by SNMP/trellis.link.signal[{#SNMPINDEX}],5m)<{$TRELLIS.MESH.SIGNAL.MIN} and max(/Trellis mesh node by SNMP/trellis.link.routed[{#SNMPINDEX}],5m)=1
           recovery_mode: RECOVERY_EXPRESSION
-          recovery_expression: min(/Trellis mesh node by SNMP/trellis.link.signal[{#SNMPINDEX}],5m)>={$TRELLIS.MESH.SIGNAL.MIN}+3 or last(/Trellis mesh node by SNMP/trellis.link.routed[{#SNMPINDEX}])=2
-          description: 'Only while this node routes over the link: a weak link the mesh routes around hurts nobody. Recovers once the signal stays 3 dB above the threshold for 5 minutes (so a link sitting on the threshold does not flap) or no route uses the link any more.'
+          recovery_expression: min(/Trellis mesh node by SNMP/trellis.link.signal[{#SNMPINDEX}],5m)>={$TRELLIS.MESH.SIGNAL.MIN}+3 or min(/Trellis mesh node by SNMP/trellis.link.routed[{#SNMPINDEX}],5m)=2
+          description: 'Only while this node has routed over the link for 5 minutes: a weak link the mesh routes around hurts nobody. Recovers once the signal stays 3 dB above the threshold for 5 minutes (so a link sitting on the threshold does not flap) or no route has used the link for 5 minutes.'
           name: 'Trellis: Mesh link to {#PEERNAME} has weak signal'
           event_name: 'Trellis: Mesh link to {#PEERNAME} has weak signal (below {$TRELLIS.MESH.SIGNAL.MIN} dBm for 5m)'
           opdata: 'Signal: {ITEM.LASTVALUE1}'
@@ -829,9 +829,6 @@ zabbix_export:
           - '0'
           error_handler: CUSTOM_VALUE
           error_handler_params: '1'
-        - type: DISCARD_UNCHANGED_HEARTBEAT
-          parameters:
-          - 1h
         master_item:
           key: trellis.link.walk
         tags:

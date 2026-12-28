@@ -27,7 +27,7 @@ func (a *Agent) reconcileLoop(ctx context.Context) {
 		retry = nil
 		next, err := a.reconcileOnce()
 		if err != nil {
-			a.logf("apply: %v", err)
+			a.warnf("apply: %v", err)
 			retry = time.After(a.t.Retry)
 		} else if next > 0 {
 			retry = time.After(next)
@@ -61,7 +61,7 @@ func (a *Agent) planLocked() (doc *config.Cluster, setupAP bool, wait time.Durat
 			if now.After(v.deadline) {
 				v.flips++
 				if v.flips >= 4 {
-					a.logf("backhaul change unverified after %d attempts; staying on version %d", v.flips, v.newDoc.Version)
+					a.warnf("backhaul change unverified after %d attempts; staying on version %d", v.flips, v.newDoc.Version)
 					a.verify = nil
 				} else {
 					v.usingPrev = !v.usingPrev
@@ -70,7 +70,7 @@ func (a *Agent) planLocked() (doc *config.Cluster, setupAP bool, wait time.Durat
 					if v.usingPrev {
 						which = v.prevDoc.Version
 					}
-					a.logf("primary unreachable after backhaul change; trying version %d", which)
+					a.warnf("primary unreachable after backhaul change; trying version %d", which)
 				}
 			}
 			if a.verify != nil && a.verify.usingPrev {
@@ -200,7 +200,7 @@ func (a *Agent) apply(in *render.Input, keys []string) error {
 		return err
 	}
 	for _, w := range out.Warnings {
-		a.logf("render: %s", w)
+		a.warnf("render: %s", w)
 	}
 	a.mu.Lock()
 	a.wf.radios = append([]platform.Radio(nil), in.Radios...)

@@ -460,3 +460,40 @@ func TestSteerDoesNotBounce(t *testing.T) {
 		t.Fatalf("moved %d times in 30 minutes, want 1", moves)
 	}
 }
+
+// Beacon requests use the measurement the client supports, and a client that
+// never answers is asked less and less; one that answers is asked as before.
+func TestBeaconRequestsModeAndBackoff(t *testing.T) {
+	aps, set := steerSetup()
+	t0 := time.Date(2026, 12, 28, 3, 0, 0, 0, time.UTC)
+	run := func(answers bool, d time.Duration) (asks []time.Duration) {
+		e := NewEngine()
+		c := Client{MAC: "aa:bb:cc:00:00:01", Node: "main", Ifname: "a5", Band: Band5G, SSID: "home", Signal: -80, Connected: 600, Beacon: true, Measure: 1}
+		var last time.Duration = -1
+		for at := time.Duration(0); at < d; at += 10 * time.Second {
+			s := Snapshot{At: t0.Add(at), APs: aps, Clients: []Client{c}}
+			if answers && last >= 0 {
+				// It hears only its own node, so the view stays incomplete.
+				s.Reports = []Report{{MAC: c.MAC, BSSID: aps[0].BSSID, Signal: -80, Age: int((at - last) / time.Second)}}
+			}
+			cmds := e.Step(s, set)
+			if hasKind(cmds, CmdBeacon) {
+				if m := find(cmds, CmdBeacon).Measure; m != 1 {
+					t.Fatalf("measurement mode %d, want the client's (1)", m)
+				}
+				asks, last = append(asks, at), at
+			}
+		}
+		return
+	}
+	silent, talks := run(false, 6*time.Hour), run(true, 6*time.Hour)
+	if len(silent) > 14 || len(silent) < 8 {
+		t.Errorf("silent client asked %d times in 6 h: %v", len(silent), silent)
+	}
+	if len(silent) > 2 && silent[len(silent)-1]-silent[len(silent)-2] != time.Hour {
+		t.Errorf("back-off should level at an hour: %v", silent)
+	}
+	if len(talks) < 300 {
+		t.Errorf("answering client asked only %d times", len(talks))
+	}
+}

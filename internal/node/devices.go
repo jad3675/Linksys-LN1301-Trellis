@@ -48,10 +48,10 @@ func (a *Agent) devicesLocked() *devhist.Store {
 	switch {
 	case errors.Is(err, os.ErrNotExist):
 	case err != nil:
-		a.logf("device history: %v", err)
+		a.warnf("device history: %v", err)
 	default:
 		if s, err := devhist.Decode(b); err != nil {
-			a.logf("device history unreadable, starting over: %v", err)
+			a.warnf("device history unreadable, starting over: %v", err)
 		} else {
 			d.store, d.bytes = s, len(b)
 		}
@@ -137,11 +137,11 @@ func (a *Agent) devicesSaveLocked(now time.Time) {
 	a.devs.saved = now
 	b, err := a.devs.store.Encode(now)
 	if err != nil {
-		a.logf("device history: %v", err)
+		a.warnf("device history: %v", err)
 		return
 	}
 	if err := platform.WriteFileAtomic(filepath.Join(a.opt.StateDir, devicesFile), b, 0o600); err != nil {
-		a.logf("device history: %v", err)
+		a.warnf("device history: %v", err)
 		return
 	}
 	a.devs.bytes = len(b)

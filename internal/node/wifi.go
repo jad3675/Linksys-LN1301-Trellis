@@ -260,7 +260,7 @@ func snapshotFrom(now time.Time, statuses map[string]*platform.Status, aps []wif
 			wc := wifi.Client{MAC: mac, Node: id, Ifname: c.Ifname, Band: c.Band, SSID: c.SSID, Signal: c.Signal,
 				Connected: c.Connected, Bps: c.TxBps + c.RxBps}
 			if c.Caps != nil {
-				wc.BTM, wc.Beacon, wc.VHT = c.Caps.BTM, c.Caps.Beacon, c.Caps.VHT
+				wc.BTM, wc.Beacon, wc.Measure, wc.VHT = c.Caps.BTM, c.Caps.Beacon, c.Caps.BeaconMode, c.Caps.VHT
 			}
 			// A client listed twice (one report is stale) belongs to the
 			// newer association.
@@ -405,7 +405,7 @@ func (a *Agent) wifiStepLocked(now time.Time, statuses map[string]*platform.Stat
 			}
 			if now.Sub(w.powSince[k]) >= radarConfirm && !w.powIgnored[k] {
 				w.powIgnored[k] = true
-				a.logf("%s %s: transmit power cap %d dBm not honoured (radio reports %.0f dBm)", a.nodeNameLocked(id), bandName(ir.Band), want, ir.TxPower)
+				a.warnf("%s %s: transmit power cap %d dBm not honoured (radio reports %.0f dBm)", a.nodeNameLocked(id), bandName(ir.Band), want, ir.TxPower)
 			}
 		}
 	}
@@ -550,7 +550,7 @@ func (a *Agent) surveyStepLocked(now time.Time, statuses map[string]*platform.St
 	}
 	if s.Current != "" && now.After(s.Deadline) {
 		s.Failed = append(s.Failed, a.nodeNameLocked(s.Current))
-		a.logf("survey: %s did not report in time", a.nodeNameLocked(s.Current))
+		a.warnf("survey: %s did not report in time", a.nodeNameLocked(s.Current))
 		s.Current = ""
 	}
 	for s.Current == "" && len(s.Queue) > 0 {
@@ -607,7 +607,7 @@ func (a *Agent) finishSurveyLocked(now time.Time, statuses map[string]*platform.
 			return
 		}
 		if err := a.applyPlanLocked(SrcNightly); err != nil {
-			a.logf("survey: applying plan: %v", err)
+			a.warnf("survey: applying plan: %v", err)
 		}
 	}
 }
@@ -1000,7 +1000,7 @@ func (a *Agent) handleWifi(d *WifiDirectives) {
 				a.logf("steer: asked %s to move (%s)", c.MAC, c.Ifname)
 			}
 		case wifi.CmdBeacon:
-			err = a.sys.BeaconRequest(c.Ifname, c.MAC, c.OpClass, c.Channel, c.SSID)
+			err = a.sys.BeaconRequest(c.Ifname, c.MAC, c.Measure, c.OpClass, c.Channel, c.SSID)
 		}
 		if err != nil {
 			a.logEvery("steer-"+c.Kind, 10*time.Minute, "steer %s %s: %v", c.Kind, c.MAC, err)
@@ -1179,7 +1179,7 @@ func (a *Agent) applyLive(ops []liveOp) bool {
 			err = a.sys.SetTxPower(op.ifname, *op.power)
 		}
 		if err != nil {
-			a.logf("live radio change on %s failed (%v); restarting the radio instead", op.ifname, err)
+			a.warnf("live radio change on %s failed (%v); restarting the radio instead", op.ifname, err)
 			return false
 		}
 	}

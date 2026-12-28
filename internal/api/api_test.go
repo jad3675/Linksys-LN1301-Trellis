@@ -46,11 +46,11 @@ func (sys) Reboot()                                                   {}
 func (sys) FirmwareCheck(string) (*platform.FirmwareInfo, error) {
 	return &platform.FirmwareInfo{Valid: true, Trellis: "9.9.9-r1"}, nil
 }
-func (sys) Flash(string) error                                   { return nil }
-func (sys) Clock() platform.ClockState                           { return platform.ClockState{Synced: true, At: time.Now()} }
-func (sys) SetNeighbors(string, []platform.NREntry) error        { return nil }
-func (sys) BSSTransition(string, string, []string) error         { return nil }
-func (sys) BeaconRequest(string, string, int, int, string) error { return nil }
+func (sys) Flash(string) error                                        { return nil }
+func (sys) Clock() platform.ClockState                                { return platform.ClockState{Synced: true, At: time.Now()} }
+func (sys) SetNeighbors(string, []platform.NREntry) error             { return nil }
+func (sys) BSSTransition(string, string, []string) error              { return nil }
+func (sys) BeaconRequest(string, string, int, int, int, string) error { return nil }
 func (sys) Scan(string, bool) ([]platform.ScanBSS, []platform.Survey, error) {
 	return []platform.ScanBSS{{BSSID: "11:22:33:44:55:66", SSID: "Neighbour", Freq: 5180, Channel: 36, Width: 80, Signal: -60}}, nil, nil
 }

@@ -79,7 +79,7 @@ func (a *Agent) slotStep(now time.Time) {
 		return
 	}
 	if err := a.sys.SlotConfirm(); err != nil {
-		a.logf("firmware: confirming the trial boot: %v", err)
+		a.warnf("firmware: confirming the trial boot: %v", err)
 		return
 	}
 	info, _ := a.sys.Slots()
@@ -103,7 +103,7 @@ func (a *Agent) slotLoad(now time.Time) {
 		key := "trellis_v" + strconv.Itoa(info.Current)
 		if cur := slotVersion(info, info.Current); cur != a.opt.Version && a.opt.Version != "" {
 			if err := a.sys.SetEnv(map[string]string{key: a.opt.Version}); err != nil {
-				a.logf("firmware slots: recording the version: %v", err)
+				a.warnf("firmware slots: recording the version: %v", err)
 			} else if n, err := a.sys.Slots(); err == nil && n != nil {
 				info = n
 			}
@@ -121,7 +121,7 @@ func (a *Agent) slotLoad(now time.Time) {
 		a.logf("firmware %s is on trial: confirming once the node is healthy", a.opt.Version)
 	}
 	if fs, fv := platform.ParseSlotRef(info.Failed); fs != 0 && fs != info.Current {
-		a.logf("firmware %s on slot %d did not come up; running %s on slot %d", fv, fs, a.opt.Version, info.Current)
+		a.warnf("firmware %s on slot %d did not come up; running %s on slot %d", fv, fs, a.opt.Version, info.Current)
 		a.slots.fellBack = now
 	}
 }
@@ -179,7 +179,7 @@ func (a *Agent) prepareTrial(ver string) {
 		vars["trellis_trial"] = fmt.Sprintf("%d:%s", target, ver)
 	}
 	if err := a.sys.SetEnv(vars); err != nil {
-		a.logf("firmware slots: preparing the trial boot: %v", err)
+		a.warnf("firmware slots: preparing the trial boot: %v", err)
 	}
 }
 
@@ -380,13 +380,13 @@ func (a *Agent) recoverConfigLocked(id string, rep *Report, now time.Time) {
 		defer cancel()
 		var doc config.Cluster
 		if _, err := a.call(cctx, id, addr, "GET", "/v1/config/current", nil, &doc); err != nil {
-			a.logf("recovering the configuration from %s: %v", short(id), err)
+			a.warnf("recovering the configuration from %s: %v", short(id), err)
 			return
 		}
 		a.mu.Lock()
 		defer a.mu.Unlock()
 		if err := a.adoptRecoveredLocked(&doc, id); err != nil {
-			a.logf("not taking the configuration from %s: %v", short(id), err)
+			a.warnf("not taking the configuration from %s: %v", short(id), err)
 		}
 	}()
 }

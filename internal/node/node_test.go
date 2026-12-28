@@ -108,7 +108,7 @@ func (f *fakeSys) SetNeighbors(ifname string, list []platform.NREntry) error {
 func (f *fakeSys) BSSTransition(ifname, mac string, nrs []string) error {
 	return f.wcall("btm %s %s %d", ifname, mac, len(nrs))
 }
-func (f *fakeSys) BeaconRequest(ifname, mac string, opClass, ch int, ssid string) error {
+func (f *fakeSys) BeaconRequest(ifname, mac string, mode, opClass, ch int, ssid string) error {
 	return f.wcall("beacon %s %s %d/%d", ifname, mac, opClass, ch)
 }
 func (f *fakeSys) Scan(ifname string, ap bool) ([]platform.ScanBSS, []platform.Survey, error) {

@@ -52,7 +52,7 @@ type System interface {
 	// Radio management.
 	SetNeighbors(ifname string, list []platform.NREntry) error
 	BSSTransition(ifname, mac string, nrs []string) error
-	BeaconRequest(ifname, mac string, opClass, ch int, ssid string) error
+	BeaconRequest(ifname, mac string, mode, opClass, ch int, ssid string) error
 	Scan(ifname string, ap bool) ([]platform.ScanBSS, []platform.Survey, error)
 	SwitchChannel(ifname string, sw platform.ChanSwitch) error
 	SetTxPower(ifname string, dBm int) error
@@ -135,6 +135,7 @@ type Options struct {
 	Disc        Discovery
 	Timings     Timings
 	Logf        func(format string, a ...any)
+	Warnf       func(format string, a ...any) // failures; nil: Logf
 	// Version is this build's version, reported to the primary.
 	Version string
 	// FirmwareDir holds uploaded and downloaded images (RAM on a node).
@@ -178,13 +179,14 @@ type verifyState struct {
 
 // Agent is the running node.
 type Agent struct {
-	opt  Options
-	t    Timings
-	id   *identity.Identity
-	sys  System
-	disc Discovery
-	db   *store
-	logf func(string, ...any)
+	opt   Options
+	t     Timings
+	id    *identity.Identity
+	sys   System
+	disc  Discovery
+	db    *store
+	logf  func(string, ...any)
+	warnf func(string, ...any) // failures
 
 	mu       sync.Mutex
 	st       *State
@@ -263,6 +265,9 @@ func New(opt Options) (*Agent, error) {
 	if opt.Logf == nil {
 		opt.Logf = log.Printf
 	}
+	if opt.Warnf == nil {
+		opt.Warnf = opt.Logf
+	}
 	if opt.FirmwareDir == "" {
 		opt.FirmwareDir = filepath.Join(os.TempDir(), "trellis-fw")
 	}
@@ -285,7 +290,7 @@ func New(opt Options) (*Agent, error) {
 		}
 	}
 	a := &Agent{
-		opt: opt, t: opt.Timings, id: id, sys: opt.Sys, disc: opt.Disc, db: db, logf: opt.Logf,
+		opt: opt, t: opt.Timings, id: id, sys: opt.Sys, disc: opt.Disc, db: db, logf: opt.Logf, warnf: opt.Warnf,
 		st:      st,
 		heard:   map[string]map[string]*discovery.Heard{},
 		claims:  map[string]claim{},
@@ -318,7 +323,7 @@ func (a *Agent) Run(ctx context.Context) error {
 	a.mu.Lock()
 	a.runCtx = ctx
 	a.started = time.Now()
-	a.alerts = alerts.New(ctx, a.logf)
+	a.alerts = alerts.New(ctx, a.warnf)
 	a.mu.Unlock()
 	ln, err := net.Listen("tcp", a.opt.ClusterAddr)
 	if err != nil {
@@ -338,7 +343,7 @@ func (a *Agent) Run(ctx context.Context) error {
 	}()
 	go func() {
 		if err := srv.ServeTLS(ln, "", ""); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			a.logf("cluster server: %v", err)
+			a.warnf("cluster server: %v", err)
 		}
 	}()
 
@@ -444,11 +449,11 @@ func (a *Agent) onBeacon(h *discovery.Heard) {
 	}
 	a.claims[h.Node] = claim{epoch: h.Epoch, at: h.At}
 	if a.st.Role == RolePrimary && beats(h.Epoch, h.Node, a.st.Cluster.Epoch, a.id.ID) {
-		a.logf("node %s claims primary at epoch %d (ours %d); stepping down", short(h.Node), h.Epoch, a.st.Cluster.Epoch)
+		a.warnf("node %s claims primary at epoch %d (ours %d); stepping down", short(h.Node), h.Epoch, a.st.Cluster.Epoch)
 		a.st.Role = RoleMember
 		a.contact = time.Time{}
 		if err := a.saveLocked(); err != nil {
-			a.logf("save: %v", err)
+			a.warnf("save: %v", err)
 		}
 		a.docChangedLocked()
 		a.kickReconcile()
@@ -575,5 +580,5 @@ func (a *Agent) logEvery(key string, every time.Duration, format string, args ..
 	}
 	a.logged[key] = time.Now()
 	a.mu.Unlock()
-	a.logf(format, args...)
+	a.warnf(format, args...)
 }

@@ -129,6 +129,10 @@ func daemon(args []string) error {
 
 	log.SetFlags(0) // procd/logd timestamps for us
 	log.SetPrefix("trellis: ")
+	// procd files a service's stdout as info and its stderr as errors:
+	// routine messages go to the one, failures to the other.
+	log.SetOutput(os.Stdout)
+	warnf := log.New(os.Stderr, "trellis: ", 0).Printf
 	discovery.Debug = *debug
 
 	disc, err := discovery.Listen()
@@ -149,9 +153,10 @@ func daemon(args []string) error {
 		Sys:         plat,
 		Disc:        disc,
 		Version:     version,
+		Warnf:       warnf,
 		Notify: func(ev node.Event, cfg config.SNMP) {
 			for _, err := range snmp.Send(ev, cfg) {
-				log.Printf("snmp: %v", err)
+				warnf("snmp: %v", err)
 			}
 		},
 	})
@@ -168,12 +173,12 @@ func daemon(args []string) error {
 	srv.Firmware = version
 	go func() {
 		if err := srv.ListenAndServeTLS(*adminAddr, *httpAddr); err != nil {
-			log.Printf("admin server: %v", err)
+			warnf("admin server: %v", err)
 		}
 	}()
 	go func() {
 		if err := srv.ServeUnix(*socket); err != nil {
-			log.Printf("control socket: %v", err)
+			warnf("control socket: %v", err)
 		}
 	}()
 	err = agent.Run(ctx)

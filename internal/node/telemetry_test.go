@@ -264,3 +264,75 @@ func TestBackhaulOnlyRoutedLinks(t *testing.T) {
 		t.Fatalf("recovered %+v", ev)
 	}
 }
+
+// A route that touches a weak link for a moment, over and over, raises no
+// alert: batman-adv does that when it misses announcements from the best
+// next hop, and moves back with the next one.
+func TestBackhaulBriefDetoursDoNotAlert(t *testing.T) {
+	tm := fastTimings()
+	tm.Persist = 600 * time.Millisecond
+	tm.RouteGrace = 1500 * time.Millisecond
+	b := newBus()
+	p := startWith(t, b, "", tm)
+	m := startWith(t, b, "", tm)
+	const pMesh, mMesh, other = "02:00:00:00:00:01", "02:00:00:00:00:02", "02:00:00:00:00:09"
+	set := func(sig int, routed bool) {
+		routes := []platform.Route{{Orig: other, Via: other}}
+		pr := routes
+		if routed {
+			pr = append([]platform.Route{{Orig: mMesh, Via: mMesh}}, routes...)
+		}
+		p.sys.setStatus(&platform.Status{MeshMACs: []string{pMesh}, Routes: pr, Neighbors: []platform.Neighbor{{MAC: mMesh, Throughput: 15, Signal: sig}}})
+		m.sys.setStatus(&platform.Status{MeshMACs: []string{mMesh}, Routes: routes, Neighbors: []platform.Neighbor{{MAC: pMesh, Throughput: 15, Signal: sig}}})
+	}
+	set(-60, false)
+	setupPrimary(t, p)
+	if _, err := p.ButtonPressed(); err != nil {
+		t.Fatal(err)
+	}
+	waitEvent(t, p, EvNodeJoined, 5*time.Second)
+	set(-89, false)
+	time.Sleep(time.Second)
+	for i := 0; i < 5; i++ {
+		set(-89, true)
+		time.Sleep(120 * time.Millisecond)
+		set(-89, false)
+		time.Sleep(700 * time.Millisecond)
+	}
+	for drained := false; !drained; {
+		select {
+		case ev := <-p.events:
+			if ev.Kind == EvBackhaulDegraded {
+				t.Fatalf("alert for brief detours: %+v", ev)
+			}
+		default:
+			drained = true
+		}
+	}
+	// Steady use does alert, and recovery names the same ends.
+	set(-89, true)
+	bad := waitEvent(t, p, EvBackhaulDegraded, 5*time.Second)
+	set(-89, false)
+	ok := waitEvent(t, p, EvBackhaulRecovered, 8*time.Second)
+	if bad.Node != ok.Node || bad.Peer != ok.Peer {
+		t.Fatalf("degraded named %s-%s, recovered %s-%s", bad.Node, bad.Peer, ok.Node, ok.Peer)
+	}
+}
+
+func TestSustainedUse(t *testing.T) {
+	t0 := time.Now()
+	mk := func(pattern string) (us []useSample) {
+		for i, c := range pattern { // one look every 10 s
+			us = append(us, useSample{t0.Add(time.Duration(i) * 10 * time.Second), c == '1'})
+		}
+		return
+	}
+	for _, c := range []struct {
+		pattern string
+		want    bool
+	}{{"", false}, {"1", false}, {"111", false}, {"0000100000", false}, {"0001001000", false}, {"0000111111", true}, {"1111111111", true}, {"1101101111", true}} {
+		if got := sustainedUse(mk(c.pattern), 90*time.Second); got != c.want {
+			t.Errorf("%q: %v", c.pattern, got)
+		}
+	}
+}

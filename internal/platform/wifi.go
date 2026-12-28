@@ -260,12 +260,16 @@ func SurveyDuringScan(before, after []Survey) []Survey {
 type ClientCaps struct {
 	BTM    bool `json:"btm,omitempty"`    // 802.11v BSS transition management
 	Beacon bool `json:"beacon,omitempty"` // 802.11k beacon reports
-	NR     bool `json:"nr,omitempty"`     // 802.11k neighbour reports
-	MBO    bool `json:"mbo,omitempty"`
-	HT     bool `json:"ht,omitempty"`
-	VHT    bool `json:"vht,omitempty"`
-	HE     bool `json:"he,omitempty"`
-	MFP    bool `json:"mfp,omitempty"`
+	// BeaconMode is the beacon measurement to ask it for: the least
+	// intrusive one it advertises. Absent (passive) from nodes before
+	// 0.11.3, which asked everyone for that.
+	BeaconMode int  `json:"beacon_mode,omitempty"`
+	NR         bool `json:"nr,omitempty"` // 802.11k neighbour reports
+	MBO        bool `json:"mbo,omitempty"`
+	HT         bool `json:"ht,omitempty"`
+	VHT        bool `json:"vht,omitempty"`
+	HE         bool `json:"he,omitempty"`
+	MFP        bool `json:"mfp,omitempty"`
 	// FT: the client associated using fast roaming (802.11r). It sent the
 	// Mobility Domain element, which a client only does when it picked an
 	// FT key management suite.
@@ -360,6 +364,14 @@ func ParseHostapdClients(out string) map[string]HostapdClient {
 		if len(c.RRM) > 0 {
 			caps.NR = c.RRM[0]&0x02 != 0
 			caps.Beacon = c.RRM[0]&0x70 != 0
+			switch {
+			case c.RRM[0]&0x10 != 0:
+				caps.BeaconMode = BeaconPassive
+			case c.RRM[0]&0x20 != 0:
+				caps.BeaconMode = BeaconActive
+			case c.RRM[0]&0x40 != 0:
+				caps.BeaconMode = BeaconTable
+			}
 		}
 		// Extended capabilities bit 19: BSS transition.
 		if len(c.ExtCap) > 2 {
@@ -462,18 +474,35 @@ func (p *Platform) BSSTransition(ifname, mac string, nrs []string) error {
 	})
 }
 
-// BeaconRequest asks a client to report the beacons it hears on a channel
-// (passive measurement, filtered to one SSID). Replies arrive as events.
-func (p *Platform) BeaconRequest(ifname, mac string, opClass, ch int, ssid string) error {
-	if !reMAC.MatchString(mac) || opClass <= 0 || ch <= 0 {
+// Beacon measurement modes (802.11 table 9-103). Passive listens on the
+// channel, active also sends probe requests, table returns what the client
+// already has from its own scans. hostapd refuses a mode the client does
+// not advertise.
+const (
+	BeaconPassive = 0
+	BeaconActive  = 1
+	BeaconTable   = 2
+)
+
+// BeaconRequest asks a client to report the beacons it hears on a channel,
+// filtered to one SSID. Replies arrive as events.
+func (p *Platform) BeaconRequest(ifname, mac string, mode, opClass, ch int, ssid string) error {
+	if !reMAC.MatchString(mac) || opClass <= 0 || ch <= 0 || mode < BeaconPassive || mode > BeaconTable {
 		return fmt.Errorf("bad beacon request")
+	}
+	duration := 110 // TUs: just over one beacon interval
+	switch mode {
+	case BeaconActive:
+		duration = 50 // answers to a probe come at once
+	case BeaconTable:
+		duration = 0 // nothing to measure
 	}
 	return p.ubusCall(ifname, "rrm_beacon_req", map[string]any{
 		"addr":     mac,
-		"mode":     0, // passive
+		"mode":     mode,
 		"op_class": opClass,
 		"channel":  ch,
-		"duration": 110, // TUs: just over one beacon interval
+		"duration": duration,
 		"bssid":    "ff:ff:ff:ff:ff:ff",
 		"ssid":     ssid,
 	})

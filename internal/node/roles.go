@@ -116,7 +116,7 @@ func (a *Agent) tryJoin(ctx context.Context) {
 		}
 		if code == 200 && resp.Cluster != nil {
 			if err := a.joinWith(resp.Cluster, c.id); err != nil {
-				a.logf("join via %s rejected: %v", short(c.id), err)
+				a.warnf("join via %s rejected: %v", short(c.id), err)
 				continue
 			}
 			return
@@ -194,7 +194,7 @@ func (a *Agent) syncOnce(ctx context.Context) bool {
 	a.contactOK(started)
 	if code == 200 {
 		if err := a.acceptDoc(&doc, target); err != nil {
-			a.logf("ignoring document from %s: %v", short(target), err)
+			a.warnf("ignoring document from %s: %v", short(target), err)
 			return false
 		}
 	}
@@ -216,7 +216,7 @@ func (a *Agent) contactOK(started time.Time) {
 		// The primary is reachable on the old backhaul, so the new one does
 		// not work here. Stay on the old one until a newer version arrives.
 		a.failedVer = v.newDoc.Version
-		a.logf("version %d failed: primary only reachable on previous backhaul", v.newDoc.Version)
+		a.warnf("version %d failed: primary only reachable on previous backhaul", v.newDoc.Version)
 		a.kickReconcile()
 	} else {
 		a.logf("backhaul change to version %d verified", v.newDoc.Version)
@@ -281,7 +281,7 @@ func (a *Agent) handleGone(from string, epoch uint64) {
 func (a *Agent) resetLocked() {
 	a.st = &State{Role: RoleSeeking}
 	if err := a.saveLocked(); err != nil {
-		a.logf("save: %v", err)
+		a.warnf("save: %v", err)
 	}
 	a.verify = nil
 	a.failedVer = 0

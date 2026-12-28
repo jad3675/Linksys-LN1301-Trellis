@@ -82,12 +82,37 @@ type linkHealth struct {
 	// peer). Judged by their median, so one stray reading neither raises
 	// nor clears an alert.
 	samples map[string][]linkSample
-	// usedAt is when a route last went over the link, in either
-	// direction. A weak link nothing routes over hurts nobody: it raises
-	// no alert, and one raised earlier clears.
+	// uses is whether a route went over the link, in either direction, at
+	// each look over the persistence window; usedAt is when one last did so
+	// steadily (see sustainedUse). A weak link nothing routes over hurts
+	// nobody: it raises no alert, and one raised earlier clears.
+	uses   []useSample
 	usedAt time.Time
 	nodes  [2]string
-	idle   string // why it would be degraded, while unused
+	raised [2]string // the ends as the degraded event named them
+	idle   string    // why it would be degraded, while unused
+}
+
+type useSample struct {
+	at   time.Time
+	used bool
+}
+
+// sustainedUse reports whether routes went over the link in most of the
+// samples, over at least half the window. One sighting is not use: batman-adv
+// moves a route to a worse next hop for a second or so when it misses several
+// announcements in a row from the best one, and moves it back with the next.
+func sustainedUse(us []useSample, window time.Duration) bool {
+	if len(us) == 0 || us[len(us)-1].at.Sub(us[0].at) < window/2 {
+		return false
+	}
+	n := 0
+	for _, u := range us {
+		if u.used {
+			n++
+		}
+	}
+	return 2*n > len(us)
 }
 
 type linkSample struct {
@@ -422,14 +447,23 @@ func (a *Agent) healthOnce(now time.Time) {
 	}
 	cur := map[string]*obs{}
 	keyNodes := map[string][2]string{}
-	for id, st := range statuses {
+	ids := make([]string, 0, len(statuses))
+	for id := range statuses {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids) // the same end is named every time
+	used := map[string]bool{}
+	for _, id := range ids {
+		st := statuses[id]
 		for _, nb := range st.Neighbors {
 			peer := macNode[strings.ToLower(nb.MAC)]
 			if peer == "" || peer == id {
 				continue
 			}
 			k := pairKey(id, peer)
-			keyNodes[k] = [2]string{id, peer}
+			if _, ok := keyNodes[k]; !ok {
+				keyNodes[k] = [2]string{id, peer}
+			}
 			h := a.tel.links[k]
 			if h == nil {
 				h = &linkHealth{}
@@ -441,7 +475,7 @@ func (a *Agent) healthOnce(now time.Time) {
 			h.nodes = [2]string{id, peer}
 			// Nodes before 0.10.0 report no routes: count their links as used.
 			if len(st.Routes) == 0 || routesVia(st, nb.MAC) {
-				h.usedAt = now
+				used[k] = true
 			}
 			ss := append(h.samples[id], linkSample{at: now, signal: nb.Signal, tq: nb.TQ})
 			for len(ss) > 1 && now.Sub(ss[0].at) > persist {
@@ -468,6 +502,7 @@ func (a *Agent) healthOnce(now time.Time) {
 			}
 			if len(why) > 0 && !o.bad {
 				o.bad = true
+				keyNodes[k] = [2]string{id, peer} // the end that sees it bad
 				o.detail = a.nodeNameLocked(id) + ": " + strings.Join(why, ", ")
 			}
 			if (tq > 0 && tq < minTQ+tqRecoverMargin) || (sig != 0 && sig < minSig+signalRecoverMargin) {
@@ -492,6 +527,13 @@ func (a *Agent) healthOnce(now time.Time) {
 	for k, o := range cur {
 		h := a.tel.links[k]
 		h.idle = ""
+		h.uses = append(h.uses, useSample{now, used[k]})
+		for len(h.uses) > 1 && now.Sub(h.uses[0].at) > persist {
+			h.uses = h.uses[1:]
+		}
+		if sustainedUse(h.uses, persist) {
+			h.usedAt = now
+		}
 		if now.Sub(h.usedAt) >= grace {
 			if o.bad {
 				h.idle = o.detail
@@ -524,6 +566,11 @@ func (a *Agent) healthOnce(now time.Time) {
 			kind = EvBackhaulDegraded
 		}
 		n := keyNodes[k]
+		if want {
+			h.raised = n
+		} else if h.raised[0] != "" {
+			n = h.raised
+		}
 		a.eventLocked(Event{Kind: kind, Node: n[0], Peer: n[1], Detail: o.detail})
 	}
 	for k := range a.tel.links {

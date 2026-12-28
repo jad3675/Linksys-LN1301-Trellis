@@ -1,6 +1,7 @@
 package platform
 
 import (
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -207,5 +208,21 @@ func TestSurveyDuringScan(t *testing.T) {
 		if got := SurveyDuringScan(b, after); len(got) != 1 || got[0].Freq != 5200 {
 			t.Fatalf("before %v: %+v", b, got)
 		}
+	}
+}
+
+func TestBeaconMode(t *testing.T) {
+	for _, c := range []struct {
+		rrm, mode int
+		beacon    bool
+	}{{0x72, BeaconPassive, true}, {0x62, BeaconActive, true}, {0x40, BeaconTable, true}, {0x02, 0, false}} {
+		cs := ParseHostapdClients(fmt.Sprintf(`{"clients":{"02:00:00:00:00:01":{"rrm":[%d,0,0,0,0]}}}`, c.rrm))
+		if got := cs["02:00:00:00:00:01"].Caps; got.Beacon != c.beacon || got.BeaconMode != c.mode {
+			t.Errorf("rrm %#x: %+v", c.rrm, got)
+		}
+	}
+	p := &Platform{}
+	if p.BeaconRequest("wlan0", "02:00:00:00:00:01", 3, 115, 36, "x") == nil {
+		t.Error("unknown measurement mode accepted")
 	}
 }

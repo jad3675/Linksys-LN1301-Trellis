@@ -36,6 +36,7 @@ type Client struct {
 	Bps       float64 // current traffic both ways, bits/s
 	BTM       bool    // supports 802.11v transition requests
 	Beacon    bool    // supports 802.11k beacon reports
+	Measure   int     // the beacon measurement mode it supports
 	VHT       bool    // VHT is 5 GHz only, so this proves 5 GHz support
 }
 
@@ -92,6 +93,7 @@ type Command struct {
 	NRs     []string  `json:"nrs,omitempty"`      // transition candidates, best first
 	OpClass int       `json:"op_class,omitempty"` // beacon request
 	Channel int       `json:"channel,omitempty"`
+	Measure int       `json:"measure,omitempty"` // beacon measurement mode; 0 passive
 	SSID    string    `json:"ssid,omitempty"`
 	Expires time.Time `json:"expires"`
 }
@@ -150,7 +152,8 @@ const (
 	refuseLimit   = 3
 	wontSteerFor  = 24 * time.Hour
 	beaconEvery   = time.Minute
-	reportFresh   = 120 // seconds
+	beaconMax     = time.Hour // between requests to a client that never answers
+	reportFresh   = 120       // seconds
 	heardFresh    = 60
 	cmdTTL        = 60 * time.Second
 	bandStrong    = -60 // a 2.4 GHz client this strong is wasted there
@@ -168,7 +171,9 @@ type track struct {
 	stickySince time.Time
 	roamSince   time.Time // a better node has been known since
 	bandSince   time.Time
-	beaconAt    time.Time
+	beaconAt    time.Time     // last asked for a beacon report
+	beaconWait  time.Duration // before asking again; grows while it stays silent
+	reportAt    time.Time     // last beacon report received from it
 	nextTry     time.Time
 	backoff     time.Duration
 	refusals    int
@@ -268,7 +273,11 @@ func (e *Engine) Step(s Snapshot, set Settings) []Command {
 		}
 	}
 	reports := map[string]map[string]int{}
+	reportAt := map[string]time.Time{}
 	for _, r := range s.Reports {
+		if at := now.Add(-time.Duration(r.Age) * time.Second); at.After(reportAt[r.MAC]) {
+			reportAt[r.MAC] = at
+		}
 		if r.Age <= reportFresh {
 			if reports[r.MAC] == nil {
 				reports[r.MAC] = map[string]int{}
@@ -288,6 +297,10 @@ func (e *Engine) Step(s Snapshot, set Settings) []Command {
 			e.clients[mac] = t
 		}
 		t.seen, t.last = now, c
+		if at := reportAt[mac]; at.After(t.reportAt) {
+			t.reportAt = at
+			t.beaconWait = beaconEvery // it answers
+		}
 		if n := len(t.signals); n == 0 || now.Sub(t.signals[n-1].At) >= signalEvery || t.signals[n-1].Node != c.Node || t.signals[n-1].Band != c.Band {
 			t.signals = append(t.signals, SignalSample{At: now, Node: c.Node, Band: c.Band, Signal: c.Signal})
 			if len(t.signals) > keepSignals {
@@ -372,18 +385,27 @@ func (e *Engine) Step(s Snapshot, set Settings) []Command {
 		// Ask a sticky client what it hears, when we lack a fresh view of the
 		// other nodes. One request per channel in use by candidates, plus
 		// its own channel, so the report has this node to compare with.
-		if sticky && c.Beacon && set.Mode != ModeOff && !set.NoMeasure && now.Sub(t.beaconAt) >= beaconEvery && (best == nil || best.Source != "report") && len(others) > 0 {
+		if sticky && c.Beacon && set.Mode != ModeOff && !set.NoMeasure && now.Sub(t.beaconAt) >= t.beaconWait && (best == nil || best.Source != "report") && len(others) > 0 {
+			// Some clients advertise beacon reports and never send one: ask
+			// those less and less often. Any report resets it. (Ages are
+			// whole seconds, hence the slack.)
+			switch {
+			case t.beaconWait == 0 || t.reportAt.After(t.beaconAt.Add(-2*time.Second)):
+				t.beaconWait = beaconEvery
+			default:
+				t.beaconWait = min(2*t.beaconWait, beaconMax)
+			}
 			t.beaconAt = now
 			chs := map[int]bool{}
 			if !haveCur && src.Channel > 0 {
 				chs[src.Channel] = true
-				cmds = append(cmds, Command{Node: c.Node, Ifname: c.Ifname, Kind: CmdBeacon, MAC: mac,
+				cmds = append(cmds, Command{Node: c.Node, Ifname: c.Ifname, Kind: CmdBeacon, MAC: mac, Measure: c.Measure,
 					OpClass: OpClass(src.Band, src.Channel), Channel: src.Channel, SSID: src.SSID, Expires: now.Add(cmdTTL)})
 			}
 			for _, ap := range others {
 				if ap.Channel > 0 && !chs[ap.Channel] {
 					chs[ap.Channel] = true
-					cmds = append(cmds, Command{Node: c.Node, Ifname: c.Ifname, Kind: CmdBeacon, MAC: mac,
+					cmds = append(cmds, Command{Node: c.Node, Ifname: c.Ifname, Kind: CmdBeacon, MAC: mac, Measure: c.Measure,
 						OpClass: OpClass(ap.Band, ap.Channel), Channel: ap.Channel, SSID: src.SSID, Expires: now.Add(cmdTTL)})
 				}
 			}
